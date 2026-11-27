@@ -21,11 +21,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 try { if (typeof process.getuid === "function") fs.mkdirSync(`/run/user/${process.getuid()}`, { recursive: true }); } catch {}
 
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
-// Jobs run sandboxed, where /tmp is a fresh folder per job: the scratch dirs live in /var/tmp
-// (or ~/.cache when /var/tmp can't be used), which the sandbox shows read-only except the
-// project folder and the fake home's .local/bin the fakes are bind-mounted from.
+// The scratch root must stay visible inside the workers' sandboxes: each
+// worker gets a fresh /tmp, so anything under /tmp (incl. the fake HOME the
+// self-merge suite box provides at /tmp/home) is hidden from it — the fake
+// agent bins and fake HOME would never be seen and the REAL CLIs would run
+// instead. The project folder itself is bound at its real path, so it is
+// the one writable place that survives: try /var/tmp first (plain runs),
+// then the project root (boxed runs, where /var/tmp is read-only), then the
+// caches. Cleaned up in finally.
 let root = "";
-for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
+for (const base of ["/var/tmp", path.dirname(new URL(".", import.meta.url).pathname), path.join(os.homedir(), ".cache")]) {
   if (!path.isAbsolute(base)) continue;
   try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-opus-")); break; } catch {}
 }
@@ -36,9 +41,8 @@ const state = path.join(root, "state"), repo = path.join(root, "repo");
 const fakeHome = path.join(root, "home");
 // The fake CLIs live in the fake home's .local/bin: sandboxArgs binds that folder
 // read-only into every worker (HOME_RO) and constance.mjs prepends $HOME/.local/bin
-// to PATH, so the fakes resolve inside the worker sandbox too. Under the suite
-// box the scratch root sits in /tmp, which each worker remounts — a bin/ next to
-// root would be invisible inside and the real CLIs (mise shims) would run instead.
+// to PATH, so the fakes resolve inside the worker sandbox too. They must live
+// under fakeHome (not next to root): only that folder is bound into the worker.
 const bin = path.join(fakeHome, ".local", "bin");
 const tabs = path.join(state, "omarchy/agent-usage-tabs");
 fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(repo);
