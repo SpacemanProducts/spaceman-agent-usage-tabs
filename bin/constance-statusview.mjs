@@ -13,7 +13,10 @@ import { cards, nowLine, history, meters } from "./constance-board.mjs";
 import { leadTokens as leadTokenTotal } from "./constance-meters.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
 import { queueView, readyTasks } from "./constance-queue.mjs";
-import { overview } from "./constance-overview.mjs";
+import { read as overviewRead } from "./constance-overview.mjs";
+import { today as devinMetricToday } from "./constance-devinmetric.mjs";
+import { stateDir as jobsStateDir } from "./constance-jobs.mjs";
+import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
 import { sample as slotSample, append as slotAppend } from "./constance-slotsampler.mjs";
 import { memoryOf } from "./constance-handoff.mjs";
 import { readWeekState, writeWeekState, weekStatus } from "./constance-weekwire.mjs";
@@ -268,17 +271,21 @@ export function statusPayload() {
   if (pline) board.now += ` · ${pline}`;
   lastProgressArgs = pargs;
   const copies = hooks.copiesView(s);
-  // The multi-instance dashboard row (constance-overview.mjs). Only this
-  // instance's goal/jobs are in-process — the other instances' jobs.json are
-  // not read here, so they would show as idle rows; pass this instance alone.
-  // poolMax is Devin's effective copy limit; there is no today-percent source
-  // in the payload, so metricToday stays null ("not available").
-  const instId = /-([bc])$/.test(store.dir) ? store.dir.slice(-1).toUpperCase() : "A";
+  // The multi-instance dashboard row (constance-overview.mjs read()): one row
+  // per instance state dir that exists — A is the base constance dir, B/C the
+  // -b/-c siblings, the same naming constance-ctx uses for CONSTANCE_INSTANCE.
+  // Missing dirs are skipped, never created; a broken jobs.json still yields an
+  // idle row. poolMax is Devin's effective copy limit; metricToday is
+  // devinmetric's today() filledPct — null ("not available") when the instance
+  // has no metric.jsonl samples today.
   const devinPool = Array.isArray(copies) ? copies.find((c) => c.agent === "devin") : null;
-  const overviewView = overview({
-    instances: [{ id: instId, dir: s.goal?.dir || "", goal: s.goal, jobs: s.jobs }],
+  const instDirs = INSTANCES.map((id) => ({ id, stateDir: instStateDir(id, jobsStateDir()) }))
+    .filter((e) => fs.existsSync(e.stateDir));
+  let metricToday = null;
+  try { metricToday = devinMetricToday(store.dir)?.filledPct ?? null; } catch {}
+  const overviewView = overviewRead(instDirs, {
     poolMax: devinPool?.limit ?? limitOf("devin"),
-    metricToday: null,
+    metricToday,
   });
   // The brain picker the panel shows: the live pick (wanted vs ok), the model it
   // would run on (the non-Claude brain's top model name, else her Claude model) and its milk label.
