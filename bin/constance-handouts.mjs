@@ -130,7 +130,7 @@ export function fillSlots() {
 // id when the task is actually handed out (markRefillTaken, called wherever a
 // queued task starts).
 const refillsFile = () => path.join(store.dir, "refills.json");
-const REFILL_LOW = 3;
+const REFILL_LOW = 15;
 function readRefills() { try { return JSON.parse(fs.readFileSync(refillsFile(), "utf8")) || {}; } catch { return {}; } }
 function writeRefills(d) { try { writeAtomic(refillsFile(), JSON.stringify(d, null, 2) + "\n"); } catch {} }
 function rememberRefill(dir, taskId, backlogId) {
@@ -172,7 +172,8 @@ export function refillQueue(dir, { freeSlots, busyFiles, goal }) {
     const queueLen = queueView(dir, store.dir, goal).length;
     if (queueLen >= REFILL_LOW || freeSlots <= 0) return;
     const queued = new Set(Object.values(liveRefills(dir, goal)));
-    const r = refill(dir, { queueLen, freeSlots, backlog: openBacklog(dir).filter((it) => !queued.has(it.id)), busyFiles });
+    const want = Math.min(freeSlots, REFILL_LOW - queueLen);
+    const r = refill(dir, { queueLen, freeSlots: want, low: REFILL_LOW, backlog: openBacklog(dir).filter((it) => !queued.has(it.id)), busyFiles });
     for (const t of r.tasks) {
       const item = addTask(dir, { task: t.task, files: t.files || [], goal }, store.dir);
       rememberRefill(dir, item.id, t.backlogId);
