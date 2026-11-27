@@ -1,0 +1,413 @@
+// constance-handouts.mjs — the handout and slot code split out of
+// constance.mjs: the shared handOut() every delegate/queue/auto-retry goes
+// through, launchJob() that starts a reserved job, the ready-queue slot
+// filling (fillSlots + the backlog refill bookkeeping), held-copy release and
+// the one-shot auto-retry of a copy that failed on its own. Shared state comes
+// from constance-ctx.mjs — never constance.mjs (that would be an import cycle).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { launchCommand, accountEnv } from "./constance-agents.mjs";
+import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
+import { handoffPrompt, doneFile, conflicts } from "./constance-jobs.mjs";
+import { readProjectRules, rulesBlock, guardrailBlock } from "./constance-lessons.mjs";
+import { fileCap, snapshot as guardSnapshot } from "./constance-guard.mjs";
+import { readyTasks, finishTask, expireTasks, pendingTasks, queueView, addTask } from "./constance-queue.mjs";
+import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
+import { refill } from "./constance-refill.mjs";
+import { createWorktree, dropWorktree, worktreeFor, branchFor } from "./constance-worktree.mjs";
+import { sandboxLaunch } from "./constance-sandbox.mjs";
+import { insidePlugins } from "./constance-handoff.mjs";
+import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
+import { readScorecard, scoreRows, sizeHint } from "./constance-scorecard.mjs";
+import { parseItemArg } from "./constance-checklist.mjs";
+import { briefFor } from "./constance-brief.mjs";
+import { safeGit } from "./constance-git.mjs";
+import { projectDirProblem } from "./constance-projectdir.mjs";
+import { keepTokens } from "./constance-statusview.mjs";
+import { store, ENV, arg, out, fail, writeAtomic, readData, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
+
+export const normRel = (p) => String(p).replace(/^\.\//, "").replace(/\/+$/, "");
+
+// Paths only Constance may write: a job may never list them, and her commit
+// never stages them.
+export function isProtectedPath(p) {
+  const n = normRel(p);
+  return n === ".git" || n.startsWith(".git/") || n === ".constance" || n.startsWith(".constance/");
+}
+
+export function excludeDoneFiles(dir) {
+  const r = safeGit(dir, ["rev-parse", "--git-path", "info/exclude"]);
+  if (r.status !== 0) return;
+  const f = path.resolve(dir, r.stdout.trim());
+  let txt = ""; try { txt = fs.readFileSync(f, "utf8"); } catch {}
+  if (!txt.split("\n").includes(".constance/")) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, (txt && !txt.endsWith("\n") ? "\n" : "") + ".constance/\n"); }
+}
+
+// A sent-back copy's work is rejected: drop its worktree and branch so temp
+// folders don't pile up. The branch is deleted (the work was not merged).
+export function cleanupRejected(j) {
+  if (!j.worktree) return "";
+  keepTokens(true);
+  const did = dropWorktree(j.dir, j.worktree, j.branch, { deleteBranch: true });
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.worktree = ""; x.cleaned = did.join("; "); } });
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} sent back; ${did.join("; ") || "worktree cleaned"}.` });
+  return did.join("; ");
+}
+
+// A copy that failed on its own — failing tests, a guard violation or a crash
+// (shouldAutoRetry decides, retrySpec builds the redo) — is retried once on a
+// fresh copy of the same agent before Constance's review ever sees the
+// failure: the original is marked sent back (the run failed; she didn't
+// reject it), its worktree and branch dropped unmerged, and the redo goes out
+// linked with --again and flagged autoRetry so it is never retried itself. A
+// refusal (the agent is busy, the second-try rule, a file conflict) puts the
+// job back to finished for the normal review.
+export function autoRetry(j) {
+  try {
+    if (!j.copy || j.autoRetry || j.handedFrom) return;
+    const fresh = store.read().jobs.find((k) => k.id === j.id);
+    if (!fresh || fresh.status !== "finished" || fresh.autoRetried || !shouldAutoRetry(fresh, store.read().jobs)) return;
+    const spec = retrySpec(fresh, { errorOutput: fresh.log ? tailFile(fresh.log) : "" });
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "sent back"; x.reviewNote = "auto-retry: the run failed on its own"; x.reviewedAt = Date.now(); x.autoRetried = true; } });
+    let r;
+    try { r = handOut({ agent: spec.agent, task: spec.task, files: spec.files, againOf: spec.again }); }
+    catch (e) {
+      store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "finished"; delete x.autoRetried; delete x.reviewNote; delete x.reviewedAt; } });
+      store.log({ kind: "note", job: j.id, agent: j.agent, text: `auto-retry for job ${j.id} refused, it goes to review instead: ${e.message}` });
+      return;
+    }
+    store.update((s) => {
+      const x = s.jobs.find((k) => k.id === r.job.id); if (x) x.autoRetry = true;
+      const y = s.jobs.find((k) => k.id === j.id); if (y) y.retryJob = r.job.id;
+    });
+    try { cleanupRejected(fresh); } catch {}
+    store.log({ kind: "retry", job: j.id, agent: j.agent, worker: j.worker, text: `failed on its own; retried as job ${r.job.id}${r.held ? " (held until the machine has room)" : ""}.` });
+  } catch (e) {
+    store.log({ kind: "note", job: j.id, agent: j.agent, text: `auto-retry skipped for job ${j.id}: ${e.message}` });
+  }
+}
+
+// Queued tasks never wait for a review: after every sweep (and on status and
+// the driver's heartbeat) a ready task that names its agent goes straight to
+// handOut while that agent has room. Agent-less tasks still go through
+// autoNext when a job is accepted. A refused handoff is retried on the next
+// sweep but logged only once per process.
+const fillMissed = new Set();
+export function fillSlots() {
+  try {
+    const s = store.read(), g = s.goal;
+    if (!g || g.status !== "running") return;
+    const dir = g.dir;
+    expireStale(dir, g.id);
+    const busyFiles = s.jobs.filter((j) => ["held", "waiting", "running"].includes(j.status)).flatMap((j) => j.files || []);
+    let slots = 0;
+    for (const agent of Object.keys(PUBLISHED_MAX)) slots += Math.max(0, limitOf(agent) - copySlots(s, agent, dir).length);
+    if (!slots) return;
+    let handed = 0;
+    for (const t of readyTasks(dir, { busyFiles, limit: slots, goal: g.id }, store.dir)) {
+      if (!t.agent) continue;
+      try {
+        const r = handOut({ agent: t.agent, task: t.task, files: t.files || [], items: parseItemArg(t.items || []), title: t.title || "" });
+        handed++;
+        finishTask(dir, t.id, r.job.id, store.dir);
+        markRefillTaken(dir, t.id, r.job.id);
+        store.log({ kind: "note", text: `Ready queue: "${t.task.slice(0, 80)}" went to ${t.agent} automatically as job ${r.job.id} (a copy slot was free).` });
+      } catch (e) {
+        if (!fillMissed.has(t.id)) { fillMissed.add(t.id); store.log({ kind: "note", text: `Ready queue: "${t.task.slice(0, 80)}" stays queued — ${e.message}` }); }
+      }
+    }
+    refillQueue(dir, { freeSlots: slots - handed, busyFiles, goal: g.id });
+  } catch {}
+}
+
+// ---------------------------------------------------------------- backlog refill
+// When the ready queue runs dry while copy slots sit free, refill() pulls open
+// backlog items (test/docs/task/bug kinds only) into it so autoNext always has
+// work for a freed agent. Queue tasks carry no extra fields, so each refill
+// remembers its backlog item in refills.json; the take is marked with the job
+// id when the task is actually handed out (markRefillTaken, called wherever a
+// queued task starts).
+const refillsFile = () => path.join(store.dir, "refills.json");
+const REFILL_LOW = 3;
+function readRefills() { try { return JSON.parse(fs.readFileSync(refillsFile(), "utf8")) || {}; } catch { return {}; } }
+function writeRefills(d) { try { writeAtomic(refillsFile(), JSON.stringify(d, null, 2) + "\n"); } catch {} }
+function rememberRefill(dir, taskId, backlogId) {
+  const d = readRefills(); (d[dir] ||= {})[taskId] = backlogId; writeRefills(d);
+}
+// The refills still waiting in this goal's queue. An entry whose task is no
+// longer pending for the goal (it expired with an older goal) is dropped, so
+// its backlog item can be refilled again instead of counting as queued forever.
+function liveRefills(dir, goal) {
+  const d = readRefills(), m = d[dir];
+  if (!m) return {};
+  const live = new Set(pendingTasks(dir, store.dir, goal).map((t) => String(t.id)));
+  let changed = false;
+  for (const k of Object.keys(m)) if (!live.has(String(k))) { delete m[k]; changed = true; }
+  if (changed) { if (!Object.keys(m).length) delete d[dir]; writeRefills(d); }
+  return m;
+}
+// Pending tasks an older goal left in this project's queue are retired, once,
+// with a log line: they never go to the running goal.
+export function expireStale(dir, goal) {
+  try {
+    const gone = expireTasks(dir, goal, store.dir);
+    if (gone.length) store.log({ kind: "note", text: `Ready queue: ${gone.length} task${gone.length === 1 ? "" : "s"} left from an earlier goal expired (${gone.map((t) => `"${t.task.slice(0, 40)}"`).join(", ")}); they are not handed to this goal.` });
+  } catch {}
+}
+export function markRefillTaken(dir, taskId, jobId) {
+  const d = readRefills(), m = d[dir];
+  if (!m || !(taskId in m)) return;
+  const backlogId = m[taskId];
+  delete m[taskId]; if (!Object.keys(m).length) delete d[dir];
+  writeRefills(d);
+  try { if (markTaken(dir, backlogId, jobId)) store.log({ kind: "note", text: `Backlog #${backlogId} is job ${jobId}'s now.` }); } catch {}
+}
+// Queue length below REFILL_LOW with freeSlots to spare: add refill tasks,
+// skipping backlog items already queued (they aren't marked taken until they
+// start, so the map is what keeps a later sweep from queueing them twice).
+export function refillQueue(dir, { freeSlots, busyFiles, goal }) {
+  try {
+    const queueLen = queueView(dir, store.dir, goal).length;
+    if (queueLen >= REFILL_LOW || freeSlots <= 0) return;
+    const queued = new Set(Object.values(liveRefills(dir, goal)));
+    const r = refill(dir, { queueLen, freeSlots, backlog: openBacklog(dir).filter((it) => !queued.has(it.id)), busyFiles });
+    for (const t of r.tasks) {
+      const item = addTask(dir, { task: t.task, files: t.files || [], goal }, store.dir);
+      rememberRefill(dir, item.id, t.backlogId);
+    }
+    if (r.tasks.length) store.log({ kind: "note", text: `Ready queue refilled from the backlog: ${r.tasks.length} task${r.tasks.length === 1 ? "" : "s"} queued.` });
+  } catch {}
+}
+
+export function claimCopy(s, agent, dir, limit, prefer = 0) {
+  const used = new Set(copySlots(s, agent, dir).map((j) => j.copy));
+  if (prefer > 0 && prefer <= limit && !used.has(prefer)) return prefer;
+  for (let i = 1; i <= limit; i++) if (!used.has(i)) return i;
+  return 0;
+}
+// Room for one more started copy of this agent: copies already launched (still
+// running) and when the newest one started feed the ramp check.
+export function copyRoom(s, agent, machine) {
+  const started = s.jobs.filter((j) => j.agent === agent && j.copy && j.startedAt);
+  const running = started.filter((j) => j.status === "running" || j.status === "waiting").length;
+  const lastStartAt = Math.max(0, ...started.map((j) => j.startedAt));
+  return roomForCopy(machine, { running, lastStartAt });
+}
+
+// The actual handoff, shared by `delegate` and the queue's auto-next: checks the
+// agent is still available, enforces strike caps and file conflicts, builds the
+// prompt (project rules + guardrails), snapshots the world, and launches. Agents
+// with copyLimit > 1 (Devin, up to 10, lowered by settings constanceMaxCopies)
+// get an editing job in their own git worktree on their own branch, tracked as a
+// numbered worker; it merges into the repo only after review accepts it. Copies
+// ramp up: when the machine has no room yet (constance-ramp.mjs), the job is
+// held — its files and number stay reserved — and releaseHeld() starts it later.
+// Throws with a human reason on any refusal; returns { job, who, verdict, practice, held }.
+export function handOut({ agent, task, files = [], preferCopy = 0, items = [], title = "", againOf = null }) {
+  const g = store.read().goal;
+  if (!g || g.status !== "running") throw new Error("No goal is running (stopped or paused), so nothing is handed out.");
+  if (!agent || !task) throw new Error("delegate needs --agent ID and --task TEXT");
+  const banned = files.filter(isProtectedPath);
+  if (banned.length) throw new Error(`Only Constance writes ${banned.join(", ")}: no worker may be given .git/ or .constance/ files.`);
+  // Second-try rule: work sent back twice is never resent as it was; it is split
+  // into smaller jobs (fewer files each) or she does it herself.
+  const twice = secondTry(store.read().jobs, { files, againOf });
+  if (twice) throw new Error(twice.reason);
+  const verdict = judged(freshData()).find((a) => a.id === agent);
+  if (!verdict?.available) throw new Error(`${agent} is not available: ${verdict ? verdict.reason : "unknown agent"}. Run \`agents\` and pick another, or do it yourself.`);
+  const dir = g.dir;
+  // The cached repo brief (layout, test loop, rules, never-touch list) rides at
+  // the top of every worker prompt; briefFor rebuilds it only when the tree
+  // moved a lot or the cache is a week old.
+  let brief = "";
+  try { brief = briefFor(dir, { cacheDir: path.join(store.dir, "briefs") }); } catch {}
+  // Guardrail strikes shrink what this agent may touch: after a violation it gets
+  // smaller tasks only, enforced here rather than left to her judgment.
+  const strikes = Number(store.read().guards?.[agent]?.strikes) || 0;
+  const cap = fileCap(strikes);
+  if (files.length > cap) throw new Error(`${agent} broke a guardrail before, so it gets smaller tasks: at most ${cap} file${cap === 1 ? "" : "s"} per job (it asked for ${files.length}). Split the work or pick another agent.`);
+  const practice = practiceMode();
+  const account = verdict.accountId ? { id: verdict.accountId, label: verdict.account } : null;
+  // Per-project rules are read fresh for every handoff; guardrails go to every
+  // delegated agent (they are all fast/free models).
+  const extra = rulesBlock(readProjectRules(dir)) + "\n" + guardrailBlock(files);
+  const limit = limitOf(agent);
+  const machine = readMachine();
+  const job = store.update((s) => {
+    const busy = conflicts(s.jobs, dir, files);
+    if (busy.length) return { busy };
+    const useCopy = limit > 1 && files.length > 0 && !practice;
+    let copy = 0, worker = "", room = { ok: true, reason: "" };
+    if (useCopy) {
+      const slots = copySlots(s, agent, dir);
+      if (slots.length >= limit) return { cap: limit };
+      copy = claimCopy(s, agent, dir, limit, preferCopy);
+      if (!copy) return { cap: limit };
+      worker = `${verdict.name} ${copy}`;
+      // Older held copies go first: a new one never jumps the line.
+      room = s.jobs.some((j) => j.agent === agent && j.status === "held") ? { ok: false, reason: "earlier copies are still held" } : copyRoom(s, agent, machine);
+    }
+    const id = s.next++;
+    const j = { id, goal: g.id, agent, account, repo: dir, dir, files, task, status: practice ? "finished" : room.ok ? "waiting" : "held", createdAt: Date.now(), doneInTmp: true };
+    if (items.length) j.items = items;
+    if (title) j.title = String(title).trim().slice(0, 80);
+    if (Number.isFinite(againOf) && againOf > 0) j.againOf = againOf;
+    if (useCopy) { j.copy = copy; j.worker = worker; j.worktree = worktreeFor(id); j.branch = branchFor(id); }
+    if (!room.ok) j.heldReason = room.reason;
+    // Claimed now, so a second handOut racing this one sees the start and ramps.
+    if (useCopy && room.ok) j.startedAt = Date.now();
+    if (practice) { j.finishedAt = Date.now(); j.summary = "(practice run: the prompt is in the log, nothing was launched)"; }
+    // Practice shows the same prompt a real copy would get: its worktree for the
+    // pwd check and the done file. Only the would-be path is recorded
+    // (practiceWorktree), so nothing is created, merged or cleaned up for it.
+    const asCopy = limit > 1 && files.length > 0;
+    if (asCopy && practice) { j.practiceWorktree = worktreeFor(id); j.practiceBranch = branchFor(id); }
+    const wt = j.worktree || j.practiceWorktree, br = j.branch || j.practiceBranch;
+    // Copies share the repo's one stash, so their prompts forbid it. And a job
+    // that works in the project folder itself can't write its done file there
+    // (inside the sandbox its temp folder is /tmp, which is where the prompt
+    // must point — a done file in the project would reload the owner's shell).
+    const promptExtra = extra;
+    const built = asCopy
+      ? handoffPrompt({ id, dir, task, files, account, worktree: wt, branch: br, mainDir: dir }, promptExtra)
+      : handoffPrompt(j, promptExtra);
+    const body = built.split(doneFile(asCopy ? wt : dir, id)).join(doneFile("/tmp", id));
+    j.prompt = brief ? `Repo brief:\n${brief}\n\n${body}` : body;
+    s.jobs.push(j);
+    return j;
+  });
+  if (job.busy) throw new Error(`Those files overlap job ${job.busy.map((b) => `${b.id} (${b.agent}: ${b.files.join(", ")})`).join("; ")}. Wait for it, or split the work differently.`);
+  if (job.cap) throw new Error(`${agent} already has ${job.cap} copies running or held (the limit is ${job.cap}). Wait for one to be reviewed, or hand the task to another agent.`);
+  const who = (job.worker || verdict.name) + (verdict.account ? ` (${verdict.account})` : "");
+  if (practice) {
+    store.log({ kind: "practice", job: job.id, agent, account: verdict.account, reason: verdict.reason, files, text: task, prompt: job.prompt, ...(job.practiceWorktree ? { worktree: job.practiceWorktree, branch: job.practiceBranch } : {}) });
+    return { job, who, verdict, practice: true };
+  }
+  if (job.status === "held") {
+    store.log({ kind: "held", job: job.id, agent, worker: job.worker, account: verdict.account, files, text: `${task} — held: ${job.heldReason}` });
+    return { job, who, verdict, practice: false, held: true };
+  }
+  launchJob(job, verdict.account);
+  return { job, who, verdict, practice: false };
+}
+
+// Starts a reserved job (status "waiting"): worktree for a copy, done-file setup,
+// guard snapshot, then the sandboxed agent. Throws (and marks the job stopped)
+// when it can't launch.
+export function launchJob(job, accountLabel = job.account?.label || "") {
+  const agent = job.agent, dir = job.dir, files = job.files || [];
+  // No project folder, no launch: checked before a worktree or anything else.
+  const noDir = projectDirProblem(dir, ENV);
+  if (noDir) {
+    store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); if (j) { j.status = "stopped"; j.summary = `(not launched: ${noDir})`; } });
+    store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${noDir}` });
+    throw new Error(`refusing to launch a worker: ${noDir}`);
+  }
+  // A copy job gets its worktree before anything else: no worktree, no launch.
+  if (job.worktree) {
+    try { createWorktree(dir, job.id); }
+    catch (e) {
+      store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(no worktree: ${e.message})`; });
+      store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${e.message}` });
+      throw new Error(`${agent} copy couldn't get its worktree: ${e.message}`);
+    }
+  }
+  const rd = runDir(job);
+  excludeDoneFiles(rd);
+  // Snapshot the world before the run: the post-run guard checks the diff and
+  // these lists against it.
+  const before = guardSnapshot(ENV, rd);
+  store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.guardBefore = before; });
+  const logPath = path.join(store.dir, `job-${job.id}.log`);
+  const fd = fs.openSync(logPath, "w");
+  // A non-seated account's login lives in its own home: pin the CLI to it, and
+  // that home is the agent's own, so it is writable inside the sandbox too.
+  const acctEnv = accountEnv(agent, job.account?.id);
+  // Prompts are off, so the agent only ever runs inside the sandbox: write access
+  // to this worktree (or project), its own config/login folders and a fresh temp
+  // folder. If it can't be sandboxed, nothing launches.
+  let box;
+  try {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `constance-job-${job.id}-`));
+    store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.tmp = tmp; });
+    // The done file goes in a copy's worktree, or in the job's own sandbox tmp
+    // for a project-folder job (inside the sandbox that tmp is /tmp, which is
+    // what the prompt tells the agent): never inside the project itself.
+    const doneDir = job.doneInTmp || !job.worktree ? tmp : rd;
+    fs.mkdirSync(path.join(doneDir, ".constance"), { recursive: true });
+    try { fs.rmSync(doneFile(doneDir, job.id)); } catch {}
+    // A project-folder job sees the project's .constance/ (her handoff.md,
+    // backlog and rules) read-only: only the controller writes there. A copy's
+    // .constance/ is its own worktree's, where its done file goes.
+    const readOnly = [];
+    if (!job.worktree) {
+      const cdir = path.join(rd, ".constance");
+      if (!fs.existsSync(cdir) && !insidePlugins(rd, ENV)) { try { fs.mkdirSync(cdir, { recursive: true }); excludeDoneFiles(rd); } catch {} }
+      readOnly.push(cdir);
+    }
+    box = sandboxLaunch(launchCommand(agent, job.prompt), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly });
+  } catch (e) {
+    fs.closeSync(fd);
+    store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(not launched: ${e.message})`; });
+    store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${e.message}` });
+    throw new Error(`${agent} can't run sandboxed, so it was not launched: ${e.message}`);
+  }
+  const [cmd, ...args] = box.cmd;
+  const child = spawn(cmd, args, { cwd: rd, env: box.env, detached: true, stdio: ["ignore", fd, fd] });
+  child.unref();
+  store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "running"; j.pid = child.pid; j.startedAt = Date.now(); j.log = logPath; });
+  store.log({ kind: "handoff", job: job.id, agent, worker: job.worker, account: accountLabel, files, text: job.task });
+}
+
+// Held copies start by themselves, oldest first and one at a time per agent, as
+// soon as the machine has room (and the agent is still under its limits). Called
+// from wait, jobs and the driver's heartbeat. Returns the jobs it started.
+export function releaseHeld() {
+  const g = store.read().goal;
+  if (!g || g.status !== "running" || practiceMode()) return [];
+  const agents = [...new Set(store.read().jobs.filter((j) => j.status === "held").map((j) => j.agent))];
+  if (!agents.length) return [];
+  let verdicts = null;
+  const started = [];
+  for (const agent of agents) {
+    // Memory is read fresh before every start (finding 17).
+    const machine = readMachine();
+    verdicts ??= judged(readData());
+    const v = verdicts.find((a) => a.id === agent);
+    const pick = store.update((s) => {
+      const j = s.jobs.filter((x) => x.agent === agent && x.status === "held").sort((a, b) => a.id - b.id)[0];
+      if (!j) return null;
+      const room = v?.available ? copyRoom(s, agent, machine) : { ok: false, reason: v ? v.reason : "not available" };
+      if (!room.ok) { j.heldReason = room.reason; return null; }
+      j.status = "waiting"; j.startedAt = Date.now(); delete j.heldReason;
+      return { ...j };
+    });
+    if (!pick) continue;
+    try { launchJob(pick); started.push(pick); }
+    catch (e) { store.log({ kind: "note", job: pick.id, agent, worker: pick.worker, text: `Held job ${pick.id} could not start: ${e.message}` }); }
+  }
+  return started;
+}
+
+export function delegate() {
+  const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
+  const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
+  let r;
+  try { r = handOut({ agent, task, files, items, title, againOf }); }
+  catch (e) { fail(e.message); }
+  const { job, who, verdict } = r;
+  // The scorecard sizes tasks: advice, printed when the job is bigger than this agent's record suggests.
+  const row = scoreRows(readScorecard(store.dir)).find((x) => x.agent === agent), hint = sizeHint(row);
+  if (files.length > hint.maxFiles) process.stdout.write(`Scorecard: ${agent} ${hint.note}, so jobs of up to ${hint.maxFiles} file${hint.maxFiles === 1 ? "" : "s"} suit it best (this one has ${files.length}).\n`);
+  if (r.practice) {
+    out(`Practice job ${job.id}: ${who} would take it (${verdict.reason}).${job.practiceWorktree ? ` A real run would work in its own worktree ${job.practiceWorktree} on ${job.practiceBranch}.` : ""} Nothing launched; the full prompt is in the log. Run \`wait\` to review it.`);
+    return;
+  }
+  if (r.held) {
+    out(`Job ${job.id} for ${who} is held: ${job.heldReason}. Its files are reserved and it starts by itself as soon as the machine has room; don't delegate it again. Run \`wait\`.`);
+    return;
+  }
+  out(`Job ${job.id} handed to ${who} (${verdict.reason}). ${files.length ? `It may edit ${files.join(", ")}.` : "Read-only."}${job.worker ? ` ${job.worker} works in its own worktree on ${job.branch}.` : ""} It writes ${jobDoneFile(job)} when done; run \`wait\`.`);
+}
