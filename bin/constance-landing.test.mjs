@@ -90,6 +90,51 @@ try {
   assert.equal(isProtectedPath(".constance/rules.md"), true);
   assert.equal(isProtectedPath("src/x.js"), false);
 
+  // reviewsFile sits in the mktemp state dir next to jobs.json.
+  const { reviewsFile, withMergeLock, acceptMerge, reviewMerged, batchReviewCmd } = landing;
+  assert.equal(reviewsFile(), path.join(cdir, "reviews.json"));
+
+  // withMergeLock runs fn under the pid-owned merge.lock and releases it.
+  assert.equal(withMergeLock(() => 42), 42);
+  assert.equal(fs.existsSync(path.join(cdir, "merge.lock")), false);
+
+  // Job 433 waits merged for the batch review; job 432 stays finished so
+  // acceptMerge takes its no-worktree path, then reviewMerged accepts it.
+  const jobsFile = path.join(cdir, "jobs.json");
+  const stateNow = JSON.parse(fs.readFileSync(jobsFile, "utf8"));
+  stateNow.jobs.push({ id: 433, agent: "devin", worker: "devin", status: "merged", dir: repo, task: "second job", files: ["allowed.txt"], branch: "constance/job-433", mergeCommit: job.commit, mergedAt: Date.now() });
+  fs.writeFileSync(jobsFile, JSON.stringify(stateNow));
+  fs.writeFileSync(reviewsFile(), JSON.stringify({ pending: [{ job: 432, commit: job.commit, branch: "constance/job-432", at: Date.now() }, { job: 433, commit: job.commit, branch: "constance/job-433", at: Date.now() }], reviewed: [] }));
+
+  assert.deepEqual(acceptMerge(432), { ok: true });
+
+  // reviewMerged accept: pending entry moves to reviewed, job is accepted.
+  const j432 = { ...stateNow.jobs[0], status: "merged", branch: "constance/job-432", mergeCommit: job.commit };
+  reviewMerged(j432, "accept", "looks right");
+  const afterReview = JSON.parse(fs.readFileSync(reviewsFile(), "utf8"));
+  assert.deepEqual(afterReview.pending.map((p) => p.job), [433]);
+  assert.equal(afterReview.reviewed.at(-1).verdict, "ok");
+  assert.equal(JSON.parse(fs.readFileSync(jobsFile, "utf8")).jobs.find((x) => x.id === 432).status, "accepted");
+
+  // batchReviewCmd bare prints the batch prompt; --apply "433 ok" confirms it.
+  const writes = [];
+  const origWrite = process.stdout.write;
+  process.stdout.write = (s) => { writes.push(String(s)); return true; };
+  const argvLen = process.argv.length;
+  try {
+    batchReviewCmd();
+    const verdictFile = path.join(root, "verdicts.txt");
+    fs.writeFileSync(verdictFile, "433 ok\n");
+    process.argv.push("--apply", verdictFile);
+    batchReviewCmd();
+  } finally {
+    process.stdout.write = origWrite;
+    process.argv.length = argvLen;
+  }
+  assert.ok(writes.join("").includes("433"), "batch prompt names the pending job");
+  assert.equal(JSON.parse(fs.readFileSync(jobsFile, "utf8")).jobs.find((x) => x.id === 433).status, "accepted");
+  assert.deepEqual(JSON.parse(fs.readFileSync(reviewsFile(), "utf8")).pending, []);
+
   // Malformed job input never throws — each bad call is caught and logged.
   for (const bad of [null, undefined, 42, "x", {}, { files: "nope" }, { files: ["a"], dir: path.join(root, "no-such-dir") }, { id: 1 }]) {
     assert.doesNotThrow(() => commitForJob(bad), `commitForJob(${JSON.stringify(bad)})`);
