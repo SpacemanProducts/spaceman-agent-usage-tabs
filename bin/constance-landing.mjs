@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { SELF, ENV, store, arg, out, fail, runDir, readSettings } from "./constance-ctx.mjs";
+import { SELF, ENV, store, arg, out, fail, runDir, readSettings, readData, judged, limitOf, copySlots } from "./constance-ctx.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { dirtyPaths } from "./constance-guard.mjs";
 import { mergeBranch, dropWorktree, repoBranch } from "./constance-worktree.mjs";
@@ -17,7 +17,10 @@ import { withLock } from "./constance-mergelock.mjs";
 import { selfMerge, selfMergeBranch, runSuite, testCommands, addPending, markReviewed, revertMerge } from "./constance-selfmerge.mjs";
 import { settling } from "./constance-jobs.mjs";
 import { sendBackAdvice } from "./constance-retry.mjs";
-import { recordReview } from "./constance-scorecard.mjs";
+import { recordReview, readScorecard, rankAgents } from "./constance-scorecard.mjs";
+import { preferOrder } from "./constance-agents.mjs";
+import { handOut } from "./constance-handouts.mjs";
+import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
 import { batches, batchPrompt, parseVerdicts, applyVerdicts } from "./constance-batchreview.mjs";
 import { keepTokens } from "./constance-statusview.mjs";
 
@@ -374,18 +377,119 @@ export function mergedDiff(j) {
   return d.status === 0 ? d.stdout : "";
 }
 
+// The files a self-merged job actually changed: the same commit pair
+// mergedDiff() diffs, name-only. Feeds riskOf() for the first-review split.
+export function mergedFiles(j) {
+  const c = j.mergeCommit || j.commit;
+  if (!c || !/^[0-9a-f]{7,40}$/i.test(String(c))) return [];
+  const d = safeGit(j.dir, ["diff", "--name-only", `${c}^`, c]);
+  return d.status === 0 ? d.stdout.split("\n").filter(Boolean) : [];
+}
+
+// A judged agent that can run copies and still has a copy slot free — the only
+// kind allowed to take a first review (a read-only job that must never wait
+// behind, or crowd out, real work). readData(), not freshData(): handOut()
+// re-judges fresh itself, and a stale pick just fails there. "" when none is
+// free; the caller then leaves the job on the lead's path unchanged.
+function freeReviewAgent(s, dir) {
+  const busy = new Set(s.jobs.filter((j) => j.agent && !j.copy && ["held", "waiting", "running"].includes(j.status)).map((j) => j.agent));
+  const open = judged(readData()).filter((a) => a.available);
+  const card = readScorecard(store.dir);
+  const order = rankAgents(open.map((a) => a.id), card);
+  for (const a of preferOrder(order.map((id) => open.find((v) => v.id === id)).filter(Boolean), card)) {
+    if (busy.has(a.id) || limitOf(a.id) < 2) continue;
+    if (copySlots(s, a.id, dir).length >= limitOf(a.id)) continue;
+    return a.id;
+  }
+  return "";
+}
+
+// handOut lives in constance-handouts.mjs (the split copy of the one in
+// constance.mjs); a bound dep wins when constance.mjs provides one.
+const handout = (spec) => (typeof hooks.handOut === "function" ? hooks.handOut(spec) : handOut(spec));
+
 // `batchreview`: her background review of self-merged jobs, up to five at a
-// time (constance-batchreview.mjs). Bare prints the batch prompt — every
-// pending job's id, task and diff plus the one-line reply contract. With
-// --apply FILE it parses the verdict reply ("ID ok" / "ID fail: reason"; a
-// missing or garbled verdict counts as a fail) and applies it: ok confirms the
-// merge, fail reverts it through the same revertMerge path `review` uses.
+// time (constance-batchreview.mjs). A routine job — riskOf() finds no
+// sandbox/guard/pacing/credential/merge touch in its changed files or diff —
+// first goes to a free copy agent as a read-only VERDICT review
+// (constance-firstreview.mjs): the merged job remembers it as firstReviewJob,
+// the review job as firstReviewOf. When that review finishes, the next run
+// parses its verdict and routes it: a clean pass auto-accepts through the
+// same ok path --apply uses; fail, unclear or newly-risky falls through to
+// the lead's batch. Risky jobs, jobs with no free agent and jobs whose review
+// is still running keep or wait on the paths below. Bare prints the batch
+// prompt — every lead-bound job's id, task and diff plus the one-line reply
+// contract. With --apply FILE it parses the verdict reply ("ID ok" / "ID fail:
+// reason"; a missing or garbled verdict counts as a fail) and applies it: ok
+// confirms the merge, fail reverts it through the same revertMerge path
+// `review` uses.
 export function batchReviewCmd() {
-  const batch = batches(store.read().jobs)[0] || [];
-  if (!batch.length) { out("No merged jobs are waiting for review."); return; }
+  dep("sweep")();
+  const pending = batches(store.read().jobs)[0] || [];
+  if (!pending.length) { out("No merged jobs are waiting for review."); return; }
   const apply = arg("--apply");
+  const batch = [];
+  const news = [];
+  let withReview = 0;
+  for (const j of pending) {
+    const cur = store.read().jobs.find((k) => k.id === j.id);
+    if (!cur || cur.status !== "merged") continue;
+    if (cur.firstReviewJob) {
+      const rj = store.read().jobs.find((k) => k.id === cur.firstReviewJob);
+      if (rj && (["waiting", "running", "held"].includes(rj.status) || (rj.status === "finished" && settling(rj)))) { withReview++; continue; }
+      if (rj && rj.status === "finished") {
+        try {
+          const v = parseVerdict(rj.summary || "");
+          const r = route({ risky: riskOf(cur, mergedFiles(cur), mergedDiff(cur)).risky, verdict: v.verdict, jobStatus: "merged" });
+          // The review job did its job either way: take it out of the
+          // finished queue so `wait` doesn't hand it to her as new work.
+          store.update((s) => { const x = s.jobs.find((k) => k.id === rj.id); if (x && x.status === "finished") { x.status = "accepted"; x.reviewedAt = Date.now(); x.reviewNote = `first review of job ${cur.id}: ${v.verdict}`; } });
+          if (r === "auto-accept") {
+            const note = v.reasons.join("; ") || "first review passed";
+            store.log({ kind: "review", job: cur.id, agent: cur.agent, worker: cur.worker, verdict: "accept", text: `first review: ${note}` });
+            markReviewed(reviewsFile(), cur.id, "ok");
+            store.update((s) => { const x = s.jobs.find((k) => k.id === cur.id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } });
+            score(cur, "accept");
+            const nx = dep("autoNext")(cur); if (nx.trim()) news.push(nx.trim());
+            news.push(`Job ${cur.id} auto-accepted on a clean first review.`);
+          } else {
+            batch.push(cur);
+            news.push(`Job ${cur.id}'s first review came back ${v.verdict === "unclear" ? "unclear" : v.verdict}; it stays with the lead.`);
+          }
+        } catch (e) {
+          store.log({ kind: "note", job: cur.id, text: `first review of job ${cur.id} not applied: ${e.message}` });
+          batch.push(cur);
+        }
+        continue;
+      }
+      // The review job is gone or died without a verdict: the lead reviews it.
+      batch.push(cur);
+      continue;
+    }
+    const diff = mergedDiff(cur);
+    if (riskOf(cur, mergedFiles(cur), diff).risky) { batch.push(cur); continue; }
+    const agent = freeReviewAgent(store.read(), cur.dir);
+    if (!agent) { batch.push(cur); continue; }
+    try {
+      const r = handout({ agent, task: reviewPrompt(cur, diff, cur.summary), files: [] });
+      store.update((s) => {
+        const x = s.jobs.find((k) => k.id === r.job.id); if (x) x.firstReviewOf = cur.id;
+        const y = s.jobs.find((k) => k.id === cur.id); if (y && y.status === "merged") y.firstReviewJob = r.job.id;
+      });
+      store.log({ kind: "note", job: cur.id, agent: cur.agent, text: `Job ${cur.id} got a read-only first review from ${agent} (job ${r.job.id}${r.held ? ", held until the machine has room" : ""}); the lead sees it only if the verdict isn't a clean pass.` });
+      withReview++;
+      news.push(`Job ${cur.id} went to ${agent} for a first review (job ${r.job.id}).`);
+    } catch (e) {
+      store.log({ kind: "note", job: cur.id, text: `first review of job ${cur.id} not handed out: ${e.message}` });
+      batch.push(cur);
+    }
+  }
+  if (!batch.length) {
+    out(`No merged jobs need the lead right now.${withReview ? ` ${withReview} ${withReview === 1 ? "is" : "are"} with a first reviewer.` : ""}${news.length ? " " + news.join(" ") : ""}`);
+    return;
+  }
   if (!apply) {
-    process.stdout.write(`Batch review: ${batch.length} merged job${batch.length === 1 ? "" : "s"} waiting for review (${batch.map((j) => j.id).join(", ")}). Reply with one line per job — "<id> ok" or "<id> fail: <reason>" — and run: C batchreview --apply FILE\n\n`);
+    process.stdout.write(`Batch review: ${batch.length} merged job${batch.length === 1 ? "" : "s"} waiting for review (${batch.map((j) => j.id).join(", ")})${withReview ? `; ${withReview} more ${withReview === 1 ? "is" : "are"} with a first reviewer` : ""}. Reply with one line per job — "<id> ok" or "<id> fail: <reason>" — and run: C batchreview --apply FILE\n\n`);
     out(batchPrompt(batch, { diffOf: mergedDiff }));
     return;
   }
@@ -416,5 +520,5 @@ export function batchReviewCmd() {
     },
   });
   const failed = summary.revertFailed.length ? ` ${summary.revertFailed.length} revert${summary.revertFailed.length === 1 ? "" : "s"} failed — still merged and pending: ${summary.revertFailed.join(", ")}.` : "";
-  out(`Batch review applied: ${summary.ok} confirmed, ${summary.reverted} reverted.${failed}${extras.length ? " " + extras.join(" ") : ""}`);
+  out(`Batch review applied: ${summary.ok} confirmed, ${summary.reverted} reverted.${failed}${extras.length ? " " + extras.join(" ") : ""}${news.length ? " " + news.join(" ") : ""}`);
 }
