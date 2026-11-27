@@ -9,6 +9,24 @@ import { makeWorld } from "./constance-testkit.mjs";
 
 const { CLI, root, state, bin, repo, tabs, fakeHome, worktrees, proc, env, run, status, until, writeData, git, soon, setLoad, setMem } = makeWorld("constance-e2e-");
 
+// The driver and every `C` child sleep real minutes between checks (wall waits,
+// pause ticks, the sweep tick, `wait`'s 5 s poll). A tiny preload scales
+// setTimeout/setInterval in every node child ~20x via NODE_OPTIONS — the same
+// trick as constance-queue4.test.mjs. Date.now deadlines (wait timeouts, the
+// wall's 60 s resume grace, the heartbeat gap) and Atomics waits are untouched,
+// so every assert still holds; the waits just get checked far more often.
+const timeScale = path.join(root, "time-scale.cjs");
+fs.writeFileSync(timeScale, `const F = 0.05;
+const st = globalThis.setTimeout, si = globalThis.setInterval;
+const patch = (real) => function (cb, ms, ...a) {
+  return typeof cb === "function" && typeof ms === "number" ? real(cb, ms * F, ...a) : real(cb, ms, ...a);
+};
+globalThis.setTimeout = patch(st);
+globalThis.setInterval = patch(si);
+`);
+env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${timeScale}`].filter(Boolean).join(" ");
+env.CONSTANCE_WAIT_TICK_MS = "2000";
+
 assert.equal(run("start", "--dir", repo, "--goal", "add b").status, 0);
 assert.match(run("start", "--dir", repo, "--goal", "other").stderr, /already on a goal/, "one goal at a time");
 assert.ok(await until(() => status().goal.status === "done"), "the goal finishes: " + JSON.stringify(status().goal));
@@ -245,6 +263,14 @@ $C wait --timeout 30 > "${root}/wait-q3.json"
 $C review 10 accept --note "i ok" > "${root}/review-q3.txt" 2>&1
 echo "Queue report: q, h and i all done."
 `, { mode: 0o755 });
+// Devin's copy slots would grab the agent-less queued tasks the moment they
+// are queued (fillSlots runs every sweep); with Devin spent they can only be
+// handed to grok on the accept, which is what this block asserts.
+fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
+  { id: "claude", installed: true, signedIn: true, limits: [{ title: "Session", percent: 0.1, resetsAt: soon(4) }, { title: "Weekly", percent: 0.1, resetsAt: soon(150) }] },
+  { id: "grok", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
+  { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.94 }] },
+  { id: "copilot", installed: true, signedIn: true, limits: [{ title: "Monthly", percent: 0.94 }] }] }));
 assert.equal(run("start", "--dir", repo, "--goal", "queue goal").status, 0);
 assert.ok(await until(() => status().goal && status().goal.status === "done"), "the queue goal finishes: " + JSON.stringify(status().goal));
 {
@@ -524,6 +550,12 @@ echo "Report: done."
 p="\${@: -1}"; C="node ${CLI}"
 # A goal's first planning step (not a nudge) records the goal its handoff names.
 [[ "$p" != *"goal is not finished"* ]] && grep -m1 '^# Handoff: ' <<<"$p" >> "${root}/retry-goals.txt"
+# Keep the ready queue at REFILL_LOW pending tasks (pinned to copilot, which is
+# never available, so none ever launches): with fast sweeps the backlog refill
+# would otherwise queue the backlog items this goal adds and hand them to a
+# free Devin slot before the goal ends — the use-it-or-lose-it spare goal below
+# needs them still open when the queue empties.
+if [[ ! -e "${root}/parked" ]]; then touch "${root}/parked"; for i in $(seq 1 16); do $C queue --task "parked $i" --agent copilot >> "${root}/retry.out" 2>&1; done; fi
 if grep -q "retry goal" <<<"$p"; then
   touch "${root}/go"
   $C delegate --agent grok --files r1.txt,r2.txt --task "add r" >> "${root}/retry.out" 2>&1
@@ -544,6 +576,14 @@ if grep -q "retry goal" <<<"$p"; then
   $C spare >> "${root}/retry.out" 2>&1
 elif grep -q "Use it or lose it" <<<"$p"; then
   $C backlog done 1 >> "${root}/retry.out" 2>&1
+  # The backlog refill may already have handed item #1 to a free Devin slot as
+  # soon as this goal started (the queue is empty and copies are free): wait
+  # for that job if it exists, accept it, and tick the item so the goal still
+  # ends in this one step.
+  $C wait --timeout 30 > "${root}/spare-wait.json" 2>&1
+  sid=$(node -e 'try{const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review?w.review.id:"")}catch(e){console.log("")}' "${root}/spare-wait.json")
+  [[ -n "$sid" ]] && $C review "$sid" accept --note "ok" >> "${root}/retry.out" 2>&1
+  $C check 1 --note "done" >> "${root}/retry.out" 2>&1
 fi
 echo "Report: done."
 `, { mode: 0o755 });
@@ -858,7 +898,7 @@ fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 $C delegate --agent grok --files br.txt --task "add br" >> "${root}/wire.out" 2>&1
 touch "${root}/go"
-sleep 40
+sleep 12
 $C wait --timeout 30 > "${root}/wire-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/wire-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note "ok" >> "${root}/wire.out" 2>&1
@@ -915,6 +955,15 @@ exit 0
 writeData();
 assert.equal(run("start", "--dir", repo, "--goal", "wall resume goal").status, 0);
 assert.ok(await until(() => { const g = status().goal; return g && g.status === "paused" && /hit its limit/.test(g.pauseReason || ""); }, 30000), "the wall exit pauses the goal: " + JSON.stringify(status().goal));
+// The stated reset needs minute precision to parse (hence +3 min above), but
+// once wall.json exists `until` is epoch ms: pull it to ~10 s out so the driver
+// still waits out the stated reset plus the 60 s grace without a 4-minute stall.
+{
+  const wp = path.join(tabs, "constance", "wall.json");
+  const w = JSON.parse(fs.readFileSync(wp, "utf8"));
+  w.until = Date.now() + 10e3;
+  fs.writeFileSync(wp, JSON.stringify(w) + "\n");
+}
 assert.ok(await until(() => status().goal && status().goal.status === "done", 360000), "the wall-paused goal resumes by itself: " + JSON.stringify(status().goal));
 {
   assert.equal(fs.readFileSync(path.join(root, "wall-resume-runs"), "utf8").trim().split("\n").length, 2, "one wall exit, one resume — no retries into the wall");
