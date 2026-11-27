@@ -271,8 +271,11 @@ you give her a goal.
 - **Multiple accounts:** when an agent has more than one Omarchy account, she judges each account's limits as its own source of free
   capacity, picks the one with the most room, and pins the handoff to it — the agent list and her log name it, like "Claude (Work)".
 - **Auto-land:** a finished copy whose guard check is clean and whose changes stay inside the files it was allowed lands itself once
-  the tests its diff can reach pass, instead of waiting on a review of every job. On by default; set `"constanceAutoLand": false` in
-  `settings.json` to turn it off. *Groundwork, not yet live.*
+  the tests its diff can reach pass, instead of waiting on a review of every job. This is the real landing path now: `runSelfMerge`
+  in `bin/constance-landing.mjs` calls `runLanding` in `bin/constance-autolandrun.mjs` — the guard and file-list checks gate it, the
+  affected tests run sandboxed outside the merge lock, then the branch rebases and merges `--no-ff` under it. On by default; set
+  `"constanceAutoLand": false` in `settings.json` to keep the old whole-suite self-merge. The watchdog that runs the full suite every
+  10 landings and reverts the merge that broke it is built but nothing calls it yet. *Groundwork, not yet live.*
 - **Parallel Constances:** up to three Constances — A, B and C — can run side by side on the same install. Each keeps its own
   history, job numbers come from one shared counter so branches never collide, and a repository is claimed by only one of them at a
   time. Their Devin copies draw from one shared pool of at most 10 sessions across all three. *Groundwork, not yet live.*
