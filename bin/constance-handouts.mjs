@@ -13,7 +13,7 @@ import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { handoffPrompt, doneFile, conflicts } from "./constance-jobs.mjs";
 import { readProjectRules, rulesBlock, guardrailBlock } from "./constance-lessons.mjs";
 import { fileCap, snapshot as guardSnapshot } from "./constance-guard.mjs";
-import { readyTasks, finishTask, expireTasks, pendingTasks, queueView, addTask } from "./constance-queue.mjs";
+import { scanTasks, waitNotes, finishTask, expireTasks, pendingTasks, queueView, addTask } from "./constance-queue.mjs";
 import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
 import { refill } from "./constance-refill.mjs";
 import { createWorktree, dropWorktree, worktreeFor, branchFor } from "./constance-worktree.mjs";
@@ -90,11 +90,15 @@ export function autoRetry(j) {
 }
 
 // Queued tasks never wait for a review: after every sweep (and on status and
-// the driver's heartbeat) a ready task that names its agent goes straight to
-// handOut while that agent has room. Agent-less tasks still go through
-// autoNext when a job is accepted. A refused handoff is retried on the next
-// sweep but logged only once per process.
+// the driver's heartbeat) a ready task goes straight to handOut while its
+// agent has room — a task that names its agent needs that agent's free slot,
+// an agent-less one goes to the first copy agent with a free copy slot.
+// autoNext still hands the next task to the agent whose job was just
+// accepted. A refused handoff is retried on the next sweep but logged only
+// once per process; a task scanTasks holds back reports its waitReason once,
+// only when it changes.
 const fillMissed = new Set();
+const fillWaitPrev = new Map();
 export function fillSlots() {
   try {
     const s = store.read(), g = s.goal;
@@ -102,12 +106,26 @@ export function fillSlots() {
     const dir = g.dir;
     expireStale(dir, g.id);
     const busyFiles = s.jobs.filter((j) => ["held", "waiting", "running"].includes(j.status)).flatMap((j) => j.files || []);
+    // Free slots per agent: a copy agent gets its copyLimit minus the copies
+    // it already holds; scanTasks consumes them as tasks are picked.
+    const agents = {};
     let slots = 0;
-    for (const agent of Object.keys(PUBLISHED_MAX)) slots += Math.max(0, limitOf(agent) - copySlots(s, agent, dir).length);
+    for (const agent of Object.keys(PUBLISHED_MAX)) {
+      const free = Math.max(0, limitOf(agent) - copySlots(s, agent, dir).length);
+      agents[agent] = free;
+      slots += free;
+    }
     if (!slots) return;
+    // A task pinned to a non-copy agent keeps its slot too (its jobs hold no
+    // copy number, so copySlots is always empty for it), or the scan would
+    // call it unavailable and it would never go out.
+    for (const t of pendingTasks(dir, store.dir, g.id)) {
+      if (t.agent && !Object.hasOwn(agents, t.agent)) agents[t.agent] = Math.max(1, limitOf(t.agent) - copySlots(s, t.agent, dir).length);
+    }
     let handed = 0;
-    for (const t of readyTasks(dir, { busyFiles, limit: slots, goal: g.id }, store.dir)) {
-      if (!t.agent) continue;
+    const scan = scanTasks(dir, { busyFiles, limit: slots, goal: g.id, agents, copyAgents: Object.keys(PUBLISHED_MAX).filter((a) => agents[a] > 0) }, store.dir);
+    for (const n of waitNotes(scan.tasks, fillWaitPrev)) store.log({ kind: "note", text: `Ready queue: "${String(n.task).slice(0, 80)}" stays queued — ${n.reason}` });
+    for (const t of scan.ready) {
       try {
         const r = handOut({ agent: t.agent, task: t.task, files: t.files || [], items: parseItemArg(t.items || []), title: t.title || "" });
         handed++;
