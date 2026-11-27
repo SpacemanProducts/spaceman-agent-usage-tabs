@@ -80,30 +80,29 @@ const w = followUp([
 assert.match(w[0], /rate 10 -> 4 \(got worse\)/, "up-better number falling is 'got worse'");
 assert.match(w[1], /waste 8 -> 3 \(improved\)/, "down-better number falling is 'improved'");
 
-// BUG (pinned, reported): the saved done list is normalized with normName but
-// fixDone compares the RAW f.number against it, so a done entry that differs
-// only by case never marks the fix done. Fix: topDone.has(normName(f.number))
-// at bin/constance-selfimprove.mjs:161.
+// FIXED (was a pinned bug): the saved done list is normalized with normName
+// and fixDone now compares normName(f.number) against it, so a done entry
+// that differs only by case marks the fix done.
 const doneCase = followUp({ fixes: [{ n: 1, number: "Accepted-Rate", gain: "g", change: "c" }], done: ["accepted-rate"] },
   { numbers: { "accepted-rate": { value: 1 } } }, { numbers: { "accepted-rate": { value: 2 } } });
-assert.match(doneCase[0], /not done/, "BUG: case-differing done name is missed");
+assert.match(doneCase[0], /\bdone\b/, "case-differing done name marks the fix done");
+assert.ok(!/not done/.test(doneCase[0]), "case-differing done name is not 'not done'");
 
-// BUG (pinned, reported): f.number / f.n go into the label unsanitized, so a
-// newline in a fix's number name splits one 'line' into two — the output can
-// exceed its stated cap when joined. Fix: strip [\r\n] in the label at
-// bin/constance-selfimprove.mjs:202.
+// FIXED (was a pinned bug): f.number / f.n go through oneLine, which strips
+// [\r\n], so a newline in a fix's number name can no longer split one
+// 'line' into two.
 const injected = followUp([{ n: 1, number: "a\nb", gain: "g", change: "c" }], {}, {});
-assert.ok(injected[0].includes("\n"), "BUG: newline in number name survives into output");
+assert.ok(injected[0] && !injected[0].includes("\n"), "newline in number name is stripped from output");
+assert.match(injected[0], /\(a b\)/, "newline collapses to a space in the label");
 
-// BUG (pinned, reported): flat productivity records carry no `better`, so
-// betterOf defaults every metric to "up" — jobsSentBack 2 -> 5 (worse for a
-// lower-is-better count) reports '(improved)'. If the pipeline feeds
-// constance-productivity records straight in, lower-better verdicts invert.
-// Fix: carry the METRICS directions (bin/constance-productivity.mjs:186) into
-// the record or the compare argument. bin/constance-selfimprove.mjs:74.
+// FIXED (was a pinned bug): flat productivity records carry no `better`, so
+// betterOf falls back to the METRICS directions (via metricDirection's probe
+// of constance-productivity.compare): jobsSentBack is lower-is-better, so
+// 2 -> 5 is "got worse", not "improved".
 const flat = followUp([{ n: 1, number: "jobsSentBack", gain: "g", change: "c", done: true }],
   { jobsSentBack: 2 }, { jobsSentBack: 5 });
-assert.match(flat[0], /\(improved\)/, "BUG: lower-better flat metric rising reads 'improved'");
+assert.match(flat[0], /\(got worse\)/, "lower-better flat metric rising reads 'got worse'");
+assert.ok(!/\(improved\)/.test(flat[0]), "lower-better flat metric rising is not 'improved'");
 
 // ------------------------------------------- the top-3 cap
 const many = Array.from({ length: 6 }, (_, i) => `FIX ${i + 1}: num${i} | gain | change ${i}`);
