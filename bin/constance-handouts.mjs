@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
 import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { handoffPrompt, doneFile, conflicts, stateDir } from "./constance-jobs.mjs";
-import { INSTANCES, stateDir as instStateDir, sharedDir } from "./constance-instances.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor } from "./constance-instances.mjs";
 import { POOL_FILE } from "./constance-pool.mjs";
 import { withLock } from "./constance-mergelock.mjs";
 import { holdsSession } from "./constance-slots.mjs";
@@ -20,7 +20,7 @@ import { fileCap, snapshot as guardSnapshot } from "./constance-guard.mjs";
 import { scanTasks, waitNotes, finishTask, expireTasks, pendingTasks, queueView, addTask } from "./constance-queue.mjs";
 import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
 import { refill } from "./constance-refill.mjs";
-import { createWorktree, dropWorktree, worktreeFor, branchFor } from "./constance-worktree.mjs";
+import { dropWorktree, worktreeFor, branchFor } from "./constance-worktree.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
 import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
@@ -33,6 +33,41 @@ import { keepTokens } from "./constance-statusview.mjs";
 import { store, ENV, arg, out, fail, writeAtomic, readData, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
 
 export const normRel = (p) => String(p).replace(/^\.\//, "").replace(/\/+$/, "");
+
+// B and C mint job ids, branches and worktrees through constance-instances so
+// they never collide with A (or each other): ids come from the one shared
+// counter and names carry the instance prefix. A — and an unset or unknown
+// CONSTANCE_INSTANCE — keeps today's s.next ids and constance/job-N names.
+const instId = INSTANCES.includes(process.env.CONSTANCE_INSTANCE) && process.env.CONSTANCE_INSTANCE !== "A" ? process.env.CONSTANCE_INSTANCE : "";
+const mintJobId = (s) => instId
+  ? nextJobId(sharedDir(stateDir()), INSTANCES.map((i) => instStateDir(i, stateDir())))
+  : s.next++;
+const wtFor = (jobId) => (instId ? instWorktreeFor(instId, jobId) : worktreeFor(jobId));
+const brFor = (jobId) => (instId ? instBranchFor(instId, jobId) : branchFor(jobId));
+
+// createWorktree() always names constance/job-N; a B/C job's recorded
+// worktree/branch carry the instance prefix, so the worktree is made at the
+// recorded paths (identical to createWorktree's for A, whose job fields hold
+// the same values).
+function createJobWorktree(repo, job) {
+  const wt = job.worktree || worktreeFor(job.id), branch = job.branch || branchFor(job.id);
+  safeGit(repo, ["worktree", "prune"]);
+  if (fs.existsSync(wt)) {
+    safeGit(repo, ["worktree", "remove", "--force", wt]);
+    fs.rmSync(wt, { recursive: true, force: true });
+    safeGit(repo, ["worktree", "prune"]);
+  }
+  fs.mkdirSync(path.dirname(wt), { recursive: true });
+  // A retry of the same job finds its branch still there: reuse it, never
+  // delete it, as long as no worktree has it checked out.
+  const branchExists = safeGit(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).status === 0;
+  const checkedOut = branchExists && safeGit(repo, ["worktree", "list", "--porcelain"]).stdout
+    .split("\n").some((l) => l === `branch refs/heads/${branch}`);
+  const r = branchExists && !checkedOut
+    ? safeGit(repo, ["worktree", "add", wt, branch])
+    : safeGit(repo, ["worktree", "add", "-b", branch, wt, "HEAD"]);
+  if (r.status !== 0) throw new Error(`could not create worktree: ${(r.stderr || r.stdout || "").trim()}`);
+}
 
 // Paths only Constance may write: a job may never list them, and her commit
 // never stages them.
@@ -312,12 +347,12 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
       // Older held copies go first: a new one never jumps the line.
       room = s.jobs.some((j) => j.agent === agent && j.status === "held") ? { ok: false, reason: "earlier copies are still held" } : copyRoom(s, agent, machine);
     }
-    const id = s.next++;
+    const id = mintJobId(s);
     const j = { id, goal: g.id, agent, account, repo: dir, dir, files, task, status: practice ? "finished" : room.ok ? "waiting" : "held", createdAt: Date.now(), doneInTmp: true };
     if (items.length) j.items = items;
     if (title) j.title = String(title).trim().slice(0, 80);
     if (Number.isFinite(againOf) && againOf > 0) j.againOf = againOf;
-    if (useCopy) { j.copy = copy; j.worker = worker; j.worktree = worktreeFor(id); j.branch = branchFor(id); }
+    if (useCopy) { j.copy = copy; j.worker = worker; j.worktree = wtFor(id); j.branch = brFor(id); }
     if (!room.ok) j.heldReason = room.reason;
     // Claimed now, so a second handOut racing this one sees the start and ramps.
     if (useCopy && room.ok) j.startedAt = Date.now();
@@ -326,7 +361,7 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
     // pwd check and the done file. Only the would-be path is recorded
     // (practiceWorktree), so nothing is created, merged or cleaned up for it.
     const asCopy = limit > 1 && files.length > 0;
-    if (asCopy && practice) { j.practiceWorktree = worktreeFor(id); j.practiceBranch = branchFor(id); }
+    if (asCopy && practice) { j.practiceWorktree = wtFor(id); j.practiceBranch = brFor(id); }
     const wt = j.worktree || j.practiceWorktree, br = j.branch || j.practiceBranch;
     // Copies share the repo's one stash, so their prompts forbid it. And a job
     // that works in the project folder itself can't write its done file there
@@ -381,7 +416,7 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   }
   // A copy job gets its worktree before anything else: no worktree, no launch.
   if (job.worktree) {
-    try { createWorktree(dir, job.id); }
+    try { createJobWorktree(dir, job); }
     catch (e) {
       store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(no worktree: ${e.message})`; });
       store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${e.message}` });
