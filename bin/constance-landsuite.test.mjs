@@ -35,6 +35,17 @@ const readState = (dir) => JSON.parse(fs.readFileSync(path.join(dir, "landsuite.
   assert.equal(due(dir, { landedSinceLastRun: 5 }), true, "remainder + 5 hits the next window");
 }
 
+// due(): no options, junk counts and a missing state dir all count as zero
+// landings and write nothing.
+{
+  const dir = stateDir("defaults");
+  assert.equal(due(dir), false, "no options object");
+  assert.equal(due(dir, { landedSinceLastRun: "x" }), false, "non-numeric count");
+  assert.equal(due(dir, { landedSinceLastRun: -3 }), false, "negative count");
+  assert.equal(due(dir, { landedSinceLastRun: NaN }), false, "NaN count");
+  assert.equal(fs.existsSync(path.join(dir, "landsuite.json")), false, "zero landings writes no state");
+}
+
 // due(): a missing state dir and a broken landsuite.json both count as zero.
 {
   const missing = stateDir("no-such-dir");
@@ -75,6 +86,22 @@ for (const n of [1, 2, 10, 13]) {
   assert.equal(await culprit(landings(3), async () => ({ ok: false, failing: "x", tail: "" })), null, "red base");
   assert.equal(await culprit(landings(3), async () => { throw new Error("runner died"); }), null, "throwing runner");
   assert.equal(await culprit(landings(3), "not a function"), null, "non-function runner");
+  assert.equal(await culprit(landings(3), async () => null), null, "null result is not a failure");
+  assert.equal(await culprit(landings(3), async () => "boom"), null, "string result is not a failure");
+}
+
+// culprit(): landings missing fields blame as nulls, and an inconclusive
+// neighbour at the boundary makes it refuse to guess.
+{
+  const sparse = await culprit([{ jobId: "j" }, {}], runnerFor(1));
+  assert.equal(sparse.jobId, null, "missing jobId reads as null");
+  assert.equal(sparse.mergeCommit, null, "missing mergeCommit reads as null");
+  assert.deepEqual(sparse.failing, ["tests/x.test.mjs"]);
+
+  // Index 1 fails but index 0 is inconclusive (null): not a clean pass/fail
+  // boundary, so there is nothing clean to blame.
+  const odd = async (i) => (i === 1 || i === 2 ? { ok: false, failing: "x", tail: "" } : null);
+  assert.equal(await culprit(landings(3), odd), null, "inconclusive neighbour refuses the blame");
 }
 
 // plan(): revert the merge, flag the job, log names the job and test, tail capped at 20 lines.
@@ -88,6 +115,9 @@ for (const n of [1, 2, 10, 13]) {
   assert.equal(plan(null), null);
   assert.doesNotThrow(() => plan({}), "malformed input never throws");
   assert.equal(plan({ jobId: "?", failing: { name: "z" }, tail: null }).revert, null, "object failing + null tail");
+  const pa = plan({ jobId: 3, mergeCommit: "def", failing: ["first.test", "second.test"], tail: "" });
+  assert.ok(pa.log.includes("first.test"), "an array of failures names the first");
+  assert.ok(!pa.log.includes("second.test"));
 }
 
 fs.rmSync(root, { recursive: true, force: true });
