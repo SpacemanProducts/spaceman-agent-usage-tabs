@@ -16,8 +16,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "constance-leverage-"));
 const { TARGET_PER_PCT, TARGET_PER_SESSION, sessionSpent, leverage, addSample, readSamples, handoffReturns, bestReturnLesson } =
   await import("./constance-leverage.mjs");
 
-assert.equal(TARGET_PER_PCT, 5e6);
-assert.equal(TARGET_PER_SESSION, 1e9);
+assert.equal(TARGET_PER_PCT, 10e6);
+assert.equal(TARGET_PER_SESSION, 2e9);
 
 // sessionSpent: empty and single samples spend nothing.
 assert.equal(sessionSpent([]), 0);
@@ -41,7 +41,7 @@ const m = leverage({ tokens: 31e6, spentPct: 12.5 });
 assert.equal(m.perPct, 31e6 / 12.5);
 assert.equal(m.perSession, m.perPct * 100);
 assert.equal(m.vsTarget, m.perPct / TARGET_PER_PCT);
-assert.equal(m.label, "2.5M per 1% (target 5M)");
+assert.equal(m.label, "2.5M per 1% (target 10M)");
 
 // Tiny spends give nulls and the honest not-enough label.
 for (const spentPct of [0, 0.4, 0.49]) {
@@ -51,7 +51,7 @@ for (const spentPct of [0, 0.4, 0.49]) {
   assert.equal(l.vsTarget, null);
   assert.equal(l.label, "not enough Opus spent to measure yet");
 }
-assert.equal(leverage({ tokens: 31e6, spentPct: 12.5, name: "Sonnet" }).label, "2.5M per 1% (target 5M)");
+assert.equal(leverage({ tokens: 31e6, spentPct: 12.5, name: "Sonnet" }).label, "2.5M per 1% (target 10M)");
 assert.equal(leverage({ tokens: "x", spentPct: 12.5 }).label, "no worker tokens to measure yet");
 assert.equal(leverage({}).label, "not enough Opus spent to measure yet");
 
