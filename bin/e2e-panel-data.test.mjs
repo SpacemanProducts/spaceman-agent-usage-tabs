@@ -42,6 +42,15 @@ for (const base of ["/var/tmp", path.dirname(HERE), path.join(os.homedir(), ".ca
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-panel-e2e-"));
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
+// Fail fast when the scratch world or the checkout sits under /tmp: every
+// worker gets a fresh /tmp from bubblewrap, so the fake bin dir on PATH, the
+// fake HOME and the go/reads-ok gates would be hidden and the REAL agent CLIs
+// would run instead (the job-489 failure). /var/tmp is the one scratch base
+// that survives the sandbox, so it is tried first above.
+const underTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
+for (const [what, p] of [["scratch root", root], ["repo", path.join(root, "repo")], ["checkout", path.dirname(HERE)]]) {
+  assert.ok(!underTmp(p), `${what} is under /tmp (${p}): worker sandboxes hide /tmp, so this test cannot run there — use a checkout and scratch under /var/tmp`);
+}
 const state = path.join(root, "state"), bin = path.join(root, "bin"), repo = path.join(root, "repo");
 assert.ok(path.isAbsolute(bin), "fake bin dir must be absolute before it goes on PATH");
 const fakeHome = path.join(root, "home");
