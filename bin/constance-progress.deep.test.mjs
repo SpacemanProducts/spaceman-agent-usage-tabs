@@ -8,13 +8,32 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const home = fs.mkdtempSync(path.join(os.tmpdir(), "constance-progress-deep-home-"));
+// /tmp on this host is a usrquota tmpfs shared per-user by every Constance
+// job at once; when the quota is exhausted even a tiny write fails with
+// EDQUOT, plainly and inside the suite box (whose /tmp is a bind of a dir on
+// that same filesystem). /var/tmp and the worktree sit on the quota-free root
+// filesystem and are writable plainly (the box only re-binds the worktree
+// writable, so /var/tmp is skipped there by the same probe). A leftover dir
+// from a crashed run stays untracked and harmless.
+const tmpBase = (() => {
+  const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+  for (const base of [os.tmpdir(), "/var/tmp", repo]) {
+    try {
+      const probe = fs.mkdtempSync(path.join(base, "constance-progress-deep-probe-"));
+      try { fs.writeFileSync(path.join(probe, "p"), "x"); } finally { fs.rmSync(probe, { recursive: true, force: true }); }
+      return base;
+    } catch {}
+  }
+  throw new Error("no writable temp dir for constance-progress.deep.test.mjs");
+})();
+const home = fs.mkdtempSync(path.join(tmpBase, "constance-progress-deep-home-"));
 process.env.HOME = home;
 process.env.XDG_STATE_HOME = path.join(home, ".local", "state");
 process.env.XDG_CONFIG_HOME = path.join(home, ".config");
 process.env.XDG_CACHE_HOME = path.join(home, ".cache");
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "constance-progress-deep-"));
+const dir = fs.mkdtempSync(path.join(tmpBase, "constance-progress-deep-"));
 
 const { progressLine, due, notify, tick } = await import("./constance-progress.mjs");
 
