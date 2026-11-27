@@ -1,0 +1,119 @@
+// constance-driverloop.test.mjs — the driver loop split out of constance.mjs.
+// Unit-tests the pure helpers (stepView, openWork, decideStep, reviewPacket —
+// which is the only way to reach the unexported changedFiles) and the
+// bindDriverDeps/afterGoal wiring, on fixture state under a mktemp
+// XDG_STATE_HOME. drive() is never run and no agent or claude is launched.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+// Scratch root under /var/tmp (per the job brief), /tmp as fallback. Set
+// HOME/XDG_STATE_HOME before importing: constance-ctx.mjs fixes its store
+// dir and PATH at import time.
+let root = "";
+for (const base of ["/var/tmp", "/tmp"]) {
+  try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-dloop-")); break; } catch {}
+}
+assert.ok(root, "no writable scratch dir");
+const home = path.join(root, "home"), state = path.join(root, "state"), repo = path.join(root, "repo");
+fs.mkdirSync(home, { recursive: true }); fs.mkdirSync(state, { recursive: true }); fs.mkdirSync(repo);
+process.env.HOME = home;
+process.env.XDG_STATE_HOME = state;
+process.env.XDG_DATA_HOME = path.join(home, ".local", "share");
+// A fresh data.json keeps freshData() from ever spawning the collector.
+const tabs = path.join(state, "omarchy/agent-usage-tabs");
+fs.mkdirSync(tabs, { recursive: true });
+fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [] }));
+
+const dl = await import("./constance-driverloop.mjs");
+const { store } = await import("./constance-ctx.mjs");
+
+// A real git repo so reviewPacket's changedFiles has a commit to read.
+const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
+fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-qm", "init");
+const sha = git("rev-parse", "HEAD").trim();
+
+const goal = { id: "g1", status: "running", text: "Fix the bug.\n1. add a\n2. add b" };
+const job = (o) => ({ id: 1, goal: "g1", agent: "devin", status: "running", files: ["a.txt"], ...o });
+
+try {
+  // ---- module shape
+  for (const k of ["drive", "heartbeat", "afterGoal", "decideStep", "stepView", "openWork", "reviewPacket", "logStepTotals", "startSpareGoal", "morningReport", "bindDriverDeps"])
+    assert.equal(typeof dl[k], "function", k + " is exported");
+  // NOTE: changedFiles and ROLE are module-private (not exported); changedFiles
+  // is exercised through reviewPacket below.
+
+  // ---- bindDriverDeps + afterGoal on empty and finished goals
+  let recorded = 0, told = 0;
+  dl.bindDriverDeps({ recordHistory: () => recorded++, tellOwner: () => told++, resolveDir: (d) => d, beginGoal: () => ({ busy: false }), spawnWatcher: () => {} });
+  assert.equal(dl.afterGoal(), false, "no goal: nothing to do");
+  store.update((s) => { s.goal = { id: "g9", status: "done", text: "1. a\n2. b" }; s.jobs = []; });
+  assert.equal(dl.afterGoal(), false, "done goal, empty queue: nothing starts");
+  assert.equal(recorded, 1, "recordHistory hook ran once");
+  assert.equal(told, 0, "no owner notice without a queue stop");
+  store.update((s) => { s.goal = null; s.jobs = []; });
+
+  // ---- stepView
+  let v = dl.stepView({ goal, jobs: [] });
+  assert.deepEqual(v.reviewable, []); assert.deepEqual(v.inFlight, []);
+  assert.equal(v.openItems.length, 2); assert.equal(v.items.length, 2);
+  assert.equal(v.mark, "0/0/0/0");
+  v = dl.stepView({ goal, jobs: [job({ status: "running" })] });
+  assert.equal(v.inFlight.length, 1); assert.equal(v.reviewable.length, 0);
+  v = dl.stepView({ goal, jobs: [job({ status: "finished", finishedAt: 5 })] });
+  assert.equal(v.reviewable.length, 1); assert.equal(v.reviewable[0].id, 1);
+  // A just-finished job is still settling: in her hands, not reviewable.
+  v = dl.stepView({ goal, jobs: [job({ status: "finished", finishedAt: 5, settling: Date.now() })] });
+  assert.equal(v.reviewable.length, 0); assert.equal(v.inFlight.length, 1);
+  // A self-merged job waits for her confirming review.
+  v = dl.stepView({ goal, jobs: [job({ status: "merged", finishedAt: 5 })] });
+  assert.equal(v.reviewable.length, 1);
+  // Jobs from another goal are ignored.
+  v = dl.stepView({ goal, jobs: [job({ goal: "other", status: "running" })] });
+  assert.equal(v.inFlight.length, 0);
+  // Malformed-but-object jobs never throw.
+  assert.doesNotThrow(() => dl.stepView({ goal, jobs: [{}, { status: "bogus", files: null, items: "x" }] }));
+  v = dl.stepView({ goal: null, jobs: [] });
+  assert.deepEqual(v.openItems, []);
+
+  // ---- openWork
+  assert.equal(dl.openWork({}), "");
+  assert.equal(dl.openWork({ goal: null, jobs: [] }), "");
+  const s1 = { goal, jobs: [job({ id: 5, status: "running" })] };
+  assert.equal(dl.openWork(s1), "items 1, 2 are still open and jobs 5 are open");
+  // A single-item goal whose only job was accepted has nothing open.
+  const one = { id: "g2", text: "just this", status: "running" };
+  assert.equal(dl.openWork({ goal: one, jobs: [{ id: 1, goal: "g2", status: "accepted" }] }), "");
+  assert.doesNotThrow(() => dl.openWork({ goal: { id: "g3" }, jobs: [{}] }));
+
+  // ---- decideStep (pure nextStep over the view)
+  assert.equal(dl.decideStep({ goal, jobs: [] }).action, "plan");
+  const dRev = dl.decideStep({ goal, jobs: [job({ status: "finished", finishedAt: 5 })] });
+  assert.equal(dRev.action, "review"); assert.deepEqual(dRev.jobs, [1]);
+  assert.equal(dl.decideStep({ goal, jobs: [job({ status: "running" })] }).action, "wait");
+  // Malformed goal/handoff shapes still produce a step decision.
+  assert.equal(typeof dl.decideStep({ goal: { id: "g4", text: "", handoff: { steps: [null, "x", { kind: "plan" }] } }, jobs: [] }).action, "string");
+  assert.doesNotThrow(() => dl.decideStep({ goal: { id: "g5", nudges: "x", items: "bad" }, jobs: [{ status: "odd" }] }));
+
+  // ---- reviewPacket exercises changedFiles against a real repo
+  const earlier = { id: 6, agent: "grok", goal: "g1", dir: repo, commit: sha, status: "finished", finishedAt: 3 };
+  const later = { id: 8, agent: "devin", goal: "g1", dir: repo, commit: sha, status: "finished", finishedAt: 9 };
+  const next = { id: 7, agent: "devin", goal: "g1", dir: repo, commit: sha, files: ["a.txt"], task: "t", summary: "did it", status: "finished", finishedAt: 5, log: path.join(root, "none.log") };
+  const pkt = dl.reviewPacket(next, { goal, jobs: [earlier, later] });
+  assert.deepEqual(pkt.changedFiles, ["a.txt"]);
+  assert.equal(pkt.checkAgainst.length, 1);
+  assert.equal(pkt.checkAgainst[0].id, 6);
+  assert.ok(pkt.checkAgainst[0].shared.includes("a.txt"));
+  assert.equal(pkt.logTail, "", "missing log reads as empty");
+  // Bad commits and a missing dir give no files, never a throw.
+  for (const bad of [{ commit: "zzz" }, { commit: "" }, { commit: null }, { dir: path.join(root, "nope") }]) {
+    const p = dl.reviewPacket({ ...next, ...bad }, { goal, jobs: [] });
+    assert.deepEqual(p.changedFiles, []);
+  }
+  assert.doesNotThrow(() => dl.reviewPacket({}, { goal, jobs: [] }));
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}
+console.log("constance-driverloop.test.mjs: ok");
