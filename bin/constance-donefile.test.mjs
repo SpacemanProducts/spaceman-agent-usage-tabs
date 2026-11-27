@@ -14,7 +14,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 // Jobs run sandboxed, where the fake agents must be visible read-only: keep the
-// scratch root under /var/tmp like constance.test.mjs does.
+// scratch root under /var/tmp like constance.test.mjs does (the fake bin itself
+// goes in the fake home's .local/bin — see below — so it survives the sandbox
+// even when this root lands under /tmp inside the self-merge suite box).
 let root = "";
 for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
   if (!path.isAbsolute(base)) continue;
@@ -22,10 +24,18 @@ for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-donefile-"));
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
-const state = path.join(root, "state"), bin = path.join(root, "bin"), repo = path.join(root, "repo");
+const state = path.join(root, "state"), repo = path.join(root, "repo");
+// The fake agents live in the fake home's .local/bin, not a scratch bin/: a
+// worker's sandbox empties $HOME except the read-only toolchain binds
+// (HOME_RO in constance-sandbox.mjs), and .local/bin is one of them — so the
+// fakes stay on PATH inside the sandbox even when the scratch root sits under
+// /tmp (inside the self-merge suite box), where each job's own /tmp hides
+// everything else.
+const fakeHome = path.join(root, "home"), bin = path.join(fakeHome, ".local", "bin");
 assert.ok(path.isAbsolute(bin), "fake bin dir must be absolute before it goes on PATH");
 const tabs = path.join(state, "omarchy/agent-usage-tabs");
-fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin); fs.mkdirSync(repo);
+fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(repo);
+fs.mkdirSync(path.join(fakeHome, "Projects"), { recursive: true });
 const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
 git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
 fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-qm", "init");
@@ -35,6 +45,15 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] }] }));
 // Practice mode is on by default; this test runs real (sandboxed) jobs.
 fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+
+// The jobs below launch the real worker sandbox (bwrap), which mounts a tmpfs
+// at /run/user/<uid>. On a normal host that path already exists; inside the
+// self-merge suite box /run is an empty tmpfs and the worker's own ro-bind of /
+// is read-only, so bwrap can't create the parents and every launch fails with
+// "Can't mkdir parents for /run/user/...". The suite's /run is still writable
+// here, so make the mountpoint now; elsewhere it already exists (or can't be
+// made, which the try/catch ignores exactly as before).
+try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
 
 // Fake devin: the done file path is in the prompt (last argument). Three modes,
 // picked by the task text: an auto-retry's "Last try failed with:" prompt
@@ -56,7 +75,6 @@ fi
 // Fake Constance: her planning brain just sleeps, so the goal stays running
 // while the test drives delegate/status itself.
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash\nsleep 600\n`, { mode: 0o755 });
-const fakeHome = path.join(root, "home"); fs.mkdirSync(path.join(fakeHome, "Projects"), { recursive: true });
 fs.writeFileSync(path.join(bin, "busctl"), "#!/bin/bash\nsleep 30\n", { mode: 0o755 });
 fs.writeFileSync(path.join(bin, "notify-send"), `#!/bin/bash\nprintf '%s\\n' "$*" >> "${root}/notified.txt"\n`, { mode: 0o755 });
 // A fake /proc for the copy ramp: a calm machine, and no gap between copy starts.
