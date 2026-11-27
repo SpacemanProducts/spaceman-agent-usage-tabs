@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 
 // Scratch root under /var/tmp (per the job brief), /tmp as fallback. Set
 // HOME/XDG_STATE_HOME before importing: constance-ctx.mjs fixes its store
@@ -29,6 +29,7 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
 const dl = await import("./constance-driverloop.mjs");
 const { store } = await import("./constance-ctx.mjs");
 const { addGoal, readGoalQueue } = await import("./constance-goalqueue.mjs");
+const { addTask } = await import("./constance-queue.mjs");
 
 // A real git repo so reviewPacket's changedFiles has a commit to read.
 const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
@@ -135,6 +136,27 @@ try {
   // Malformed goal/handoff shapes still produce a step decision.
   assert.equal(typeof dl.decideStep({ goal: { id: "g4", text: "", handoff: { steps: [null, "x", { kind: "plan" }] } }, jobs: [] }).action, "string");
   assert.doesNotThrow(() => dl.decideStep({ goal: { id: "g5", nudges: "x", items: "bad" }, jobs: [{ status: "odd" }] }));
+
+  // ---- decideStep's in-flight planning (freeSlots/readyTasks/planning)
+  // Scoped to the goal's project dir: copy slots and the ready queue only
+  // count for g.dir. Devin's published copy cap is 10.
+  const proj = path.join(root, "proj"); fs.mkdirSync(proj);
+  addTask(proj, { task: "queued one", files: ["q1.txt"], goal: "gS" }, store.dir);
+  addTask(proj, { task: "queued two", files: ["q2.txt"], goal: "gS" }, store.dir);
+  const gS = { ...goal, id: "gS", dir: proj };
+  const copyJob = (n) => job({ id: 100 + n, goal: "gS", agent: "devin", dir: proj, copy: n, status: "running", files: [`w${n}.txt`] });
+  // A running job, free Devin slots, a ready queue under 15 and open items: plan.
+  assert.equal(dl.decideStep({ goal: gS, jobs: [copyJob(1)] }).action, "plan");
+  // All ten copy slots held: no room to plan into, so wait.
+  assert.equal(dl.decideStep({ goal: gS, jobs: Array.from({ length: 10 }, (_, i) => copyJob(i + 1)) }).action, "wait");
+  // A live planning brain already owns the decision: not plan. Its pid is a
+  // real process whose cmdline names the brain's cli ("grok").
+  const brain = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)", "grok"], { stdio: "ignore" });
+  try {
+    assert.notEqual(dl.decideStep({ goal: { ...gS, brainId: "grok", brainPid: brain.pid }, jobs: [copyJob(1)] }).action, "plan");
+  } finally { try { brain.kill(); } catch {} }
+  // A goal with no project dir keeps the old rule: jobs in flight mean wait.
+  assert.equal(dl.decideStep({ goal, jobs: [job({ id: 9, status: "running" })] }).action, "wait");
 
   // ---- reviewPacket exercises changedFiles against a real repo
   const earlier = { id: 6, agent: "grok", goal: "g1", dir: repo, commit: sha, status: "finished", finishedAt: 3 };
