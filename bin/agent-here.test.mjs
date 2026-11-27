@@ -50,9 +50,25 @@ assert.equal(repos()[0], path.join(proj, "fresh"), "home is not added to the rec
 r = run({ AGENT_DIR: path.join(tmp, "gone") });
 assert.notEqual(r.status, 0); assert.match(r.stdout, /No such folder/);
 // the panel adds a Browse pick to the list, selected, so the pick is visible
-const qml = fs.readFileSync(new URL("../Panel.qml", import.meta.url), "utf8");
+// Panel.qml is being split into components; qml is Panel.qml plus every .qml
+// file under the plugin root (sorted by path, skipping .git/node_modules/docs)
+// so these checks follow the code wherever it lands. panelSrc stays Panel.qml
+// only for the assertions that span blocks (position-dependent).
+const pluginRoot = path.join(here, "..");
+const panelSrc = fs.readFileSync(path.join(pluginRoot, "Panel.qml"), "utf8");
+const otherQml = [];
+const collectQml = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (![".git", "node_modules", "docs"].includes(e.name)) collectQml(p); }
+    else if (e.name.endsWith(".qml") && p !== path.join(pluginRoot, "Panel.qml")) otherQml.push(p);
+  }
+};
+collectQml(pluginRoot);
+otherQml.sort();
+const qml = panelSrc + "\n" + otherQml.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 assert.match(qml, /squadRepos\.indexOf\(p\) < 0\) root\.squadRepos = \[p\]\.concat\(root\.squadRepos\)/, "a folder picked with Browse joins the list");
-assert.match(qml, /visible: !fp\.forSquad[\s\S]*?text: "No project"[\s\S]*?root\.squadRepo = root\.home/, "the Start picker offers home without changing Squad's folder choices");
+assert.match(panelSrc, /visible: !fp\.forSquad[\s\S]*?text: "No project"[\s\S]*?root\.squadRepo = root\.home/, "the Start picker offers home without changing Squad's folder choices");
 assert.match(qml, /agentHereReady: squadRepo !== "" \|\| squadNewName !== "" \|\| agentHereOpen/, "Start is ready with no folder selected");
 assert.match(qml, /"AGENT_DIR=" \+ \(squadRepo !== "" \? squadRepo : root\.home\)/, "no folder selection starts in home");
 assert.match(qml, /squadRepos\.indexOf\(squadRepo\) >= 0 \|\| folderPickerByFolder\[squadRepo\]/, "a folder picked with Browse stays selected while the grouped list catches up");
@@ -92,6 +108,6 @@ assert.equal(r.stdout.trim(), `agent --inline --pick in ${real(path.join(proj, "
 // The panel exposes the toggle and marks the Start button while it is on.
 assert.match(qml, /skipPermissions: userSettings\.skipPermissions !== undefined/, "the panel reads the skipPermissions setting");
 assert.match(qml, /writeSetting\(\["skipPermissions", String\(!root\.skipPermissions\)\]\)/, "the settings switch writes skipPermissions");
-assert.match(qml, /visible: root\.skipPermissions[\s\S]*?text: "no prompts"/, "the Start button shows the no-prompts mark");
+assert.match(panelSrc, /visible: root\.skipPermissions[\s\S]*?text: "no prompts"/, "the Start button shows the no-prompts mark");
 fs.rmSync(tmp, { recursive: true });
 console.log("agent-here: all tests passed");

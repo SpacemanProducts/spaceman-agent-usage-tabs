@@ -76,7 +76,22 @@ assert.equal(uctx.levelOf(0.851), "high", "just over 85% is still the high band"
 // its inside fill the weekly one, so the bar's percentage and active state
 // (its underline) take the session tint and the robot takes the weekly tint —
 // both through the chip's own tintFor rule (unsure readings never go green).
-const qml = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "Panel.qml"), "utf8");
+// Panel.qml is being split into components; qml is Panel.qml plus every .qml
+// file under the plugin root (sorted by path, skipping .git/node_modules/docs)
+// so these checks follow the code wherever it lands.
+const pluginRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const panelFile = path.join(pluginRoot, "Panel.qml");
+const otherQml = [];
+const collectQml = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (![".git", "node_modules", "docs"].includes(e.name)) collectQml(p); }
+    else if (e.name.endsWith(".qml") && p !== panelFile) otherQml.push(p);
+  }
+};
+collectQml(pluginRoot);
+otherQml.sort();
+const qml = fs.readFileSync(panelFile, "utf8") + "\n" + otherQml.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 assert.match(qml, /ChipMeters\.chipMeters\(barAgent\)/, "the bar reads the shared session/weekly meters");
 assert.match(qml, /barUnsure && p < 0\.6 \? root\.unsureColor : root\.meterColorFor\(p, root\.barUsage\)/, "the bar tint is the chip's tintFor rule on the bar's palette");
 assert.match(qml, /barSessionColor: barSession >= 0 \? barTintFor\(barSession\)/, "the percentage color is the session tint");
