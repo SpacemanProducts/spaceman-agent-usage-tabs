@@ -64,3 +64,130 @@ export function observe(prev, sig, now = Date.now()) {
 }
 
 export const dueForCheck = (activity, now = Date.now(), gap = CHECK_GAP_MS) => !activity || now - (activity.checkedAt || 0) >= gap;
+
+// ---------------------------------------------------------------- history-based limits and quieter alarms
+// The floors above flag too eagerly: last goal every one of 18 warnings was false
+// (each job finished by itself). Limits now come from the agent's own job history
+// (scorecard `recent` entries or any list of past jobs), and the owner is only
+// told when it is likely real: quiet AND slow together, or the process is gone
+// without a done file.
+export const MIN_HISTORY = 5;
+export const QUIET_FLOOR_MS = IDLE_MS;              // 15 min
+export const DEVIN_QUIET_FLOOR_MS = 45 * 60e3;      // Devin's quiet floor is higher
+
+// Nearest-rank percentile of a list of positive millisecond values (0 when empty).
+export function p90(values) {
+  const v = (Array.isArray(values) ? values : []).map(Number).filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => a - b);
+  return v.length ? v[Math.ceil(0.9 * v.length) - 1] : 0;
+}
+
+const posMs = (x) => { const n = Number(x); return Number.isFinite(n) && n > 0 ? n : null; };
+
+// Normalizes the accepted history shapes into { durations, quietGaps } (ms lists):
+// a list of numbers, scorecard `recent`-style objects ({ ms, quietMs? }), job-like
+// objects ({ startedAt, finishedAt, quietMs? }), or { durations, quietGaps } /
+// a scorecard row ({ avgMs, recent }) / a whole scorecard card ({ agents }).
+function historyOf(agent, history) {
+  let h = history;
+  if (h && !Array.isArray(h) && h.agents && typeof h.agents === "object") h = h.agents?.[agent];
+  const durations = [], quietGaps = [];
+  const push = (ms, q) => { const m = posMs(ms); if (m) durations.push(m); const qq = posMs(q); if (qq) quietGaps.push(qq); };
+  if (Array.isArray(h)) {
+    for (const x of h) {
+      if (typeof x === "number") push(x);
+      else if (x && typeof x === "object") {
+        const fin = posMs(x.finishedAt), start = posMs(x.startedAt);
+        const ms = posMs(x.ms) ?? (fin && start && fin > start ? fin - start : null);
+        push(ms, x.quietMs);
+      }
+    }
+  } else if (h && typeof h === "object") {
+    for (const x of h.durations || []) { const ms = posMs(x); if (ms) durations.push(ms); }
+    for (const x of h.quietGaps || []) { const q = posMs(x); if (q) quietGaps.push(q); }
+    for (const r of h.recent || []) if (r && typeof r === "object") push(posMs(r.ms), r.quietMs);
+  }
+  return { durations, quietGaps, avgMs: posMs(h?.avgMs) };
+}
+
+// { slowMs, quietMs, jobs } for one agent. slowMs = max(p90 duration * 1.5, 2x avg);
+// quietMs = max(p90 quiet gap, 15 min), 45 min for devin. Under MIN_HISTORY jobs the
+// current floors apply (2x the scorecard average floored at MIN_EXPECTED_MS, IDLE_MS).
+// slowMs/quietMs are null when there is nothing to base them on.
+export function limitsFor(agent, history, { avgMs } = {}) {
+  const { durations, quietGaps, avgMs: rowAvg } = historyOf(agent, history);
+  const jobs = durations.length;
+  const avg = jobs ? durations.reduce((a, b) => a + b, 0) / jobs : (avgMs ?? rowAvg);
+  const quietFloor = /^devin/i.test(String(agent ?? "")) ? DEVIN_QUIET_FLOOR_MS : QUIET_FLOOR_MS;
+  const quietMs = jobs >= MIN_HISTORY ? Math.max(p90(quietGaps), quietFloor) : quietFloor;
+  let slowMs = null;
+  if (jobs >= MIN_HISTORY) slowMs = Math.max(p90(durations) * 1.5, 2 * avg);
+  else if (avg) slowMs = 2 * Math.max(avg, MIN_EXPECTED_MS);
+  return { slowMs, quietMs, jobs };
+}
+
+// assessJob(): the low-noise check for one running job. Same guards as stuckCheck
+// (running with a start). Returns { stuck, quiet, slow, gone, notify, reason }:
+//   quiet  - no file change and no log output for quietMs (limits.quietMs or IDLE_MS)
+//   slow   - running longer than slowMs (limits.slowMs, or 2x `expected`)
+//   gone   - the process is gone and no done file exists
+//   stuck  - any of the three (what the card shows)
+//   notify - only the likely-real cases: quiet AND slow together, or gone
+export function assessJob(job, { now = Date.now(), limits = null, expected = null, activityAt = 0, quietMs, slowMs, procAlive = true, doneFile = false } = {}) {
+  if (!job || job.status !== "running" || !(job.startedAt > 0)) return { stuck: false, quiet: false, slow: false, gone: false, notify: false, reason: "" };
+  const ran = now - job.startedAt;
+  const qMs = quietMs ?? limits?.quietMs ?? IDLE_MS;
+  const sMs = slowMs ?? limits?.slowMs ?? (expected ? 2 * expected : null);
+  const last = Math.max(job.startedAt, Number(activityAt) || 0);
+  const quietFor = now - last;
+  const quiet = quietFor >= qMs;
+  const slow = sMs != null && ran > sMs;
+  const gone = procAlive === false && !doneFile;
+  const parts = [];
+  if (quiet) parts.push(`quiet for ${mins(quietFor)}`);
+  if (slow) parts.push(`running ${mins(ran)}, over its usual ${mins(sMs)}`);
+  if (gone) parts.push("process gone and no done file");
+  return { stuck: quiet || slow || gone, quiet, slow, gone, notify: (quiet && slow) || gone, reason: parts.join("; ") };
+}
+
+// Marks a job finished the way the sweep does: status/finishedAt set, the stuck
+// flag and activity record cleared (requirement: the flag clears when it finishes).
+export function finishJob(job, { now = Date.now(), doneFile = true } = {}) {
+  if (!job) return job;
+  job.status = "finished";
+  job.finishedAt = now;
+  job.doneSource = doneFile ? "done-file" : "exit";
+  delete job.stuck;
+  delete job.activity;
+  return job;
+}
+
+// A flagged job that later finished by itself with a done file is a false alarm.
+// "By itself" excludes jobs Opus took over (handedFrom) and jobs that were stopped;
+// the done file must be the finish source (doneSource/source "done-file", or the
+// doneFile/done markers a caller may set).
+export function finishedByItself(j) {
+  if (!j || j.status !== "finished" || j.handedFrom || j.stoppedAt) return false;
+  const src = j.doneSource || j.source || "";
+  return src === "done-file" || j.doneFile === true || j.done === true;
+}
+
+// How many jobs in the list were false alarms. Each job id counts once.
+export function falseAlarms(jobs) {
+  const seen = new Set();
+  let n = 0;
+  for (const j of jobs || []) {
+    if (!j || j.id == null || seen.has(j.id)) continue;
+    if (!(j.stuck || j.stuckFalseAlarm) || !finishedByItself(j)) continue;
+    seen.add(j.id); n++;
+  }
+  return n;
+}
+
+// Records that a stuck flag turned out to be false: stamps the job so falseAlarms()
+// counts it even after `stuck` is cleared, and clears the flag itself. Returns the job.
+export function recordFalseAlarm(job, now = Date.now()) {
+  if (!job) return job;
+  job.stuckFalseAlarm = { at: now };
+  delete job.stuck;
+  return job;
+}
