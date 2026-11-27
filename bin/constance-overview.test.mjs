@@ -120,4 +120,18 @@ assert.equal(o.rows[0].state, "idle");
 assert.equal(o.rows[0].folder, "app (/srv/app)");
 assert.equal(o.rows[0].devinsRunning, 1, "running jobs still count without a goal");
 
+// Malformed input never throws: empty args, non-array instances, junk entries.
+assert.doesNotThrow(() => overview());
+assert.doesNotThrow(() => overview({}));
+assert.doesNotThrow(() => overview({ instances: "nope", poolMax: "x" }));
+assert.doesNotThrow(() => overview({ instances: [null, 42, "str", {}, { id: "Z", jobs: "bad", goal: 7 }] }));
+const bad = overview({ instances: [null, { id: "Z", jobs: "bad" }] });
+assert.equal(bad.rows.length, 2);
+assert.equal(bad.rows[1].state, "idle");
+assert.equal(bad.rows[1].devinsRunning, 0);
+assert.equal(bad.poolMax, 10, "a bad poolMax falls back to 10");
+assert.doesNotThrow(() => read("not-an-array"));
+assert.doesNotThrow(() => read([null, 42, "x"]));
+assert.equal(read([null, 42, "x"]).rows.length, 3, "every entry yields a row");
+
 console.log("constance-overview: ok");
