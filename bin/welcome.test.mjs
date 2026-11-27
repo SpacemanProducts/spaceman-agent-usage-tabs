@@ -38,7 +38,8 @@ assert.match(panelQml, /function maybeShowWelcome\(\)[\s\S]*?settingsLoaded[\s\S
 assert.match(qml, /function dismissWelcome\(\) \{ writeSetting\(\["welcomeDismissed", "true"\]\); welcomeOpen = false \}/, "Got it persists the dismissal");
 assert.match(panelQml, /settingsLoaded = true[\s\S]*?maybeShowWelcome/, "settings load triggers the welcome check");
 assert.match(panelQml, /onOpenedChanged:[\s\S]*?maybeShowWelcome/, "panel open triggers the welcome check");
-assert.match(panelQml, /id: welcomeView[\s\S]*?visible: root\.welcomeOpen/, "welcomeView binds to welcomeOpen");
+assert.match(panelQml, /WelcomeView \{[\s\S]*?open: root\.welcomeOpen/, "WelcomeView binds open to welcomeOpen");
+assert.match(qml, /id: welcomeView[\s\S]*?visible: open/, "welcomeView shows while open");
 assert.ok(qml.includes('text: "Got it"'), "dismiss button label");
 assert.equal((qml.match(/modelData\.t/g) || []).length >= 3, true, "three tips rendered from the model");
 assert.match(qml, /name === "welcome"\) root\.welcomeOpen = true/, "view(welcome) IPC hook for screenshots/tests");
