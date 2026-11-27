@@ -8,7 +8,22 @@ import { fileURLToPath } from "node:url";
 import { applySetting, ALLOWED } from "./settings-set.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const qml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+// Panel.qml is being split into component files; read it plus every .qml file
+// in the plugin (recursive, sorted by path, skipping .git, node_modules, docs)
+// so these source checks keep seeing the whole panel.
+const pluginRoot = path.join(here, "..");
+const qmlFiles = [];
+const collectQml = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "docs") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectQml(full);
+    else if (entry.name.endsWith(".qml")) qmlFiles.push(full);
+  }
+};
+collectQml(pluginRoot);
+qmlFiles.sort();
+const qml = qmlFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 
 assert.ok(qml.includes('text: "SCORECARD"'), "SCORECARD header exists");
 assert.match(qml, /readonly property var constanceScorecard: constanceBoard\.scorecard/, "constanceScorecard property exists");
