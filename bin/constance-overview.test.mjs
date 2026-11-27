@@ -123,6 +123,12 @@ assert.equal(o.rows[0].devinsRunning, 1, "running jobs still count without a goa
 // Malformed input never throws: empty args, non-array instances, junk entries.
 assert.doesNotThrow(() => overview());
 assert.doesNotThrow(() => overview({}));
+assert.doesNotThrow(() => overview(null));
+assert.doesNotThrow(() => overview(5));
+assert.doesNotThrow(() => overview("x"));
+assert.deepEqual(overview(null), overview());
+assert.deepEqual(overview(5), overview());
+assert.deepEqual(overview("x"), overview());
 assert.doesNotThrow(() => overview({ instances: "nope", poolMax: "x" }));
 assert.doesNotThrow(() => overview({ instances: [null, 42, "str", {}, { id: "Z", jobs: "bad", goal: 7 }] }));
 const bad = overview({ instances: [null, { id: "Z", jobs: "bad" }] });
