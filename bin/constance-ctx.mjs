@@ -190,7 +190,12 @@ export function copySlots(s, agent, dir) {
 // file, marked by `kind`.
 export const historyFile = () => path.join(store.dir, "history.jsonl");
 export function readHistory() {
-  try { return fs.readFileSync(historyFile(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r && typeof r === "object" && !r.kind); } catch { return []; }
+  let text = "";
+  try { text = fs.readFileSync(historyFile(), "utf8"); } catch { return []; }
+  return text.trim().split("\n").filter(Boolean).flatMap((l) => {
+    try { const r = JSON.parse(l); return r && typeof r === "object" && !r.kind ? [r] : []; }
+    catch { return []; }
+  });
 }
 
 // Limits per agent for the spare-room planner: the agent's own meters, else its first account's.
