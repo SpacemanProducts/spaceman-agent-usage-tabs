@@ -14,7 +14,20 @@ process.env.HOME = home;
 process.env.XDG_STATE_HOME = path.join(home, "state");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const qml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+const pluginRoot = path.join(here, "..");
+const panelQml = fs.readFileSync(path.join(pluginRoot, "Panel.qml"), "utf8");
+const qmlFiles = [];
+const collectQml = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "docs") continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectQml(p);
+    else if (entry.name.endsWith(".qml")) qmlFiles.push(p);
+  }
+};
+collectQml(pluginRoot);
+qmlFiles.sort();
+const qml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 
 // A) Copy summary chip: next to Copy all in the LOG header, runs `summary` piped to wl-copy.
 assert.ok(qml.includes("function copyConstanceSummary()"), "copyConstanceSummary exists");
@@ -25,14 +38,14 @@ assert.ok(qml.includes("id: copySummaryChip"), "copySummaryChip exists");
 assert.ok(qml.includes('label: "Copy summary"'), "summary chip label");
 assert.ok(qml.includes("Copy a short report: goals, checklist, failed jobs, leverage and the last 30 log lines"), "summary chip tip");
 assert.ok(qml.includes("onCopy: root.copyConstanceSummary()"), "chip calls copyConstanceSummary");
-const sumIdx = qml.indexOf("id: copySummaryChip");
+const sumIdx = panelQml.indexOf("id: copySummaryChip");
 assert.ok(sumIdx > 0, "copySummaryChip is in the file");
-const sumBlock = qml.slice(sumIdx, sumIdx + 900);
+const sumBlock = panelQml.slice(sumIdx, sumIdx + 900);
 assert.ok(sumBlock.includes("anchors.right: copyAllChip.left"), "summary chip is anchored left of Copy all");
 assert.ok(qml.includes("anchors.right: copySummaryChip.left"), "LOG title ends at the summary chip");
-const allIdx = qml.indexOf("id: copyAllChip");
+const allIdx = panelQml.indexOf("id: copyAllChip");
 assert.ok(allIdx > sumIdx, "Copy all still comes after Copy summary");
-assert.ok(qml.slice(allIdx, allIdx + 400).includes("anchors.right: parent.right"), "Copy all stays at the right edge");
+assert.ok(panelQml.slice(allIdx, allIdx + 400).includes("anchors.right: parent.right"), "Copy all stays at the right edge");
 
 // B) Brain picker above the Lead Chef intensity slider: a MiniChip per brain id writing constanceBrain.
 assert.ok(qml.includes('text: "Brain"'), "Brain row title exists");
@@ -47,7 +60,7 @@ for (const [label, id] of [
   assert.ok(qml.includes(`on: root.constanceBrain === "${id}"`), `${id} chip shows picked state`);
   assert.ok(qml.includes(`root.writeSetting(["constanceBrain", "${id}"])`), `${id} chip writes constanceBrain`);
 }
-assert.ok(qml.indexOf('label: "Claude Code"') < qml.indexOf("id: milkTitle"), "picker sits above the Milk slider");
+assert.ok(panelQml.indexOf('label: "Claude Code"') < panelQml.indexOf("id: milkTitle"), "picker sits above the Milk slider");
 
 // The picked value: userSettings first, then the setting, default "claude" — like constanceMilk.
 assert.match(
