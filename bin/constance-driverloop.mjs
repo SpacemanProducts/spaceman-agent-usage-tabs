@@ -1,0 +1,489 @@
+// constance-driverloop.mjs — the driver loop split out of constance.mjs: the
+// background `drive` loop itself, its heartbeat, the nextStep decision and
+// step-view helpers, and what happens when a goal ends (afterGoal: history,
+// the goal queue's advance, the owner notices, the use-it-or-lose-it and
+// morning report fallbacks, wall pause/resume inside drive). Shared state
+// comes from constance-ctx.mjs — never constance.mjs (that would be an import
+// cycle).
+//
+// The pieces the loop calls that stayed in constance.mjs — the sweep and slot
+// filling it runs every tick, the goal start/queue helpers the panel commands
+// also use, the handoff re-render, and the owner-facing notices — are bound
+// once by bindDriverDeps() before any command runs (same pattern as
+// bindStatusDeps() in constance-statusview.mjs).
+import fs from "node:fs";
+import path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { reviewText } from "./constance-agents.mjs";
+import { reviewQueue, inHand, overlaps } from "./constance-jobs.mjs";
+import { checklist } from "./constance-checklist.mjs";
+import { memoryOf, openStep, endStep, beginStep } from "./constance-handoff.mjs";
+import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
+import { queueStops, readGoalQueue, pauseQueue, takeNext, addGoal, moveGoal } from "./constance-goalqueue.mjs";
+import { useItOrLoseItOn } from "./constance-spare.mjs";
+import { formatItem } from "./constance-backlog.mjs";
+import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs";
+import { readMilk, milkPrompt } from "./constance-milk.mjs";
+import { readLessons, lessonsBlock, rulesBlock, readProjectRules } from "./constance-lessons.mjs";
+import { nextModel, modelName } from "./constance-model.mjs";
+import { canResume, keptGoing } from "./constance-pace.mjs";
+import { resumePlan } from "./constance-resume.mjs";
+import { writeWall, clock } from "./constance-wall.mjs";
+import { brainCommand, brainWall } from "./constance-brain.mjs";
+import { routeModel, logRoute } from "./constance-route.mjs";
+import { safeGit } from "./constance-git.mjs";
+import { tick as progressTick } from "./constance-progress.mjs";
+import { TARGET_PER_PCT } from "./constance-leverage.mjs";
+import { writeRemoteStatus } from "./constance-remote.mjs";
+import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
+import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory } from "./constance-ctx.mjs";
+
+// The pieces of the driver loop that stayed in constance.mjs: sweep,
+// releaseHeld, fillSlots and renderHandoffNow (the per-tick work and the
+// handoff file), resolveDir, beginGoal, spawnWatcher, recordHistory,
+// tellOwner and remoteFile (shared with the panel commands that remain).
+// constance.mjs binds them once at startup.
+let hooks = {};
+export function bindDriverDeps(d) { hooks = d; }
+
+// ---------------------------------------------------------------- review packets and the step view
+// changedFiles(dir, commit): the paths a commit touched ("" or a non-hex
+// commit means none). Used to build a review packet and to spot earlier jobs
+// that changed the same files.
+function changedFiles(dir, commit) {
+  if (!/^[0-9a-f]{7,40}$/i.test(commit || "")) return [];
+  const r = safeGit(dir, ["show", "--name-only", "--format=", commit]);
+  return r.status === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+}
+
+// What she needs to review one finished job: its report, changed files, guard
+// result, earlier jobs in this goal that touched the same files, and its log's
+// tail. `wait` returns it; a review step gets one per job in its prompt.
+export function reviewPacket(next, s) {
+  const files = changedFiles(next.dir, next.commit);
+  // Earlier finished, merged or accepted jobs in this goal that changed the same files: check against them first.
+  const earlier = s.jobs.filter((j) => j.id !== next.id && j.goal === next.goal && ["finished", "merged", "accepted"].includes(j.status) && (j.finishedAt || 0) <= (next.finishedAt || 0))
+    .map((j) => ({ id: j.id, agent: j.agent, commit: j.commit, shared: overlaps(changedFiles(j.dir, j.commit), files) })).filter((x) => x.shared.length);
+  let tail = ""; try { tail = fs.readFileSync(next.log, "utf8").slice(-2500); } catch {}
+  return { id: next.id, agent: next.agent, worker: next.worker || null, dir: runDir(next), files: next.files, task: next.task, summary: reviewText(next.agent, next.summary), commit: next.commit, changedFiles: files,
+    ...(next.status === "merged" ? { selfMerged: true } : {}),
+    guardViolation: next.guardViolation || null,
+    checkAgainst: earlier, logTail: reviewText(next.agent, tail) };
+}
+
+// The driver's view of a goal's open work, for nextStep(): jobs ready for her
+// review (finished or self-merged, not still being checked), and jobs still in
+// flight (running, held, waiting, or finished but settling/self-merging).
+export function stepView(s) {
+  const g = s.goal;
+  const mine = s.jobs.filter((j) => !j.goal || j.goal === g?.id);
+  const reviewable = [...reviewQueue(mine).filter((j) => !inHand(j)), ...mine.filter((j) => j.status === "merged" && !inHand(j))];
+  const inFlight = mine.filter((j) => ["running", "held", "waiting"].includes(j.status) || (["finished", "merged"].includes(j.status) && inHand(j)));
+  const items = checklist(g, asAccepted(s.jobs)).items;
+  return { reviewable, inFlight, items, openItems: items.filter((i) => i.state !== "done"), mark: progressMark({ jobs: mine, items }) };
+}
+
+// What is still open on the goal, phrased for the nudge she gets when a clean
+// exit leaves work unfinished: checklist items not done and jobs still
+// running/held/waiting or finished-but-unreviewed. "" when nothing is open.
+export function openWork(s) {
+  const g = s.goal;
+  if (!g) return "";
+  const items = checklist(g, asAccepted(s.jobs)).items.filter((i) => i.state !== "done").map((i) => i.n);
+  const jobs = s.jobs.filter((j) => (!j.goal || j.goal === g.id) && ["waiting", "held", "running", "finished", "merged"].includes(j.status));
+  const parts = [];
+  if (items.length) parts.push(`items ${items.join(", ")} are still open`);
+  if (jobs.length) parts.push(`jobs ${jobs.map((j) => j.id).join(", ")} are open`);
+  return parts.join(" and ");
+}
+
+// ---------------------------------------------------------------- the heartbeat
+// The driver's heartbeat (its watch interval and adopt loop): refresh the
+// leverage samples and the phone-safe remote status, each at most once a
+// minute. statusPayload() does the sampling; nothing is sent anywhere. It also
+// ticks the progress ping: the line goes out as a silent notify-send at most
+// once per 15 minutes while a goal runs (constance-progress.mjs keeps the
+// stamp in her state dir).
+let lastBeat = 0;
+// notify-send for the progress ping, with test overrides: CONSTANCE_NO_NOTIFY=1
+// skips the send, CONSTANCE_NOTIFY_CMD replaces the notify-send binary.
+const progressExec = (cmd, args, opts) => {
+  if (process.env.CONSTANCE_NO_NOTIFY === "1") return { status: 1 };
+  return spawnSync(process.env.CONSTANCE_NOTIFY_CMD || cmd, args, opts);
+};
+export function heartbeat() {
+  const { remoteFile } = hooks;
+  const now = Date.now();
+  if (now - lastBeat < SAMPLE_GAP_MS) return;
+  lastBeat = now;
+  try { writeRemoteStatus(statusPayload(), remoteFile()); } catch {}
+  try { sampleCopiesRunning(); } catch {}
+  try {
+    if (lastProgressArgs) progressTick({ ...lastProgressArgs, target: TARGET_PER_PCT, stateFile: path.join(store.dir, "progress.json"), exec: progressExec });
+  } catch {}
+}
+
+// ---------------------------------------------------------------- the step decision
+// How often the driver sweeps while workers work and no brain runs (tests shorten it).
+const WAIT_TICK_MS = Number(ENV.CONSTANCE_WAIT_TICK_MS) || 5000;
+
+// The step decision for the goal as it stands (constance-steps.mjs).
+export function decideStep(s) {
+  const v = stepView(s);
+  const mem = memoryOf(s.goal);
+  const ended = mem.steps.filter((x) => x.endedAt);
+  const last = mem.steps.at(-1);
+  return nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
+    stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
+    lastMark: last && last.endedAt && last.outcome === "ok" && last.mark !== undefined ? last.mark : null, mark: v.mark,
+    lastUnclean: !!last && (!last.endedAt || last.outcome !== "ok"),
+    ...(ENV.CONSTANCE_REVIEW_WAIT_MS ? { waitMs: Number(ENV.CONSTANCE_REVIEW_WAIT_MS) } : {}) });
+}
+
+// One log line per goal with what her brain sessions cost in prompt size: the
+// numbers to compare against the old one-long-session goals.
+export function logStepTotals() {
+  const g = store.read().goal;
+  const steps = memoryOf(g).steps;
+  if (!steps.length) return;
+  const chars = steps.reduce((a, x) => a + (x.promptChars || 0), 0), top = Math.max(...steps.map((x) => x.promptChars || 0));
+  const plan = steps.filter((x) => x.kind === "plan").length, rev = steps.filter((x) => x.kind === "review").length;
+  store.log({ kind: "steps", sessions: steps.length, plan, review: rev, promptChars: chars, maxPromptChars: top,
+    text: `This goal ran ${steps.length} fresh brain session${steps.length === 1 ? "" : "s"} (${plan} planning, ${rev} review); prompts ${chars} chars in all, the largest ${top}.` });
+}
+
+// ---------------------------------------------------------------- goal end and the goal queue
+// A goal just ended (done or failed) in the driver. Record it; then either stop the goal queue and
+// tell the owner why, or start the next queued goal. Returns true when a next goal was started.
+export function afterGoal() {
+  const { recordHistory, tellOwner, resolveDir, beginGoal, spawnWatcher } = hooks;
+  const s = store.read(), g = s.goal;
+  if (!g || ["running", "paused"].includes(g.status)) return false;
+  // Only `stop` reasons halt the queue; `notes` (a failed goal, unreviewed or
+  // merged jobs, open checklist items) are kept on the goal and logged, then
+  // the queue goes on. queueStops() sees the jobs as they are — merged jobs
+  // included — and counts them as accepted for the checklist itself.
+  const { stop, notes } = queueStops(g, s.jobs, { practice: practiceMode() });
+  if (stop.length || notes.length) {
+    const text = stop.join("; ");
+    store.update((x) => {
+      if (x.goal && x.goal.id === g.id) {
+        if (notes.length) x.goal.endNotes = notes;
+        if (stop.length) x.goal.needsOwner = text.charAt(0).toUpperCase() + text.slice(1) + ".";
+      }
+    });
+  }
+  if (notes.length) store.log({ kind: "note", text: `Goal ended with: ${notes.join("; ")}. The queue goes on.` });
+  recordHistory();
+  try { ratioReportFor(g); } catch (e) { store.log({ kind: "note", text: `Ratio report not written: ${e.message}` }); }
+  const q = readGoalQueue(store.dir);
+  if (stop.length) {
+    const text = stop.join("; ");
+    if (q.goals.length) {
+      pauseQueue(store.dir, text);
+      store.log({ kind: "needs-you", text: `Goal queue stopped: ${text}. ${q.goals.length} goal${q.goals.length === 1 ? "" : "s"} wait for you.` });
+      tellOwner("Constance needs you", `${text}. The goal queue is stopped until you start the next goal.`);
+    } else if (g.fromQueue || g.fromSpare) {
+      // The queue ran dry on a goal that needs the owner: the morning report says so (one notice, not two).
+      store.log({ kind: "needs-you", text: `${text}.` });
+      morningReport();
+    } else {
+      store.log({ kind: "needs-you", text: `${text}.` });
+      tellOwner("Constance needs you", `${text}.`);
+    }
+    return false;
+  }
+  // The owner paused the queue: this goal is done and nothing else starts (no queued goal and
+  // no use-it-or-lose-it goal) until "Resume queue".
+  if (q.ownerPaused) {
+    if (q.goals.length) store.log({ kind: "queue", text: `Queue paused: ${q.goals.length} goal${q.goals.length === 1 ? " waits" : "s wait"} until you press Resume queue.` });
+    else if (g.fromQueue || g.fromSpare) morningReport();
+    return false;
+  }
+  const next = takeNext(store.dir);
+  if (!next) {
+    // The queue is empty. Room an agent would lose at a reset goes to the project's backlog
+    // first (use it or lose it); when there's nothing worth doing, the morning report goes out.
+    if (startSpareGoal(g)) return true;
+    if (g.fromQueue || g.fromSpare) morningReport();
+    return false;
+  }
+  let dir;
+  try { dir = resolveDir(next.dir); }
+  catch (e) {
+    pauseQueue(store.dir, `the next goal's folder can't be used: ${e.message}`);
+    // Put it back first in line so nothing is lost.
+    const back = addGoal(store.dir, next); moveGoal(store.dir, back.id, "top");
+    store.log({ kind: "needs-you", text: `Goal queue stopped: the next goal's folder can't be used (${e.message}).` });
+    tellOwner("Constance needs you", `The next queued goal's folder can't be used: ${e.message}`);
+    return false;
+  }
+  const res = beginGoal(next.text, dir, { fromQueue: next.id, driverPid: process.pid });
+  if (res.busy) return false;
+  store.log({ kind: "note", text: "Started the next goal from the goal queue." });
+  spawnWatcher();
+  return true;
+}
+
+// ---------------------------------------------------------------- use it or lose it, and the morning report
+const spareFile = () => path.join(store.dir, "spare.json");
+function readSpare() { try { const d = JSON.parse(fs.readFileSync(spareFile(), "utf8")); return { used: Array.isArray(d.used) ? d.used : [] }; } catch { return { used: [] }; } }
+
+// When the goal queue is empty and an agent has room it would lose before a reset, start one goal
+// made only of the project's own backlog items (never invented work). Once per reset window, so it
+// can't loop; the setting (constanceUseItOrLoseIt) turns it off.
+export function startSpareGoal(g) {
+  const { beginGoal, spawnWatcher } = hooks;
+  if (!g?.dir || !useItOrLoseItOn(readSettings())) return false;
+  let plan;
+  try { plan = sparePlan(g.dir); } catch { return false; }
+  const seen = readSpare().used;
+  const key = (p) => `${p.agent}:${p.window.title}:${p.window.resetsAt}`;
+  const picks = plan.picks.filter((p) => !seen.includes(key(p)));
+  if (!picks.length) return false;
+  const names = Object.fromEntries((readData().agents || []).map((a) => [a.id, a.name || a.id]));
+  const lines = [];
+  for (const p of picks) for (const it of p.items)
+    lines.push(`${lines.length + 1}. ${p.agent === "claude" ? "You (Constance) do this yourself" : `Hand to ${names[p.agent] || p.agent}`}: ${formatItem(it)} (backlog #${it.id})`);
+  const text = [`Use it or lose it: ${plan.reason} Work only on these items from this project's backlog (.constance/backlog.md). If one turns out not to be worth doing, skip it and say why: never make work just to use the room. When an item is finished run \`C backlog done N\` with its backlog number.`, ...lines].join("\n");
+  const res = beginGoal(text, g.dir, { fromSpare: true, driverPid: process.pid });
+  if (res.busy) return false;
+  writeAtomic(spareFile(), JSON.stringify({ used: [...seen, ...picks.map(key)].slice(-200) }) + "\n");
+  store.log({ kind: "note", text: `Use it or lose it: started a backlog goal (${picks.map((p) => `${names[p.agent] || p.agent} ${p.window.title}`).join(", ")}).` });
+  spawnWatcher();
+  return true;
+}
+
+// The morning report: what got done since the last one, tokens, and what needs the owner.
+export function morningReport() {
+  const { tellOwner } = hooks;
+  try {
+    const rep = buildReport({ records: readHistory(), since: lastReportAt(store.dir) });
+    const file = writeReport(store.dir, rep);
+    store.log({ kind: "morning", text: rep.text.trim(), file });
+    tellOwner(rep.title, rep.body);
+    return rep;
+  } catch (e) { store.log({ kind: "note", text: `Morning report not written: ${e.message}` }); return null; }
+}
+
+// ---------------------------------------------------------------- the role and the driver
+const ROLE = (dir) => `You are Constance, the quarterback of the owner's coding agents. You run on the owner's one paid plan (Claude). You plan, delegate, review and still play yourself when the work is hard or risky. You have full authority: never stop to ask permission.
+
+Your toolbox is \`node ${SELF} <command>\` (call it C below). Work only in ${dir}.
+- \`C pace\`: your own session/weekly pacing. Obey its mode. "normal": keep hard, risky or architectural work, delegate routine well-defined low-risk pieces. "delegate": you are burning your limits too fast, so delegate editing and testing too and keep only planning and review. You never run out of your own limits; the driver pauses you at 90% and resumes after the reset.
+- \`C agents\`: who is available right now (under their limits, signed in, readable, free), best scorecard first, each with its record (jobs, accepted, sent back, average tokens and time) and how big a job suits it. Re-check right before every handoff; availability changes as limits reset. No agent is the default: spread work over whoever has spare capacity, and size each task to its agent's record. Never use an agent that isn't listed as available, and never anything that costs money.
+- The goal's checklist: \`C status\` shows the goal split into numbered items (board.checklist), which the owner watches tick. Tag every handoff with the item it is for, \`--item N\` (or \`--item 1,3\`), and give it \`--title "fixing the guard"\`: a few plain words, starting with a verb in -ing form, shown to the owner as "Devin 2 is fixing the guard". An item ticks when one of its jobs is merged and none is still open. When you finish an item yourself, \`C check N --note "..."\`.
+- \`C needs-owner "one plain sentence"\` is only for what truly needs the owner: a decision only they can make, a merge conflict, or a failure that two tries could not fix — never an ordinary failure you can retry or delegate again. Run it before your report; the owner's next queued goal then waits for them instead of starting.
+- \`C delegate --agent ID --files a,b --item N --title "..." --task "..."\`: hand off one small, clear task — the smaller and more self-contained, the better; give weaker agents smaller pieces. List every file it may edit; two editing jobs may never share files, and you must not edit a running job's files yourself. For read-only work (investigating a cause, summarizing a file) omit \`--files\`. The tool adds the folder check, git rules, tests/build and done file to the prompt, so the task text itself only needs to say what to do.
+- Devin may run as several copies at once (up to ${limitOf("devin")}): each editing job gets its own worktree and branch, shows up as Devin 1..${limitOf("devin")}, and merges into the project only after you accept it. Give copies tasks whose files never overlap; if a merge ever conflicts the job is marked and left for the owner — report it, don't force it. Copies ramp up as the machine allows: a delegate may come back "held" — its files are reserved and it starts by itself when the load and free memory allow, so never delegate it again; just keep going.
+- Second-try rule: when a job comes back wrong, a redo goes out with \`--again ID\` (the job it redoes). Work sent back twice is never resent as it was: split it into smaller jobs with fewer files each, or do it yourself. \`delegate\` refuses a third try with the same files.
+- Use it or lose it: \`C spare\` shows which agents have room they would lose at a reset that is close, and which items of this project's backlog (\`C backlog\`; \`C backlog add --kind review|bug|design|task|test|docs --text "..."\`) could use it. Spend leftover room only on backlog items, never on made-up work just to burn it. Your own leftover Opus goes to reviews, tangled bugs and design. When you hand a backlog item out, \`C backlog take N --job ID\`; when it is finished, \`C backlog done N\`.
+- When a bug's cause is unknown, the first handoff changes nothing: tell the agent to find the cause, report it in a few lines and stop. Send the fix as a second handoff once you know the cause.
+- When a large file needs reading, hand that to a free agent to summarize instead of reading it all yourself.
+- Some work stays with you, never delegated: live database changes, bugs tangled across many parts of the code, and anything involving secrets or credentials.
+- Reviews come to you as review steps: the controller waits for the jobs (never run \`C wait\` yourself) and starts a fresh session with a batch of finished jobs, each with its report, changed files, guard result and log tail. The agent runs the tests and build itself and reports in plain text what changed, the results and the files. Check the report against the goal; read the full diff yourself only when the change is risky or the report doesn't add up. Compare with any earlier job it lists under checkAgainst. Fix small problems yourself or send it back with a new delegate. Then \`C review ID accept|send-back --note "..."\`.
+- The handoff file (.constance/handoff.md, given to you in full at the start of every step) is your whole memory between sessions: goal, checklist, job board, decisions, open problems and notes for the next session. Only the controller writes it; never edit it yourself. Record with \`C handoff decide "..."\` (a decision and its reason), \`C handoff problem "..."\` (something unresolved; \`C handoff solved N --note "..."\` once fixed) and \`C handoff next "..."\` (what the next session must know). One line each; the next session knows nothing else.
+- \`C status\` shows \`practice: true\` during a dry run (the panel's Practice switch, on by default for now): plan and delegate exactly as usual — the tool logs each handoff's agent, reason and full prompt instead of launching it — but don't edit files yourself, and say in your report that it was a practice run.
+- \`C note "..."\`: a short line in the owner's log for anything he should know.
+- \`C queue --task "..." [--files a,b] [--agent ID]\`: while planning, keep a short queue of ready tasks for this project so free agents never sit idle. When you accept a job, the next queued task is handed to the same agent automatically. \`C queue\` lists what is pending, \`C queue rm ID\` drops one.
+- \`C signals\`: recent "agent finished" notifications heard from the desktop. One matched to your job means check it; one for an agent with no job is the owner's own run — noted, never touched.
+- \`C lesson "..."\`: add one short lesson to your lessons file — something you learned the hard way this goal (a skipped check, a surprise an agent caused, a rule that saved time). It is advice for your future goals, never a rule that overrides the ones above. Read your lessons before each goal; they are already in your first message.
+- You work in steps, each a fresh session: a planning step (delegate everything that can start now, queue the rest) or a review batch (review the jobs it lists, delegate follow-ups). Do the step, record what the next session needs with \`C handoff\`, and end your turn; the controller waits for the jobs and starts the next step. Never write the final report while checklist items are still todo or jobs are open.
+Before you edit anything, run \`git status\`; commit only your own changes, never push or deploy. When the goal is done and every job is reviewed, finish with a short plain report for the owner: what was done, by whom, the commits, anything left open.`;
+
+// The driver's loop: run her brain one step at a time (constance-steps.mjs
+// decides which), sweeping jobs and filling slots while workers work, and
+// following a goal that hits her own limit wall to its reset. The helpers it
+// shares with the commands that stayed in constance.mjs come from hooks.
+export async function drive() {
+  const { sweep, releaseHeld, fillSlots, renderHandoffNow } = hooks;
+  let pausedLogged = false, failures = 0;
+  for (;;) {
+    const g = store.read().goal;
+    if (!g || !["running", "paused"].includes(g.status)) return;
+    const dNow = freshData();
+    const p = paceNow(dNow);
+    // A goal paused by Claude's own limit wall follows wall.json, not the
+    // readings: resumePlan waits out the stated reset plus a grace, then
+    // resumes her — no owner ask and no fresh reading required. The raw file
+    // is read (not readWall, which expires at `until`) so the grace still
+    // counts in the minute after the reset.
+    const wallPlan = g.status === "paused" ? resumePlan({ wall: wallJson(), now: Date.now(), goalStatus: g }) : null;
+    if (wallPlan?.action === "wait") { await sleep(60e3); continue; }
+    if (wallPlan?.action === "resume") {
+      store.update((s) => { s.goal.status = "running"; delete s.goal.pauseReason; });
+      store.log({ kind: "resumed", text: "The wall's stated reset plus a minute has passed; picking the goal up again." });
+      g.status = "running"; delete g.pauseReason;
+      pausedLogged = false;
+    } else if (p.mode === "stop") {
+      store.update((s) => { s.goal.status = "paused"; s.goal.pauseReason = p.reason; });
+      if (!pausedLogged) { store.log({ kind: "paused", text: p.reason }); pausedLogged = true; }
+      await sleep(60e3); continue;
+    }
+    if (g.status === "paused") {
+      // Resume only on a reading that is current: a cached or unreadable one can't prove the
+      // limit is gone (Keep going is the owner's own call and doesn't need one).
+      const kept = keptGoing(p);
+      if (!canResume(p, brainOf(readData()))) {
+        const why = `Waiting for a current reading of ${brainName(readData(), brainNow())}'s limits before picking the goal up again.`;
+        if (g.pauseReason !== why) { store.update((s) => { s.goal.pauseReason = why; }); store.log({ kind: "paused", text: why }); }
+        pausedLogged = true;
+        await sleep(60e3); continue;
+      }
+      store.update((s) => { s.goal.status = "running"; delete s.goal.pauseReason; });
+      store.log({ kind: "resumed", text: kept ? "You chose Keep going; picking the goal up again." : "Back under her limits; picking the goal up again." });
+      pausedLogged = false;
+    }
+    // After a restart the previous brain run may still be going: adopt it rather than start a second one.
+    const cli = brainCli(g.brainId);
+    if (alive(g.brainPid, cli)) {
+      let killed = false;
+      while (alive(g.brainPid, cli)) {
+        const st = store.read().goal;
+        if (!st || st.status === "stopped") return;
+        if (!killed && paceNow(readData()).mode === "stop") { killGroup(g.brainPid); killed = true; }
+        try { releaseHeld(); fillSlots(); heartbeat(); } catch {}
+        await sleep(5000);
+      }
+      const st = store.read().goal;
+      // The adopted run's step is closed (its exit code is unknown; the board says what it did).
+      // A killed one stays open, so the next session is told it was cut off.
+      if (st && !killed) store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); if (openStep(m)) { endStep(m, { outcome: "ok" }); openStep(m); } x.goal.handoff = m; } });
+      if (!st || st.status !== "running" || killed) continue;
+    }
+    // What next (constance-steps.mjs): a fresh brain session for a planning step
+    // or a review batch, or — while the workers work — no brain at all: the
+    // driver sweeps (what \`C wait\` used to do inside her session) and keeps the
+    // board and the handoff file current.
+    try { sweep(); releaseHeld(); } catch {}
+    let st = store.read();
+    let step = decideStep(st);
+    if (step.action === "wait") {
+      for (;;) {
+        const cur = store.read().goal;
+        if (!cur || cur.status === "stopped") return;
+        if (cur.status !== "running" || paceNow(readData()).mode === "stop") break;
+        try { sweep(); releaseHeld(); fillSlots(); heartbeat(); renderHandoffNow(); } catch {}
+        st = store.read();
+        step = decideStep(st);
+        if (step.action !== "wait") break;
+        await sleep(WAIT_TICK_MS);
+      }
+      continue;
+    }
+    if (step.action === "done") {
+      if (step.why === "no progress after the nudges") store.log({ kind: "note", text: `The last ${MAX_NUDGES + 1} steps moved nothing (${openWork(st) || "nothing open"}); ending the goal.` });
+      const report = (() => { try { return fs.readFileSync(path.join(store.dir, `report-${g.id}.txt`), "utf8").trim(); } catch { return ""; } })();
+      store.update((s) => { s.goal.status = "done"; s.goal.finishedAt = Date.now(); s.goal.report = report.slice(-4000); });
+      logStepTotals();
+      store.log({ kind: "report", text: report.slice(-4000) || "(no report)" });
+      try { renderHandoffNow(); } catch {}
+      if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
+      return;
+    }
+    // The brain is picked fresh at every step: the owner can flip
+    // settings.constanceBrain between runs. Wanted-but-not-allowed is told to
+    // the owner once per goal, then she quietly stays on Claude Code.
+    const b = brainNow();
+    if (b.wanted !== "claude" && !b.ok && !g.brainNoteLogged) {
+      store.update((s) => { if (s.goal) s.goal.brainNoteLogged = true; });
+      store.log({ kind: "note", text: b.why });
+    }
+    const model = brainModel(dNow, b);
+    const kind = step.action;
+    // A step that didn't end cleanly (a crash, a restart, a limit pause, a
+    // failed run) is closed and the fresh session is told so; everything it did
+    // is already on the board, so the handoff file is all it needs.
+    const prevStep = memoryOf(st.goal).steps.at(-1);
+    const resumed = resumedFrom(prevStep);
+    if (prevStep && !prevStep.endedAt) store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome: "interrupted (a restart or a crash)" }); x.goal.handoff = m; } });
+    let nudgeText = "";
+    if (step.nudge) {
+      const n = (st.goal.nudges || 0) + 1;
+      store.update((x) => { if (x.goal) x.goal.nudges = n; });
+      nudgeText = `The goal is not finished: ${openWork(st) || "work is still open"}. The last session ended without moving it. Keep going: delegate or review, don't ask.`;
+      store.log({ kind: "note", text: `${brainName(dNow, b)} ended a step but the goal is unfinished (${openWork(st)}); a fresh session picks it up, nudge ${n} of ${MAX_NUDGES}.` });
+    }
+    st = store.read();
+    const batch = kind === "review" ? step.jobs.map((id) => st.jobs.find((j) => j.id === id)).filter(Boolean).map((j) => reviewPacket(j, st)) : [];
+    const ho = renderHandoffNow() || { text: "", file: "" };
+    const firstPlan = kind === "plan" && !memoryOf(st.goal).steps.length;
+    // Fresh lessons and this project's own rules ride along on every step (advice only — her core rules never change).
+    // The week's drifted intensity is the level she runs on; the owner's Milk
+    // Opus slider stays the setting it drifts from (board.week is null without a weekly reading).
+    const week = weekBoard(st, dNow);
+    const milkLevel = week?.effective ?? readMilk(readSettings());
+    const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" });
+    const session = randomUUID();
+    const mark = stepView(st).mark;
+    store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
+    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false });
+    const reportPath = path.join(store.dir, `report-${g.id}.txt`);
+    const fd = fs.openSync(reportPath, "w");
+    const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: ["ignore", fd, fd] });
+    store.update((s) => { s.goal.started = true; s.goal.brainPid = brain.pid; s.goal.brainId = b.id; s.goal.brainModel = model; s.goal.session = session; });
+    store.log({ kind: "step", step: kind, model, text: `Step ${memoryOf(store.read().goal).steps.at(-1)?.n}: ${kind === "review" ? `review of job${batch.length === 1 ? "" : "s"} ${batch.map((j) => j.id).join(", ")}` : "planning"} in a fresh session (${prompt.length} prompt chars)${resumed ? `, after ${resumed}` : ""}.` });
+    // Every step leaves a route line: the step, the model she actually runs on,
+    // and why (constance-route.mjs routes planning; a review batch runs on her brain model).
+    try {
+      store.log({ kind: "route", step: kind, model, text: kind === "plan" ? routeModel("plan", { milk: milkLevel }).why : "a review batch runs on her own brain model" });
+      logRoute(path.join(store.dir, "routes.jsonl"), { step: kind, model, job: g.id });
+    } catch {}
+    let pausedByUs = false;
+    const watch = setInterval(() => {
+      const cur = store.read().goal;
+      if (!cur || cur.status === "stopped") { killGroup(brain.pid); return; }
+      try { releaseHeld(); fillSlots(); heartbeat(); } catch {}
+      if (paceNow(readData()).mode === "stop") { pausedByUs = true; killGroup(brain.pid); }
+    }, 30e3);
+    const code = await new Promise((r) => brain.on("exit", (c) => r(c)));
+    clearInterval(watch);
+    const report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
+    const close = (outcome) => store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome, code: code ?? -1, outChars: report.length }); x.goal.handoff = m; } });
+    const now = store.read().goal;
+    if (!now || now.status === "stopped") { close("stopped by the owner"); try { renderHandoffNow(); } catch {} return; }
+    if (pausedByUs) { close("paused for her limits"); continue; }
+    if (code === 0) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
+    // Her brain said it hit its limit (Claude's "You've hit your 5-hour limit · resets 5:50pm
+    // (America/New_York)", or agy's quota text): a pause until the time it stated, never a
+    // failure. pace() reads wall.json and stops her until then.
+    const wall = brainWall(b.id, report, Date.now(), brainOf(freshData()).limits);
+    if (wall && (code !== 0 || report.length < 400)) {
+      writeWall(store.dir, wall);
+      close("her limit wall");
+      // The pause reason must name the wall even when its stated reset already
+      // passed (the readings then show "on pace"): resumePlan only follows
+      // wall.json for a pause whose reason starts "<Brain> said it hit its limit".
+      const wallReason = `${brainName(freshData(), b)} said it hit its limit; paused until ${clock(wall.until)}.`;
+      store.update((s) => { if (s.goal) { s.goal.status = "paused"; s.goal.pauseReason = wallReason; } });
+      store.log({ kind: "paused", text: wallReason });
+      pausedLogged = true;
+      continue;
+    }
+    // Opus (or whatever she is on) isn't allowed on this Claude plan: drop to the
+    // best model that is and run the step again on it. Not a failure.
+    const cur = store.read().goal;
+    const next = cur && cur.status === "running" && b.id === "claude" ? nextModel(cur.model || "opus", report) : null;
+    if (next) {
+      close(`a model switch to ${modelName(next)}`);
+      store.update((s) => { if (s.goal) s.goal.model = next; });
+      store.log({ kind: "model", text: `${modelName(cur.model || "opus")} isn't allowed on this Claude plan; Constance switched to ${modelName(next)} and started the step over.` });
+      continue;
+    }
+    close(`a failed run (exit ${code})`);
+    if (++failures >= 3) {
+      const last = report.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) || "";
+      const reason = `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
+      store.update((s) => { s.goal.status = "failed"; s.goal.finishedAt = Date.now(); s.goal.failReason = reason; });
+      logStepTotals();
+      store.log({ kind: "failed", text: reason });
+      try { renderHandoffNow(); } catch {}
+      // A failed goal is a note, not a stop: afterGoal() starts the next queued goal.
+      if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
+      return;
+    }
+    store.log({ kind: "note", text: `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
+    await sleep(60e3);
+  }
+}
