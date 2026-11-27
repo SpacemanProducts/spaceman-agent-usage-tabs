@@ -131,7 +131,25 @@ const cached = spawnSync("python3", [script], { encoding: "utf8", env });
 assert.equal(cached.status, 0, cached.stderr);
 assert.equal(fs.statSync(path.join(state, "folder-usage.json")).mtimeMs, snapshotMtime, "fresh snapshots avoid rescanning");
 
-const qml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+// Panel.qml is being split into component files; `qml` is Panel.qml plus every
+// .qml file in the plugin (recursive, sorted by path, skipping .git,
+// node_modules, docs). `panel` is Panel.qml alone for the checks whose meaning
+// depends on position inside it (block extractions bounded by sibling
+// components, regexes spanning separate constructs).
+const pluginRoot = path.join(here, "..");
+const panel = fs.readFileSync(path.join(pluginRoot, "Panel.qml"), "utf8");
+const qmlFiles = [];
+const collectQml = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "docs") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectQml(full);
+    else if (entry.name.endsWith(".qml")) qmlFiles.push(full);
+  }
+};
+collectQml(pluginRoot);
+qmlFiles.sort();
+const qml = qmlFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 assert.match(qml, /function folderUsageEntries\(folder\)/);
 assert.match(qml, /if \(a === first\) return -1/, "the agent being started is listed first");
 assert.match(qml, /if \(a === "copilot"\) return -1\n\s*if \(b === "copilot"\) return 1/, "Copilot is next so its usage remains visible");
@@ -144,9 +162,9 @@ assert.match(qml, /function hiddenFolderRepos\(\)[\s\S]*?!folderEntryVisible\(en
 assert.match(qml, /bin\/folder-picker\.py", "scan"/, "folder grouping runs through the picker scanner");
 assert.match(qml, /var group = root\.folderPickerGroups\[record\.folder\]/, "folder usage rolls up to the grouped project folder");
 assert.match(qml, /readonly property real folderChipWidth: Math\.max/, "folder buttons use a shared two-column grid width");
-assert.match(qml, /readonly property real folderNameRowHeight:[\s\S]*id: homeChip[\s\S]*height: fp\.folderNameRowHeight/, "No project stays a slim one-line grid button");
-assert.match(qml, /readonly property real folderChipHeight:[\s\S]*width: fp\.folderChipWidth\s+height: fp\.folderChipHeight/, "all folder cards share fixed grid dimensions");
-const usageBlock = qml.match(/component FolderUsageLine: Item \{([\s\S]*?)\n\s*\}\n\s*component FolderActionButton/)?.[1];
+assert.match(panel, /readonly property real folderNameRowHeight:[\s\S]*id: homeChip[\s\S]*height: fp\.folderNameRowHeight/, "No project stays a slim one-line grid button");
+assert.match(panel, /readonly property real folderChipHeight:[\s\S]*width: fp\.folderChipWidth\s+height: fp\.folderChipHeight/, "all folder cards share fixed grid dimensions");
+const usageBlock = panel.match(/component FolderUsageLine: Item \{([\s\S]*?)\n\s*\}\n\s*component FolderActionButton/)?.[1];
 assert.ok(usageBlock, "folder usage line component exists");
 assert.match(usageBlock, /fontSizeMode: Text\.HorizontalFit[\s\S]*minimumPixelSize:[\s\S]*wrapMode: Text\.NoWrap[\s\S]*maximumLineCount: 1/, "secondary usage shrinks to fit on one line");
 assert.equal((usageBlock.match(/maximumLineCount: 1/g) || []).length, 2, "folder usage stays within two total lines");
@@ -158,7 +176,7 @@ assert.match(repoLabel, /text: fp\.forSquad \?[\s\S]*: root\.folderName\(repoChi
 assert.match(repoLabel, /elide: fp\.forSquad \? Text\.ElideRight : Text\.ElideNone/, "Start project names avoid ellipses");
 assert.match(qml, /text: root\.folderName\(hiddenRepoChip\.modelData\)[\s\S]*elide: Text\.ElideNone/, "hidden project names also show their full basename");
 assert.match(repoLabel, /horizontalAlignment: fp\.forSquad \? Text\.AlignHCenter : Text\.AlignLeft/, "Start folder names are all left-aligned");
-assert.match(qml, /anchors\.left: parent\.left[\s\S]*text: "No project"/, "No project follows the same left alignment");
+assert.match(panel, /anchors\.left: parent\.left[\s\S]*text: "No project"/, "No project follows the same left alignment");
 assert.match(qml, /text: root\.safeTooltipText\(repoChip\.modelData\)/, "hover tooltips retain the full sanitized path");
 assert.match(qml, /border\.width: fp\.forSquad \? \(fp\.plainOthers \? \(on \? 2 : 1\) : \(pinned \? 2 : \(on \? 1 : 0\)\)\) : \(on \? 1 : 0\)/, "Start selection uses only a subtle border, not a pinned-card highlight");
 assert.match(qml, /fp\.plainOthers \? \(on \? root\.green : root\.soft\(root\.foreground, 0\.3\)\)/, "plain-others pickers highlight only the selected folder, in green");
@@ -174,7 +192,7 @@ assert.match(qml, /entry\.restored/, "restored folders count as visible without 
 assert.match(qml, /folderPreferencesRead\.running = true/, "persistent picker preferences load on open");
 assert.match(qml, /function safeTooltipText\(value\)[\s\S]*?replace\(\/</, "dynamic folder tooltips neutralize markup");
 assert.match(qml, /text: root\.safeTooltipText\(repoChip\.modelData\)/, "folder paths are sanitized before reaching the tooltip component");
-const homeChip = qml.match(/id: homeChip([\s\S]*?)\n\s*Repeater \{/)?.[1];
+const homeChip = panel.match(/id: homeChip([\s\S]*?)\n\s*Repeater \{/)?.[1];
 assert.ok(homeChip, "the No project option exists");
 assert.doesNotMatch(homeChip, /folderUsageEntries|FolderUsageLine/, "the No project option never shows usage");
 assert.match(qml, /folderUsageRefresh\.running = true/, "usage refresh starts asynchronously when Start opens");
