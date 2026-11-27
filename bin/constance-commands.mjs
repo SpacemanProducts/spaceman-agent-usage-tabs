@@ -26,6 +26,7 @@ import { logAsk } from "./constance-resume.mjs";
 import { routeModel } from "./constance-route.mjs";
 import { readMilk } from "./constance-milk.mjs";
 import { buildSummary } from "./constance-summary.mjs";
+import { reportFor } from "./constance-prodreport.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
 import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings } from "./constance-ctx.mjs";
@@ -194,6 +195,14 @@ function summaryCmd() {
   }));
 }
 
+// `prodreport [goalId]`: the "Copy productivity report" text — reportFor()
+// gathers the numbers from her state dir for the given goal, or the latest
+// finished one when no id is passed.
+function prodreportCmd() {
+  try { out(reportFor(store.dir, process.argv[3] || null)); }
+  catch (e) { fail(`constance-prodreport: ${e.message}`); }
+}
+
 function reviewsCmd() { out(pendingReviews(reviewsFile())); }
 
 function noteCmd() { store.log({ kind: "note", text: process.argv.slice(3).join(" ") }); out("noted"); }
@@ -221,7 +230,7 @@ function routeCmd() {
   out(routeModel(step, { milk: readMilk(readSettings()) }));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|stop|recover";
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -247,6 +256,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "signals") signalsCmd();
   else if (cmd === "log") logCmd();
   else if (cmd === "summary") summaryCmd();
+  else if (cmd === "prodreport") prodreportCmd();
   else if (cmd === "watch") return h("watch")();
   // Internal: the detached half of a self-merge (spawned by maybeSelfMerge).
   else if (cmd === "selfmerge") h("selfmerge")(Number(process.argv[3]));
