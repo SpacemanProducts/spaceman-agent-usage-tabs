@@ -1,0 +1,420 @@
+// constance-landing.mjs — the landing code split out of constance.mjs: the
+// controller's commit for a finished job (commitForJob), the self-merge path
+// (maybeSelfMerge/spawnSelfMerge/runSelfMerge), and the accept/send-back merge
+// and revert paths (review, acceptMerge, reviewMerged, batchReviewCmd and their
+// helpers). Shared state comes from constance-ctx.mjs — never constance.mjs
+// (that would be an import cycle). The two pieces that stayed in constance.mjs
+// — sweep() and autoNext() — are bound once by bindLandingDeps() before any
+// command runs, the same pattern as bindStatusDeps() in constance-statusview.mjs.
+import fs from "node:fs";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { SELF, ENV, store, arg, out, fail, runDir, readSettings } from "./constance-ctx.mjs";
+import { safeGit } from "./constance-git.mjs";
+import { dirtyPaths } from "./constance-guard.mjs";
+import { mergeBranch, dropWorktree, repoBranch } from "./constance-worktree.mjs";
+import { withLock } from "./constance-mergelock.mjs";
+import { selfMerge, selfMergeBranch, runSuite, testCommands, addPending, markReviewed, revertMerge } from "./constance-selfmerge.mjs";
+import { settling } from "./constance-jobs.mjs";
+import { sendBackAdvice } from "./constance-retry.mjs";
+import { recordReview } from "./constance-scorecard.mjs";
+import { batches, batchPrompt, parseVerdicts, applyVerdicts } from "./constance-batchreview.mjs";
+import { keepTokens } from "./constance-statusview.mjs";
+
+// The pieces of the landing code that stayed in constance.mjs: sweep()
+// refreshes job statuses before a review, autoNext() hands the next queued
+// task to the same agent after an accept. Bound once by constance.mjs at
+// startup; calling one before the bind throws.
+let hooks = {};
+export function bindLandingDeps(d) { hooks = d; }
+const dep = (name) => {
+  const f = hooks[name];
+  if (typeof f !== "function") throw new Error(`constance-landing: ${name} is not bound (constance.mjs must call bindLandingDeps first)`);
+  return f;
+};
+
+// Same containment rule the guard uses: a changed path is covered by a file
+// entry when they match, the entry is "." or names the path's folder.
+const normRel = (p) => String(p).replace(/^\.\//, "").replace(/\/+$/, "");
+export function coversPath(files, p) {
+  const b = normRel(p);
+  return files.some((f) => { const a = normRel(f); return a === b || a === "." || b === a + "/" || a.startsWith(b + "/"); });
+}
+
+// The controller's commit: workers can't write git data, so Constance commits a
+// finished job's work for it, on the host, with the hardened git
+// (constance-git.mjs). Only paths that (a) changed during the run (not dirty
+// before it) and (b) are inside the job's own file list are staged; anything
+// else stays in the tree for the guard's report. A read-only job never gets a
+// commit. The commit becomes the job's `commit`. A busy index (another git
+// command in the same folder) is retried for a few seconds; a commit that still
+// fails is logged and the work stays uncommitted for her review.
+export function commitForJob(j) {
+  try {
+    const files = j.files || [];
+    if (!files.length || j.commit && j.controllerCommit) return;
+    const dir = runDir(j);
+    const before = new Set(j.guardBefore?.dirty || []);
+    const paths = dirtyPaths(dir).filter((p) => !before.has(p) && coversPath(files, p) && !isProtectedPath(p));
+    if (!paths.length) return;
+    const first = String(j.summary || j.task || "").split("\n")[0].trim().slice(0, 72) || "work";
+    const msg = `${j.worker || j.agent} (job ${j.id}): ${first}\n\nCommitted by Constance for ${j.agent}; files: ${paths.join(", ")}`;
+    let r = null;
+    for (let i = 0; i < 40; i++) {
+      r = safeGit(dir, ["add", "-A", "--", ...paths]);
+      if (r.status === 0) r = safeGit(dir, ["commit", "-q", "--no-verify", "-m", msg, "--", ...paths]);
+      if (r.status === 0 || !/index\.lock|unable to (create|lock)/i.test(`${r.stderr}${r.stdout}`)) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+    if (r.status !== 0) {
+      store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Couldn't commit job ${j.id}'s work (${(r.stderr || r.stdout || "").trim().slice(-200)}); it is left uncommitted in ${dir}.` });
+      return;
+    }
+    const head = safeGit(dir, ["rev-parse", "HEAD"]).stdout.trim();
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.commit = head; x.controllerCommit = true; x.committedFiles = paths; } });
+    j.commit = head; j.controllerCommit = true;
+  } catch (e) {
+    store.log({ kind: "note", job: j.id, agent: j.agent, text: `Couldn't commit job ${j.id}'s work: ${e.message}` });
+  }
+}
+
+// Paths only Constance may write: a job may never list them, and her commit
+// never stages them.
+export function isProtectedPath(p) {
+  const n = normRel(p);
+  return n === ".git" || n.startsWith(".git/") || n === ".constance" || n.startsWith(".constance/");
+}
+
+// ---------------------------------------------------------------- self-merge and slot filling
+// A finished copy whose guard is clean, whose branch only touches its allowed
+// files and whose project has a real test command merges itself at once
+// (constance-selfmerge.mjs runs that suite sandboxed first, then merges,
+// with one rebase-and-retry on conflict). The merge lands in reviews.json for
+// Constance's background review — accept confirms it, send-back reverts it.
+// A flagged conflict is marked "conflict" and keeps its worktree, exactly like
+// a review-time one; anything else stays "finished" for the normal review.
+// constanceSelfMerge: false turns it all off. Best-effort only: a failure is
+// logged and the sweep moves on, never blocked — the merge itself runs in a
+// detached `selfmerge` process so the suite never stalls a status call.
+export const reviewsFile = () => path.join(store.dir, "reviews.json");
+export const selfMergeOn = () => readSettings().constanceSelfMerge !== false;
+
+// The agent's own word ("tests pass" in its report) is never a merge signal:
+// a self-merge needs the project's real test commands (testCommands in
+// constance-selfmerge.mjs), run sandboxed. A project without one never
+// self-merges; its copies wait for her normal review.
+// Every file the copy's branch changed against the repo's current branch must
+// sit inside the job's allowed list (never .git/ or .constance/). Unreadable
+// git means no.
+export function branchDiffOk(j) {
+  const base = safeGit(j.dir, ["merge-base", "HEAD", j.branch]);
+  if (base.status !== 0) return false;
+  const d = safeGit(j.dir, ["diff", "--name-only", `${base.stdout.trim()}..${j.branch}`]);
+  if (d.status !== 0) return false;
+  const allowed = j.files || [];
+  const changed = d.stdout.split("\n").filter(Boolean);
+  return changed.length > 0 && changed.every((p) => coversPath(allowed, p) && !isProtectedPath(p));
+}
+
+// The suite is the slow part of a self-merge, so it never runs inside sweep:
+// maybeSelfMerge only does the cheap checks, marks the job (selfMergeTried,
+// selfMerging — status stays "finished") and spawns `selfmerge ID` detached.
+// That process re-checks everything, runs the suite and merge under the merge
+// lock, logs the outcome and clears selfMerging; if it dies first, the next
+// sweep clears the flag and the normal review takes the job.
+export function maybeSelfMerge(j) {
+  try {
+    if (!selfMergeOn() || !j.worktree || !j.branch) return;
+    const fresh = store.read().jobs.find((k) => k.id === j.id);
+    // guardChecked with no guardViolation is the guard's clean bill; without it
+    // there is no proof the run stayed inside its list, so no self-merge.
+    if (!fresh || fresh.status !== "finished" || fresh.selfMergeTried || fresh.selfMerging || fresh.guardViolation?.length || !fresh.guardChecked) return;
+    if (!testCommands(fresh.dir).length) {
+      store.log({ kind: "note", job: j.id, agent: j.agent, text: `No self-merge for job ${j.id}: ${fresh.dir} has no test command (.constance/rules.md "test: ..." or package.json scripts.test), so it waits for review.` });
+      return;
+    }
+    if (!branchDiffOk(fresh)) return;
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished" && !x.selfMergeTried) { x.selfMergeTried = true; x.selfMerging = true; x.selfMergeAt = Date.now(); delete x.settling; } });
+    const marked = store.read().jobs.find((k) => k.id === j.id);
+    if (marked?.selfMerging) spawnSelfMerge(marked);
+  } catch (e) {
+    store.log({ kind: "note", job: j.id, agent: j.agent, text: `self-merge skipped for job ${j.id}: ${e.message}` });
+  }
+}
+
+export const clearSelfMerging = (id) => store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) { delete x.selfMerging; delete x.selfMergePid; delete x.selfMergeAt; } });
+
+// `node constance.mjs selfmerge ID`, detached with its output appended to the
+// job's own log. On a spawn failure the flag is cleared so review takes it.
+export function spawnSelfMerge(j) {
+  let fd = null;
+  for (const f of [j.log, path.join(store.dir, `selfmerge-${j.id}.log`)]) {
+    if (!f) continue;
+    try { fd = fs.openSync(f, "a"); break; } catch {}
+  }
+  try {
+    const child = spawn(process.execPath, [SELF, "selfmerge", String(j.id)], { detached: true, stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"], env: ENV });
+    child.unref();
+    if (fd !== null) fs.closeSync(fd);
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.selfMergePid = child.pid; });
+  } catch (e) {
+    if (fd !== null) try { fs.closeSync(fd); } catch {}
+    clearSelfMerging(j.id);
+    store.log({ kind: "note", job: j.id, agent: j.agent, text: `self-merge could not start for job ${j.id}: ${e.message}` });
+  }
+}
+
+// The detached half of a self-merge: re-check the job fresh (a review may have
+// taken it meanwhile), then the same checks/selfMerge/withMergeLock/drop/log
+// work maybeSelfMerge used to do inline — minus the part that blocked sweep.
+export function runSelfMerge(id) {
+  const j = store.read().jobs.find((k) => k.id === id);
+  if (!j) return;
+  try {
+    if (j.status !== "finished" || j.selfMerging !== true || j.guardViolation?.length || !j.guardChecked || !j.worktree || !j.branch) return;
+    if (!branchDiffOk(j)) return;
+    const commands = testCommands(j.dir);
+    const checks = { guard: true, diff: true };
+    // Tests can slow the suite down with CONSTANCE_SELFMERGE_SUITE_DELAY_MS;
+    // nothing sets it outside them.
+    const delay = Number(process.env.CONSTANCE_SELFMERGE_SUITE_DELAY_MS) || 0;
+    const run = (dir) => runSuite(dir, { commands, env: ENV });
+    const suite = delay ? (dir) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay); return run(dir); } : run;
+    // Re-check right before each merge attempt: a review that landed while the
+    // suite ran wins, and the merge must not fire on a job it already took.
+    const merge = (repo, branch) => {
+      const cur = store.read().jobs.find((k) => k.id === id);
+      if (!cur || cur.status !== "finished" || cur.selfMerging !== true) return { ok: false, output: "the job was reviewed while the suite ran" };
+      return selfMergeBranch(repo, branch);
+    };
+    // The lock covers the rebase onto the current branch, a re-run of the suite
+    // if that brought in new work, and the merge, so wait as long as a live
+    // holder needs (a dead one's lock is taken over at once).
+    const lock = (fn) => withMergeLock(fn, { waitMs: 60 * 60 * 1000, pollMs: 200 });
+    const m = selfMerge({ repo: j.dir, worktree: j.worktree, branch: j.branch, checks, suite, merge, lock });
+    if (m.merged) {
+      keepTokens(true);
+      const did = dropWorktree(j.dir, j.worktree, j.branch, { deleteBranch: true, merged: true });
+      // The pending review goes in first, and "merged" and the cleared flag land
+      // in one update: `wait` hands out merged jobs, and `review` refuses one
+      // still flagged self-merging, so they must never be seen apart.
+      addPending(reviewsFile(), { job: j.id, commit: j.commit, branch: j.branch });
+      store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) { x.status = "merged"; x.mergedAt = Date.now(); x.mergeCommit = m.commit || ""; x.worktree = ""; x.cleaned = did.join("; "); delete x.selfMerging; delete x.selfMergePid; } });
+      store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `self-merged ${j.branch}${m.commit ? ` (${String(m.commit).slice(0, 9)})` : ""}; ${did.join("; ")}` });
+      return;
+    }
+    // `failed: true` is the dirty-worktree verdict; a failed suite carries the
+    // list of failed commands in `failed` too, and goes to the normal review.
+    if (m.failed === true) {
+      // A copy whose worktree isn't clean can't be rebased or tested as it
+      // merges: it failed. "failed" frees its copy slot and its files; the
+      // worktree and branch stay for the owner to look at.
+      store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) { x.status = "failed"; x.failedAt = Date.now(); x.mergeError = m.reason || ""; delete x.selfMerging; delete x.selfMergePid; } });
+      store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `self-merge failed on ${j.branch}: ${(m.reason || "").slice(-300)}. The copy's slot is free again; its worktree is kept.` });
+      return;
+    }
+    if (m.conflict || m.flagged) {
+      store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) { x.status = "conflict"; x.mergeError = m.reason || ""; delete x.selfMerging; delete x.selfMergePid; } });
+      store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `self-merge ${m.conflict ? "conflict" : "failed"} on ${j.branch}: ${(m.reason || "").slice(-300)}` });
+      return;
+    }
+    store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `self-merge didn't land ${j.branch}: ${m.reason || "unknown"}` });
+  } catch (e) {
+    store.log({ kind: "note", job: j.id, agent: j.agent, text: `self-merge skipped for job ${j.id}: ${e.message}` });
+  } finally {
+    clearSelfMerging(id);
+  }
+}
+
+// Merges into a project (self-merge, accept, a send-back's revert) run one at a
+// time across her processes: constance-mergelock.mjs, a pid-owned lock in her
+// state dir that is only stale once its holder is gone. Review and revert keep
+// the short default wait; a self-merge waits as long as the holder runs.
+export function withMergeLock(fn, opts = {}) {
+  return withLock(path.join(store.dir, "merge.lock"), fn, opts);
+}
+
+// Accept means the copy's branch merges into the repo's current branch, then
+// its worktree and branch are cleaned up. A conflict aborts the merge, marks the
+// job "conflict", keeps the worktree/branch for the owner, and reports — never
+// forces anything.
+export function mergeAccepted(j) {
+  if (!j.worktree || !j.branch) return { ok: true };
+  keepTokens(true);
+  const m = mergeBranch(j.dir, j.branch);
+  if (!m.ok) {
+    // A real conflict marks the job "conflict"; anything else (the checkout has
+    // uncommitted work, git failed) leaves it finished so it can be accepted
+    // again once the checkout is clean.
+    if (!m.conflict) { store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `merge of ${j.branch} not done: ${(m.output || "").slice(-300)}` }); return m; }
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "conflict"; x.mergeError = m.output || ""; } });
+    store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `merge ${m.conflict ? "conflict" : "failed"} on ${j.branch}: ${(m.output || "").slice(-300)}` });
+    return m;
+  }
+  const did = dropWorktree(j.dir, j.worktree, j.branch, { deleteBranch: true, merged: true });
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.mergedAt = Date.now(); x.mergeCommit = m.commit || ""; x.worktree = ""; x.cleaned = did.join("; "); } });
+  store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `merged ${j.branch} into ${repoBranch(j.dir) || "the current branch"}${m.commit ? ` (${String(m.commit).slice(0, 9)})` : ""}; ${did.join("; ")}` });
+  return { ok: true };
+}
+
+// A sent-back copy's work is rejected: drop its worktree and branch so temp
+// folders don't pile up. The branch is deleted (the work was not merged).
+export function cleanupRejected(j) {
+  if (!j.worktree) return "";
+  keepTokens(true);
+  const did = dropWorktree(j.dir, j.worktree, j.branch, { deleteBranch: true });
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.worktree = ""; x.cleaned = did.join("; "); } });
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} sent back; ${did.join("; ") || "worktree cleaned"}.` });
+  return did.join("; ");
+}
+
+// The scorecard counts every reviewed job once, with its kept tokens and run time.
+export function score(j, verdict) {
+  try {
+    if (!j.worktree) keepTokens(true);   // copies already kept theirs before the merge/cleanup
+    const fresh = store.read().jobs.find((x) => x.id === j.id) || j;
+    recordReview(store.dir, fresh, verdict);
+  } catch (e) { store.log({ kind: "note", job: j.id, text: `Scorecard not updated: ${e.message}` }); }
+}
+
+export function review() {
+  const id = Number(process.argv[3]), verdict = process.argv[4], note = arg("--note");
+  if (!["accept", "send-back"].includes(verdict)) fail("Usage: review ID accept|send-back --note TEXT");
+  // A done file may have landed since the last sweep: bring statuses up to date
+  // first so a just-finished job can be reviewed right away.
+  dep("sweep")();
+  const found = store.read().jobs.find((x) => x.id === id);
+  if (!found) fail(`No job ${id}.`);
+  if (found.selfMerging) fail(`Job ${id} is self-merging right now; try again in a moment.`);
+  if (settling(found)) fail(`Job ${id} just finished and is still being checked; try again in a moment.`);
+  if (found.status === "merged") return reviewMerged(found, verdict, note);
+  if (found.status !== "finished") fail(`Job ${id} is ${found.status}; only a finished job can be reviewed.`);
+  // Accepting a copy merges its branch: take the merge lock FIRST, and mark the
+  // job accepted only once the merge has landed. A busy lock (a self-merge
+  // running its suite) is retried; if it stays busy the job is left exactly as
+  // it was — still finished — and she is told to try again.
+  if (verdict === "accept" && found.worktree) {
+    let m;
+    try { m = acceptMerge(id); }
+    catch (e) { fail(`Job ${id} is still finished: ${e.message}. Nothing changed; run the review again in a minute.`); }
+    if (m.gone) fail(`Job ${id} is ${m.gone}; only a finished job can be reviewed.`);
+    if (!m.ok) {
+      const j = store.read().jobs.find((x) => x.id === id);
+      if (m.conflict) score(j, verdict);
+      out(m.conflict
+        ? `Job ${id}: merging ${found.branch} conflicted: ${(m.output || "").trim().slice(-300)}. Nothing was forced; the worktree and branch were left in place.`
+        : `Job ${id} is still finished; ${found.branch} was not merged: ${(m.output || "").trim().slice(-300)}. Nothing was forced or reset; review it again once that is sorted.`);
+      return;
+    }
+    store.log({ kind: "review", job: id, agent: found.agent, worker: found.worker, verdict, text: note });
+    const j = store.update((s) => { const x = s.jobs.find((y) => y.id === id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } return x; });
+    score(j, verdict);
+    out(`Job ${id} ${j.status}.${dep("autoNext")(j)}`);
+    return;
+  }
+  const j = store.update((s) => { const j = s.jobs.find((x) => x.id === id); if (j) { j.status = verdict === "accept" ? "accepted" : "sent back"; j.reviewNote = note; j.reviewedAt = Date.now(); } return j; });
+  store.log({ kind: "review", job: id, agent: j.agent, worker: j.worker, verdict, text: note });
+  const cleaned = verdict === "send-back" && j.worktree ? ` ${cleanupRejected(j)}` : "";
+  score(j, verdict);
+  const extra = verdict === "accept" ? dep("autoNext")(j) : `${cleaned}${(() => { const a = sendBackAdvice(store.read().jobs, j); return a ? ` ${a}` : ""; })()}`;
+  out(`Job ${id} ${j.status}.${extra}`);
+}
+
+// The merge half of accepting a copy, under the merge lock. Each attempt waits
+// up to 10 s for the lock; attempts repeat until CONSTANCE_ACCEPT_WAIT_MS
+// (default 100 s, inside a tool call's time limit) has passed, then it throws
+// and nothing has changed. Inside the lock the job is re-read: a review or a
+// self-merge that got there first wins ({ gone: status }).
+export function acceptMerge(id) {
+  const until = Date.now() + (Number(process.env.CONSTANCE_ACCEPT_WAIT_MS) || 100e3);
+  for (;;) {
+    try {
+      return withMergeLock(() => {
+        const cur = store.read().jobs.find((x) => x.id === id);
+        if (!cur || cur.status !== "finished" || cur.selfMerging) return { ok: false, gone: cur ? (cur.selfMerging ? "self-merging" : cur.status) : "gone" };
+        return mergeAccepted(cur);
+      }, { waitMs: 10e3, pollMs: 200 });
+    } catch (e) {
+      if (!/another merge is still running/.test(e.message) || Date.now() > until) throw new Error(/another merge/.test(e.message) ? "another merge held the merge lock the whole time" : e.message);
+    }
+  }
+}
+
+// The background review of a self-merged job: accept only confirms the merge
+// (the work is already in and its slot frees), send-back reverts the merge
+// commit — never a reset, and a failed revert leaves everything as it was.
+export function reviewMerged(j, verdict, note) {
+  store.log({ kind: "review", job: j.id, agent: j.agent, worker: j.worker, verdict, text: note });
+  if (verdict === "accept") {
+    markReviewed(reviewsFile(), j.id, "ok");
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } });
+    score(j, "accept");
+    out(`Job ${j.id} accepted; its self-merge of ${j.branch || "the branch"} is confirmed.${dep("autoNext")(j)}`);
+    return;
+  }
+  const target = j.mergeCommit || j.commit;
+  const rv = withMergeLock(() => revertMerge(j.dir, target), { waitMs: 90e3, pollMs: 200 });
+  if (!rv.ok) {
+    out(`Job ${j.id} send-back failed: reverting ${String(target).slice(0, 9)} didn't apply (${(rv.output || "").trim().slice(-300)}). It stays merged and pending; nothing was forced.`);
+    return;
+  }
+  markReviewed(reviewsFile(), j.id, "reverted");
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "sent back"; x.revertedAt = Date.now(); x.reviewNote = note; x.reviewedAt = Date.now(); } });
+  store.log({ kind: "revert", job: j.id, agent: j.agent, worker: j.worker, text: `reverted the self-merge of ${j.branch || "the branch"}${note ? `: ${note}` : ""}` });
+  score(j, "send-back");
+  out(`Job ${j.id} sent back; its self-merge was reverted.`);
+}
+
+// The diff a self-merged job brought into the repo: its merge commit against
+// the branch it landed on (the first parent), for the batch review prompt.
+export function mergedDiff(j) {
+  const c = j.mergeCommit || j.commit;
+  if (!c || !/^[0-9a-f]{7,40}$/i.test(String(c))) return "";
+  const d = safeGit(j.dir, ["diff", `${c}^`, c]);
+  return d.status === 0 ? d.stdout : "";
+}
+
+// `batchreview`: her background review of self-merged jobs, up to five at a
+// time (constance-batchreview.mjs). Bare prints the batch prompt — every
+// pending job's id, task and diff plus the one-line reply contract. With
+// --apply FILE it parses the verdict reply ("ID ok" / "ID fail: reason"; a
+// missing or garbled verdict counts as a fail) and applies it: ok confirms the
+// merge, fail reverts it through the same revertMerge path `review` uses.
+export function batchReviewCmd() {
+  const batch = batches(store.read().jobs)[0] || [];
+  if (!batch.length) { out("No merged jobs are waiting for review."); return; }
+  const apply = arg("--apply");
+  if (!apply) {
+    process.stdout.write(`Batch review: ${batch.length} merged job${batch.length === 1 ? "" : "s"} waiting for review (${batch.map((j) => j.id).join(", ")}). Reply with one line per job — "<id> ok" or "<id> fail: <reason>" — and run: C batchreview --apply FILE\n\n`);
+    out(batchPrompt(batch, { diffOf: mergedDiff }));
+    return;
+  }
+  let text;
+  try { text = fs.readFileSync(apply, "utf8"); } catch (e) { fail(`Can't read ${apply}: ${e.message}`); }
+  const ids = batch.map((j) => j.id);
+  const verdicts = parseVerdicts(text, ids);
+  const reasons = Object.fromEntries(ids.map((id) => [id, String(verdicts[String(id)]?.reason || "")]));
+  const extras = [];
+  const summary = applyVerdicts(verdicts, {
+    jobs: batch,
+    revert: (job) => withMergeLock(() => revertMerge(job.dir, job.mergeCommit || job.commit)),
+    markReviewed: (job, verdict) => {
+      const j = store.read().jobs.find((k) => k.id === job.id) || job;
+      const ok = verdict === "ok";
+      const note = reasons[j.id] || (ok ? "confirmed" : "no verdict");
+      store.log({ kind: "review", job: j.id, agent: j.agent, worker: j.worker, verdict: ok ? "accept" : "send-back", text: `batch review: ${note}` });
+      markReviewed(reviewsFile(), j.id, verdict);
+      if (ok) {
+        store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } });
+        score(j, "accept");
+        const nx = dep("autoNext")(j); if (nx.trim()) extras.push(nx.trim());
+      } else {
+        store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "sent back"; x.revertedAt = Date.now(); x.reviewNote = note; x.reviewedAt = Date.now(); } });
+        store.log({ kind: "revert", job: j.id, agent: j.agent, worker: j.worker, text: `reverted the self-merge of ${j.branch || "the branch"} (batch review): ${note}` });
+        score(j, "send-back");
+      }
+    },
+  });
+  const failed = summary.revertFailed.length ? ` ${summary.revertFailed.length} revert${summary.revertFailed.length === 1 ? "" : "s"} failed — still merged and pending: ${summary.revertFailed.join(", ")}.` : "";
+  out(`Batch review applied: ${summary.ok} confirmed, ${summary.reverted} reverted.${failed}${extras.length ? " " + extras.join(" ") : ""}`);
+}
