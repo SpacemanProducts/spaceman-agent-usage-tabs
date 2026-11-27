@@ -13,7 +13,19 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), "constance-calm-panel-"));
 process.env.HOME = home;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const qml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+const pluginRoot = path.join(here, "..");
+const qmlFiles = [];
+const collectQml = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "docs") continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectQml(p);
+    else if (entry.name.endsWith(".qml")) qmlFiles.push(p);
+  }
+};
+collectQml(pluginRoot);
+qmlFiles.sort();
+const qml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 
 // The log starts folded and stays folded until its header is clicked.
 assert.match(qml, /property bool constanceLogOpen: false/, "the log starts folded");

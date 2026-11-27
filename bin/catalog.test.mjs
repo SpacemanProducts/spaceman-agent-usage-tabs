@@ -62,7 +62,19 @@ for (const id of ids) {
   assert.equal(a.installed, false, `${id} is reported as not installed`);
   assert.equal(a.planNote ?? "", "", `${id}: no note or data for an agent you don't have`);
 }
-const qml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+const pluginRoot = path.join(here, "..");
+const qmlFiles = [];
+const collectQml = (dir) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === "docs") continue;
+    const p = path.join(dir, entry.name);
+    if (entry.isDirectory()) collectQml(p);
+    else if (entry.name.endsWith(".qml")) qmlFiles.push(p);
+  }
+};
+collectQml(pluginRoot);
+qmlFiles.sort();
+const qml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 assert.match(qml, /return a\.installed !== false \? hiddenAgents\.indexOf\(a\.id\) < 0 : !hideUninstalled/, "an uninstalled tab shows only when hide-uninstalled is off");
 assert.match(qml, /hideUninstalledAgents !== false/, "hide-uninstalled defaults to on");
 fs.rmSync(tmp, { recursive: true, force: true });
