@@ -71,7 +71,21 @@ try {
 function rootFromHere() { return path.join(path.dirname(new URL(import.meta.url).pathname), ".."); }
 const root = rootFromHere();
 const collector = fs.readFileSync(path.join(root, "bin", "collect.mjs"), "utf8");
-const panel = fs.readFileSync(path.join(root, "Panel.qml"), "utf8");
+// Panel.qml is being split into components; panel is Panel.qml plus every .qml
+// file under the plugin root (sorted by path, skipping .git/node_modules/docs)
+// so these checks follow the code wherever it lands.
+const panelFile = path.join(root, "Panel.qml");
+const otherQml = [];
+const collectQml = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (![".git", "node_modules", "docs"].includes(e.name)) collectQml(p); }
+    else if (e.name.endsWith(".qml") && p !== panelFile) otherQml.push(p);
+  }
+};
+collectQml(root);
+otherQml.sort();
+const panel = fs.readFileSync(panelFile, "utf8") + "\n" + otherQml.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 assert.ok(collector.includes('writeSurpriseState(surpriseStateFile(OUT_DIR), "record"'), "collector records Antigravity's surprise");
 assert.ok(collector.includes('"antigravity-surprise.mjs"), "notify"'), "collector starts the actionable notification");
 assert.ok(panel.includes("function playAntigravitySurprise("), "panel provides the click celebration");
