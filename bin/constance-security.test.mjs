@@ -290,8 +290,8 @@ if (haveBwrap) {
   const low = roomForCopy({ ...mem, memAvailable: 1024 ** 3 }, { running: 1, lastStartAt: now - 60000, now, gapMs: 5000 });
   assert.equal(low.ok, false); assert.match(low.reason, /low memory/, "memory is still checked");
   // The driver reads memory fresh for each held copy it starts.
-  const src = fs.readFileSync(new URL("./constance.mjs", import.meta.url), "utf8");
-  const rel = src.slice(src.indexOf("function releaseHeld()"), src.indexOf("function copiesView("));
+  const src = fs.readFileSync(new URL("./constance-handouts.mjs", import.meta.url), "utf8");
+  const rel = src.slice(src.indexOf("function releaseHeld()"), src.indexOf("function delegate()"));
   assert.ok(rel.indexOf("readMachine()") > rel.indexOf("for (const agent of agents)"), "readMachine() runs inside the per-start loop");
 }
 
