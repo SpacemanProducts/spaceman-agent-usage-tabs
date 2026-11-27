@@ -35,7 +35,13 @@ const collectQml = (dir) => {
 collectQml(pluginRoot);
 qmlFiles.sort();
 const qml = qmlFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
-const mjs = fs.readFileSync(path.join(here, "constance.mjs"), "utf8");
+// constance.mjs was split: the milk status code (milkStatus, milkStep,
+// MILK_STEPS, stepName, ...) now lives in constance-statusview.mjs and
+// constance-ctx.mjs. Read all three concatenated so the source checks below
+// still see the same code wherever it moved; only where it looks changed.
+const mjs = ["constance.mjs", "constance-statusview.mjs", "constance-ctx.mjs"]
+  .map((name) => fs.readFileSync(path.join(here, name), "utf8"))
+  .join("\n");
 
 // The four tiles: labels, values and their color rules.
 for (const label of ['label: "done"', 'label: "copies"', 'label: "session"', 'label: "per 1%"'])
