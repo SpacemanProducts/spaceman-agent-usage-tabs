@@ -14,7 +14,7 @@ import { leadTokens as leadTokenTotal } from "./constance-meters.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
 import { queueView, readyTasks } from "./constance-queue.mjs";
 import { read as overviewRead } from "./constance-overview.mjs";
-import { today as devinMetricToday } from "./constance-devinmetric.mjs";
+import { today as devinMetricToday, sample as devinMetricSample, addSample as devinMetricAdd } from "./constance-devinmetric.mjs";
 import { stateDir as jobsStateDir } from "./constance-jobs.mjs";
 import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
 import { sample as slotSample, append as slotAppend } from "./constance-slotsampler.mjs";
@@ -221,6 +221,9 @@ export function sampleCopiesRunning() {
       constanceRunning: !!g && g.status === "running",
       limitPaused: !!g && g.status === "paused",
     }));
+    // The Devin-slot metric (constance-devinmetric.mjs): the same snapshot,
+    // one metric.jsonl line per beat, so today() stops saying "not available".
+    devinMetricAdd(store.dir, devinMetricSample({ goal: g, jobs: s.jobs, ready: readyQueued, max: limitOf("devin") }));
   } catch {}
 }
 
