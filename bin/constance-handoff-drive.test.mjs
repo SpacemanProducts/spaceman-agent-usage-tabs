@@ -19,9 +19,26 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
+// A real login session has /run/user/<uid> (logind makes it); the self-merge
+// suite box hands the test an empty /run tmpfs, and the workers' own sandbox
+// mounts a tmpfs on that path — bwrap can only mount where the dir already
+// exists, so without this every copy job fails to launch inside the suite.
+try { fs.mkdirSync(`/run/user/${process.getuid()}`, { recursive: true }); } catch {}
+
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
+// The scratch root must stay visible inside the workers' own sandboxes: they
+// rebind /tmp and mount an empty tmpfs over the home, so a root under either
+// is invisible to them (the fake agents on PATH and the go-file live under
+// root). /var/tmp is read-only inside the self-merge suite box, /run is
+// root-owned on a normal system, and ~/.cache only counts when it isn't
+// itself under /tmp (a mktemp HOME). This repo's folder is the fallback that
+// is always writable here and read-only-visible in every nested sandbox.
+const underTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
+const cacheBase = path.join(os.homedir(), ".cache");
+const bases = ["/var/tmp", "/run", path.dirname(path.dirname(CLI))];
+if (!underTmp(cacheBase)) bases.push(cacheBase);
 let root = "";
-for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
+for (const base of bases) {
   if (!path.isAbsolute(base)) continue;
   try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-hodrive-")); break; } catch {}
 }
