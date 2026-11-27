@@ -3,13 +3,14 @@
 // folder), never to shell.json.
 // Usage: settings-set.mjs <key> <true|false>   |   settings-set.mjs hidden <agentId> <true|false>
 //        |   settings-set.mjs volume <0-100>   |   settings-set.mjs order <id,id,...|reset>
-//        |   settings-set.mjs maxCopies <1-10>   |   settings-set.mjs constanceMilk <0-100>
+//        |   settings-set.mjs maxCopies <1-10> [agent]   |   settings-set.mjs constanceMilk <0-100>
 //        |   settings-set.mjs constanceBrain <claude|antigravity|grok|codex|copilot>   (alias: brain)
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { catalogIds } from "./catalog.mjs";
 import { BRAINS } from "./constance-brain.mjs";
+import { CAPS } from "./constance-ramp.mjs";
 
 export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed"];
 export const CORE_IDS = ["claude", "antigravity", "grok", "codex", "copilot", "cursor", "opencode", "kimi", "kiro", "devin", "amp"];
@@ -25,12 +26,19 @@ export function applyVolume(current, value) {
 }
 
 // Constance's most copies of one agent at once: an integer 1-10 (10 is Devin's
-// published concurrent session limit; constance-ramp.mjs applies it).
-export function applyMaxCopies(current, value) {
+// published concurrent session limit; constance-ramp.mjs applies it). With an
+// agent id the limit is per-agent in `constanceMaxCopiesByAgent` (only agents
+// with a CAPS entry can run copies); without one it stays the shared
+// `constanceMaxCopies` fallback.
+export function applyMaxCopies(current, value, agent) {
   const n = Number(value);
   if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 1 || n > 10) throw new Error(`maxCopies must be an integer 1-10: ${value}`);
   const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
-  return { ...base, constanceMaxCopies: n };
+  if (agent === undefined) return { ...base, constanceMaxCopies: n };
+  const id = String(agent).trim();
+  if (!Object.hasOwn(CAPS, id)) throw new Error(`agent can't run copies: ${agent}`);
+  const byAgent = base.constanceMaxCopiesByAgent && typeof base.constanceMaxCopiesByAgent === "object" && !Array.isArray(base.constanceMaxCopiesByAgent) ? base.constanceMaxCopiesByAgent : {};
+  return { ...base, constanceMaxCopiesByAgent: { ...byAgent, [id]: n } };
 }
 
 // Constance's Milk Opus slider (bin/constance-milk.mjs): an integer 0-100, clamped into
@@ -167,7 +175,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
     const next = process.argv[2] === "hidden" ? applyHidden(current, process.argv[3], process.argv[4])
       : process.argv[2] === "order" ? applyOrder(current, process.argv[3])
       : process.argv[2] === "volume" ? applyVolume(current, process.argv[3])
-      : process.argv[2] === "maxCopies" ? applyMaxCopies(current, process.argv[3])
+      : process.argv[2] === "maxCopies" ? applyMaxCopies(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceMilk" || process.argv[2] === "milk" ? applyMilk(current, process.argv[3])
       : process.argv[2] === "constanceBrain" || process.argv[2] === "brain" ? applyBrain(current, process.argv[3])
       : applySetting(current, process.argv[2], process.argv[3]);
