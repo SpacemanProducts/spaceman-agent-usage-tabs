@@ -32,6 +32,16 @@ assert.equal(copyLimit("devin", { constanceMaxCopies: 0 }), 10, "nonsense falls 
 assert.equal(copyLimit("devin", { constanceMaxCopies: "x" }), 10);
 assert.equal(copyLimit("grok", { constanceMaxCopies: 5 }), 1, "other agents stay single-job");
 
+// constanceMaxCopiesByAgent: per-agent beats the scalar, is clamped to the
+// published max, and a bad value falls through to the scalar.
+assert.equal(copyLimit("devin", { constanceMaxCopies: 3, constanceMaxCopiesByAgent: { devin: 5 } }), 5, "per-agent beats scalar");
+assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { kilo: 7 } }), 10, "another agent's per-agent value does not change devin");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 4, constanceMaxCopiesByAgent: { devin: 0 } }), 4, "bad per-agent falls back to scalar");
+assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { devin: "x" } }), 10, "non-number per-agent falls back to the default");
+assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { devin: 50 } }), 10, "per-agent above the published max clamps");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 6, constanceMaxCopiesByAgent: { devin: Infinity } }), 6, "Infinity per-agent falls back to scalar");
+assert.equal(copyLimit("grok", { constanceMaxCopiesByAgent: { grok: 5 } }), 1, "unknown agent stays single-copy");
+
 const ramp = { minFreeBytes: 2 * 1024 ** 3, minFreeShare: 0.1 };
 const G = 1024 ** 3, now = 1e12;
 const calm = { load1: 1, cpus: 8, memTotal: 32 * G, memAvailable: 20 * G };
