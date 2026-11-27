@@ -97,22 +97,26 @@ count-and-launch decision in `handOut` runs under the shared pool lock
 file (`withPoolLock`, `constance-handouts.mjs:275,385`). With no siblings
 it runs exactly as before, unlocked.
 
-**Not wired — the pool module.** `bin/constance-pool.mjs` is the fuller
-design: one `devin-pool.json` in the shared dir, mutated under
+`nextInstance` and `planningAllowed` from `constance-pool.mjs` ARE wired —
+through the planning gate described under "Stop order near the Claude
+limit" below (`poolPlanGate`, `constance-driverloop.mjs:186-198`).
+
+**Partially wired — the pool module.** `bin/constance-pool.mjs` is the
+fuller design: one `devin-pool.json` in the shared dir, mutated under
 `constance-mergelock`'s `withLock` so separate processes can't
 interleave. `acquire()` (`constance-pool.mjs:69`) never waits — a full
 pool answers "pool full" at once; slots are owned by pid and dead holders
 are pruned. `memoryOk()` (`constance-pool.mjs:134`) is the pool-wide
 memory/start-spacing gate (same free-memory floor as the ramp,
-`lastStartAt` shared across all instances). The only production import of
-the module is the `POOL_FILE` name (`constance-handouts.mjs:15`), used as
-the lock-file basename in `withPoolLock`. `acquire`, `release`,
-`memoryOk`, `nextInstance` (picks the instance with ready work — fewest
-running first, ties A then B then C, `constance-pool.mjs:109`) and
-`planningAllowed` have no production callers; only
-`constance-pool.test.mjs` exercises them. So the 10-session cap holds via
-the jobs.json counting above, but there is no shared slot registry and no
-pool-wide memory gate yet.
+`lastStartAt` shared across all instances). Production imports the module
+in two places: `constance-handouts.mjs:15` takes the `POOL_FILE` name as
+the lock-file basename in `withPoolLock`, and
+`constance-driverloop.mjs:21` imports `planningAllowed`, `nextInstance`
+and `PLANNING_STOP` for the planning gate below.
+`acquire`, `release` and `memoryOk` still have no production callers —
+only `constance-pool.test.mjs` exercises them. So the 10-session cap
+holds via the jobs.json counting above, but there is no shared slot
+registry and no pool-wide memory gate yet.
 
 ## Stop order near the Claude limit
 
@@ -121,9 +125,21 @@ Claude's limits are shared by all instances, so `PLANNING_STOP`
 climbs: B stops at 75%, C at 80%, A keeps its existing 90% pace rule. "No
 reading means allowed" — an unknown meter can't prove a wall.
 
-**Not wired:** `planningAllowed()` (`constance-pool.mjs:122`) has no
-production caller, so no instance currently stops planning early on a
-shared Claude meter.
+**Wired — the planning gate.** `poolPlanGate`
+(`constance-driverloop.mjs:186-198`) runs inside `decideStep` whenever
+`nextStep` returns a `plan` action (`constance-driverloop.mjs:228`, called
+from the drive loop at `constance-driverloop.mjs:474,482`), so it engages
+on every planning decision. It engages only when a sibling has a live
+goal: `poolCopies` (`constance-driverloop.mjs:161-183`) reads each other
+instance's `jobs.json` and sets `shared` only when a sibling's goal is
+`running` or `paused` (`constance-driverloop.mjs:171-172`); with no live
+sibling goal the step passes through untouched. When shared, the gate can
+turn the plan into a `wait` in two ways: `planningAllowed` (called at
+`constance-driverloop.mjs:191`, defined `constance-pool.mjs:122`) pauses
+planning at this instance's `PLANNING_STOP` threshold, and `nextInstance`
+(called at `constance-driverloop.mjs:195`, defined
+`constance-pool.mjs:109`) yields the plan step when the pool says another
+instance should take the next free Devin slot.
 
 ## Session slots vs file claims
 
@@ -202,10 +218,13 @@ references `overview`, so the rows are computed but not displayed.
 
 ## What is not wired yet
 
-- `constance-pool.mjs`: only `POOL_FILE` has a production importer
-  (`constance-handouts.mjs:15`). `acquire` (:69), `release` (:91),
-  `nextInstance` (:109), `planningAllowed` (:122) and `memoryOk` (:134)
-  are exercised only by tests.
+- `constance-pool.mjs`: `POOL_FILE` is used as the `withPoolLock`
+  basename (`constance-handouts.mjs:15`) and `planningAllowed` (:122),
+  `nextInstance` (:109) and `PLANNING_STOP` (:28) are wired through the
+  planning gate (`poolPlanGate`, `constance-driverloop.mjs:186-198`,
+  called from `decideStep` at :228 — it only engages when a sibling
+  instance has a live goal). `acquire` (:69), `release` (:91) and
+  `memoryOk` (:134) are exercised only by tests.
 - `constance-instances.mjs`: `nextJobId`, `branchFor`, `worktreeFor`,
   `INSTANCES`, `stateDir` and `sharedDir` ARE wired
   (`constance-handouts.mjs:14,41-46`, `constance-ctx.mjs:17,31,32`,
@@ -219,6 +238,7 @@ references `overview`, so the rows are computed but not displayed.
   have no production callers; only `phase` and `isTidyItem` are wired.
 - There is no multi-instance launcher beyond the `CONSTANCE_INSTANCE`
   env var, no per-instance settings, the pool's shared
-  `devin-pool.json`/`memoryOk`/`planningAllowed`/`nextInstance` design is
-  unused, and the panel does not render overview rows (computed in
-  `constance-statusview.mjs` but no QML reads them).
+  `devin-pool.json`/`memoryOk`/`acquire`/`release` design is
+  unused (only `planningAllowed`/`nextInstance`/`PLANNING_STOP` are wired,
+  via the plan gate), and the panel does not render overview rows
+  (computed in `constance-statusview.mjs` but no QML reads them).
