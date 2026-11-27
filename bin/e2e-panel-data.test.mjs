@@ -28,8 +28,15 @@ const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 const HERE = new URL(".", import.meta.url).pathname;
 
 // ---- scratch world (same shape as constance.test.mjs) ---------------------
+// The scratch root must stay visible inside the workers' sandboxes: each
+// worker gets a fresh /tmp, so anything under /tmp (incl. the fake HOME the
+// self-merge suite box provides) is hidden from it — the fake agents on PATH
+// and the go/reads-ok gate files would never be seen and the REAL CLIs would
+// run instead. The project folder itself is bound at its real path, so it is
+// the one writable place that survives: try /var/tmp first (plain runs), then
+// the project root (boxed runs, where /var/tmp is read-only), then the caches.
 let root = "";
-for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
+for (const base of ["/var/tmp", path.dirname(HERE), path.join(os.homedir(), ".cache")]) {
   if (!path.isAbsolute(base)) continue;
   try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-panel-e2e-")); break; } catch {}
 }
@@ -289,6 +296,14 @@ function pollOnce(iter) {
 }
 
 // ---- run the goal -----------------------------------------------------------
+// The worker sandbox (constance-sandbox.mjs sandboxArgs) mounts
+// `--tmpfs /run/user/<uid>` and bwrap can only mount over a directory that
+// already exists — its own / is read-only. A real session always has it
+// (logind makes /run/user/<uid>); the self-merge suite box gives /run an
+// empty tmpfs instead, so without this every fake agent dies at launch with
+// "bwrap: Can't mkdir parents for /run/user/<uid>" and jobs retry. Making it
+// here is a no-op on a real session (the dir already exists).
+try { fs.mkdirSync(`/run/user/${process.getuid ? process.getuid() : 1000}`, { recursive: true }); } catch {}
 assert.equal(run("start", "--dir", repo, "--goal", "panel data e2e").status, 0, "goal starts");
 
 // The fake agents hold their done files until MIN_READS status reads have
