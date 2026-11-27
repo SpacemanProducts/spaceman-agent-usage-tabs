@@ -293,6 +293,17 @@ assert.ok(await until(() => status().goal && status().goal.status === "done", 30
 // the project's test command merges itself the moment it finishes — before any review.
 // `reviews` lists it for her background review; send-back reverts the merge,
 // accept only confirms it.
+// Auto-land is on by default and would refuse every copy here — the fake repo's
+// diff reaches no tests, so landDecision answers "no affected tests ran" and
+// nothing merges. These blocks were written for the whole-suite selfMerge()
+// path, so auto-land is off for them (as in constance-walls.test.mjs) and back
+// on after the last self-merge block below.
+{
+  const settingsFile = path.join(tabs, "settings.json");
+  const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+  settings.constanceAutoLand = false;
+  fs.writeFileSync(settingsFile, JSON.stringify(settings));
+}
 fs.rmSync(path.join(root, "go"), { force: true });
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
@@ -463,6 +474,14 @@ delete env.CONSTANCE_SELFMERGE_SUITE_DELAY_MS;
   assert.equal(rev.length, 1, "reviews listed the pending self-merge: " + JSON.stringify(rev));
   assert.equal(rev[0].job, j.id);
   assert.ok(smx.log.some((l) => l.kind === "merge" && /self-merged constance\/job-/.test(l.text) && l.job === j.id), "self-merge is in the log");
+}
+
+// Auto-land back on for whatever follows the self-merge e2e blocks.
+{
+  const settingsFile = path.join(tabs, "settings.json");
+  const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+  delete settings.constanceAutoLand;
+  fs.writeFileSync(settingsFile, JSON.stringify(settings));
 }
 
 // Every finished or stopped job removed its own sandbox /tmp.
