@@ -107,14 +107,37 @@ const jobs = [
   { id: 3, agent: "grok", dir: "/p", copy: 1, status: "finished" },
   { id: 4, agent: "devin", dir: "/q", copy: 1, status: "merged" },
   { id: 5, agent: "devin", dir: "/p", status: "running" }, // no copy: not a slot
+  { id: 6, agent: "devin", dir: "/p", copy: 3, status: "held" }, // parked copy still holds its number
+  { id: 7, agent: "devin", dir: "/p", copy: 4, status: "finished" },
+  { id: 8, agent: "devin", dir: "/p", copy: 5, status: "merged" },
 ];
-assert.deepEqual(copySlots({ jobs }, "devin", "/p").map((j) => j.id), [1], "held..conflict copies hold slots; accepted frees");
+assert.deepEqual(copySlots({ jobs }, "devin", "/p").map((j) => j.id), [1, 6],
+  "held copies hold slots; accepted/finished/merged free them");
 assert.equal(asAccepted(jobs).find((j) => j.id === 4).status, "accepted", "merged counts as accepted");
 assert.equal(asAccepted(jobs).find((j) => j.id === 1).status, "running", "others untouched");
 assert.deepEqual(limitsOf({ limits: [{ name: "Session" }] }), [{ name: "Session" }]);
 assert.deepEqual(limitsOf({ accounts: [{}, { limits: [{ name: "W" }] }] }), [{ name: "W" }]);
 assert.deepEqual(limitsOf({}), []);
 assert.equal(typeof sparePlan(null, { agents: [] }), "object", "sparePlan on empty data doesn't throw");
+
+// ---- CONSTANCE_INSTANCE store dirs ---------------------------------------------------
+// ctx reads CONSTANCE_INSTANCE once at import time, so each instance needs a
+// fresh module instance: a query string makes the specifier distinct. A keeps
+// the base dir (same as unset); B and C get -b/-c siblings under the scratch
+// state dir — nothing here may touch the real home.
+{
+  const saved = process.env.CONSTANCE_INSTANCE, dirs = {};
+  for (const id of ["A", "B", "C", ""]) {
+    if (id) process.env.CONSTANCE_INSTANCE = id; else delete process.env.CONSTANCE_INSTANCE;
+    dirs[id || "unset"] = (await import(`./constance-ctx.mjs?inst=${id || "none"}`)).store.dir;
+  }
+  if (saved === undefined) delete process.env.CONSTANCE_INSTANCE; else process.env.CONSTANCE_INSTANCE = saved;
+  assert.equal(dirs.unset, dirs.A, "unset keeps the base dir, same as instance A");
+  assert.notEqual(dirs.B, dirs.A); assert.notEqual(dirs.C, dirs.A); assert.notEqual(dirs.B, dirs.C);
+  assert.ok(dirs.B.endsWith(`${path.sep}constance-b`) && dirs.C.endsWith(`${path.sep}constance-c`),
+    "B/C get sibling constance-b/constance-c dirs");
+  for (const d of Object.values(dirs)) assert.ok(d.startsWith(root), "instance dirs stay under scratch");
+}
 
 fs.rmSync(root, { recursive: true, force: true });
 console.log("constance-ctx.test.mjs: ok");
