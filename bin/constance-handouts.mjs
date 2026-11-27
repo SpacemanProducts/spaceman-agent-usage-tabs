@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
 import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { handoffPrompt, doneFile, conflicts, stateDir } from "./constance-jobs.mjs";
-import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor } from "./constance-instances.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor, claimRepo } from "./constance-instances.mjs";
 import { POOL_FILE } from "./constance-pool.mjs";
 import { withLock } from "./constance-mergelock.mjs";
 import { holdsSession } from "./constance-slots.mjs";
@@ -421,6 +421,35 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(no worktree: ${e.message})`; });
       store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${e.message}` });
       throw new Error(`${agent} copy couldn't get its worktree: ${e.message}`);
+    }
+  }
+  // A project-folder job (no worktree of its own) runs inside the repo every
+  // instance shares, so before it launches the repo is claimed for this
+  // instance (claimRepo in constance-instances): a live sibling's claim
+  // refuses the launch. The claim rides the same pool lock the copy decision
+  // uses. Copy jobs are untouched, and with no sibling state dir there is no
+  // shared dir and no lock — a lone instance behaves exactly as before. A
+  // folder that is no git repo has no repo key, so there is nothing to claim.
+  if (!job.worktree && poolLockNeeded()) {
+    const shared = sharedDir(stateDir());
+    let why = "";
+    try {
+      withPoolLock(() => {
+        try { claimRepo(instId || "A", dir, shared); }
+        catch (e) {
+          if (/not a git repository|could not resolve/.test(e.message)) return;
+          const who = /claimed by Constance (\w+)/.exec(e.message)?.[1];
+          why = who ? `repo is claimed by instance ${who}` : e.message;
+          throw e;
+        }
+      });
+    } catch {
+      why ||= "another Constance instance is busy right now; try again in a moment";
+    }
+    if (why) {
+      store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); if (j) { j.status = "stopped"; j.summary = `(not launched: ${why})`; } });
+      store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${why}` });
+      throw new Error(why);
     }
   }
   const rd = runDir(job);
