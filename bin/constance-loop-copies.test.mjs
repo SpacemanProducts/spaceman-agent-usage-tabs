@@ -54,8 +54,12 @@ fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePra
 fs.rmSync(path.join(root, "go"), { force: true });
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
-$C delegate --agent devin --files c1.txt --task "add c1" >> "${root}/copies.out" 2>&1
-$C delegate --agent devin --files c2.txt --task "add c2" >> "${root}/copies.out" 2>&1
+# A nudge step reruns this whole script in a fresh session: delegate a file
+# only when it has no job yet, so a rerun never doubles the copies.
+$C jobs > "${root}/copies-jobs.json"
+has_job() { node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;process.exit(js.some(j=>(j.files||[]).includes(process.argv[2]))?0:1)' "${root}/copies-jobs.json" "$1"; }
+has_job c1.txt || $C delegate --agent devin --files c1.txt --task "add c1" >> "${root}/copies.out" 2>&1
+has_job c2.txt || $C delegate --agent devin --files c2.txt --task "add c2" >> "${root}/copies.out" 2>&1
 touch "${root}/go"
 $C wait --timeout 30 > "${root}/wait-c1.json"
 id1=$(grep -o '"id": [0-9]*' "${root}/wait-c1.json" | head -1 | grep -o '[0-9]*')
