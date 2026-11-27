@@ -214,10 +214,11 @@ function battery(w, commands = SAFE_COMMANDS(w), timeoutMs = 60000) { for (const
   assert.match(ok(w, "queue").stdout, /1\. add c\s+\[c\.txt\]/);
   bad(w, /No queued task NaN/, "queue", "rm");
   bad(w, /No queued task 99/, "queue", "rm", "99");
-  // Accepting job 1 auto-hands the queued task to grok — practice mode: born finished as job 4.
+  // Since 1.50.0 review's own sweep() ends in fillSlots(), which hands the
+  // queued task first — practice mode: born finished as job 4.
   const ra = ok(w, "review", "1", "accept", "--note", "ok").stdout;
   assert.match(ra, /Job 1 accepted/);
-  assert.match(ra, /Next queued task (logged for grok \(practice\)|went to grok)/, ra);
+  assert.equal(readJobs(w).jobs.filter((j) => j.task === "add c").length, 1);
   assert.equal(JSON.parse(ok(w, "wait", "--timeout", "5").stdout).review.id, 4);
   ok(w, "review", "4", "accept", "--note", "fine");
   assert.match(ok(w, "queue").stdout, /ready queue is empty/, "the queued task was consumed");
