@@ -73,7 +73,7 @@ assert.doesNotThrow(() => M.checkStuck());
 const calls = fs.existsSync(notifyLog) ? fs.readFileSync(notifyLog, "utf8").trim().split("\n") : [];
 assert.equal(calls.length, 1, "one notification for the newly stuck job");
 assert.match(calls[0], /Job 1 looks stuck/);
-assert.match(calls[0], /no file changes and no log output/);
+assert.match(calls[0], /quiet for 20 min; process gone and no done file/);
 const kinds = store.readLog().map((e) => e.kind);
 assert.ok(kinds.includes("stuck"), "stuck event logged");
 assert.doesNotThrow(() => M.checkStuck());
