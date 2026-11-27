@@ -25,10 +25,26 @@ const copy = (src, dst) => {
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
     if (e.name === ".git" || e.name === "node_modules") continue;
     const s = path.join(src, e.name), d = path.join(dst, e.name);
-    if (e.isDirectory()) copy(s, d); else fs.copyFileSync(s, d);
+    if (e.isDirectory()) copy(s, d);
+    else if (e.isSymbolicLink()) fs.symlinkSync(fs.readlinkSync(s), d);
+    else fs.copyFileSync(s, d);
   }
 };
 copy(repo, pluginDir);
+
+// copy() must not throw on a symlink to a directory (Dirent.isDirectory() is
+// false for symlinks, so copyFileSync would fail with EISDIR).
+const linkTmp = fs.mkdtempSync(path.join(os.tmpdir(), "install-uninstall-link-"));
+try {
+  fs.mkdirSync(path.join(linkTmp, "src", "realdir"), { recursive: true });
+  fs.writeFileSync(path.join(linkTmp, "src", "realdir", "f.txt"), "x");
+  fs.symlinkSync("realdir", path.join(linkTmp, "src", "linkdir"));
+  copy(path.join(linkTmp, "src"), path.join(linkTmp, "dst"));
+  assert.ok(fs.lstatSync(path.join(linkTmp, "dst", "linkdir")).isSymbolicLink(), "symlink copied as a symlink");
+  assert.equal(fs.readlinkSync(path.join(linkTmp, "dst", "linkdir")), "realdir");
+} finally {
+  fs.rmSync(linkTmp, { recursive: true, force: true });
+}
 assert.ok(fs.existsSync(path.join(pluginDir, "manifest.json")), "installed copy has its manifest");
 
 // ---- first run: the collector writes its state, nothing else.
