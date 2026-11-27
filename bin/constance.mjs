@@ -57,10 +57,10 @@ import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, ratioReportFor, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeOver, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps } from "./constance-landing.mjs";
-import { autoRetry, copyRoom, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
+import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
-import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, brainCli, readSettings, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, sparePlan } from "./constance-ctx.mjs";
+import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, readSettings, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, sparePlan } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
 // constance-atomic.test.mjs imports this file for writeAtomic/alive.
@@ -217,7 +217,18 @@ function autoNext(j) {
   expireStale(j.dir, g.id);
   const item = peekNext(j.dir, store.dir, g.id);
   if (!item) return "";
-  const agent = item.agent || j.agent;
+  // An agent-less task goes to the first copy agent with a free copy slot and
+  // a clean bill from judge() — the same pick fillSlots makes — instead of
+  // always landing on the agent whose job was just accepted. When no copy
+  // agent can take it (full or unavailable), the old fallback stands: this
+  // runs once per accept, so it can't wait for the next sweep the way
+  // fillSlots can.
+  let agent = item.agent;
+  if (!agent) {
+    const s = store.read();
+    const ok = new Set(judged(freshData()).filter((a) => a.available).map((a) => a.id));
+    agent = Object.keys(PUBLISHED_MAX).find((a) => ok.has(a) && Math.max(0, limitOf(a) - copySlotsEverywhere(s, a, j.dir).length) > 0) || j.agent;
+  }
   try {
     const r = handOut({ agent, task: item.task, files: item.files || [], preferCopy: agent === j.agent ? j.copy || 0 : 0, items: parseItemArg(item.items || []), title: item.title || "" });
     finishTask(j.dir, item.id, r.job.id, store.dir);
