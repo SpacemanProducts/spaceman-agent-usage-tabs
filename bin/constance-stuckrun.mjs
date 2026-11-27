@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { ENV, store, alive, cliOf, claudeOf, killGroup, readData, readSettings, practiceMode, boxProblem, runDir, jobDoneFile, fail, out } from "./constance-ctx.mjs";
-import { stuckCheck, expectedMs, activitySignature, observe, dueForCheck, IDLE_MS, CHECK_GAP_MS } from "./constance-stuck.mjs";
+import { limitsFor, assessJob, activitySignature, observe, dueForCheck, CHECK_GAP_MS } from "./constance-stuck.mjs";
 import { OPUS, opusCommand, autoTakeoverOn, takeoverProblem, opusBlocked, lastLines, partialDiff, readTail, takeoverPrompt } from "./constance-takeover.mjs";
 import { readScorecard, scoreRows } from "./constance-scorecard.mjs";
 import { readMilk } from "./constance-milk.mjs";
@@ -27,34 +27,43 @@ export function bindStuckRunDeps(d) { hooks = d; }
 
 // ---------------------------------------------------------------- stuck jobs and "Give it to Opus"
 // Every sweep looks at running jobs (each one's files and log at most every 30 s,
-// constance-stuck.mjs): more than twice its agent's usual time on the scorecard, or
-// 15 minutes with no file change and no log output, flags it stuck. A newly stuck job
-// is logged and the owner gets one silent notification; when the Milk Opus slider
-// leans toward Opus (constance-takeover.mjs AUTO_FROM) it goes to Opus by itself.
+// constance-stuck.mjs): limitsFor() turns the agent's own reviewed-job history into
+// its slow/quiet limits (p90-based; Devin's quiet floor is 45 min) and assessJob()
+// flags the card on quiet, slow or gone. The owner is told only when it looks real —
+// quiet AND slow together, or the process gone without a done file — once per job;
+// when the Milk Opus slider leans toward Opus (constance-takeover.mjs AUTO_FROM) it
+// goes to Opus by itself.
 // Tests shorten the windows with CONSTANCE_STUCK_IDLE_MS / CONSTANCE_STUCK_CHECK_MS.
 const envMs = (name, dflt) => (process.env[name] !== undefined && Number.isFinite(Number(process.env[name])) ? Number(process.env[name]) : dflt);
 export function checkStuck() {
   try {
     const running = store.read().jobs.filter((j) => j.status === "running");
     if (!running.length) return;
-    const now = Date.now(), gap = envMs("CONSTANCE_STUCK_CHECK_MS", CHECK_GAP_MS), idleMs = envMs("CONSTANCE_STUCK_IDLE_MS", IDLE_MS);
-    let rows = null;
+    const now = Date.now(), gap = envMs("CONSTANCE_STUCK_CHECK_MS", CHECK_GAP_MS), idleMs = envMs("CONSTANCE_STUCK_IDLE_MS", null);
+    let card = null, rows = null;
+    const limitsOfAgent = (agent) => {
+      card ??= readScorecard(store.dir);
+      rows ??= scoreRows(card);
+      return limitsFor(agent, card, { avgMs: rows.find((r) => r.agent === agent)?.avgMs ?? null });
+    };
+    const doneThere = (j) => { try { return fs.existsSync(jobDoneFile(j)); } catch { return false; } };
     const newly = [];
     for (const j of running) {
       const due = dueForCheck(j.activity, now, gap);
       const activity = due ? observe(j.activity, activitySignature(runDir(j), j.log), now) : j.activity;
-      rows ??= scoreRows(readScorecard(store.dir));
       // Opus's own run is timed from its takeover; it has no scorecard row of its own at first.
-      const res = stuckCheck({ ...j, startedAt: j.takenOverAt || j.startedAt }, { now, expected: expectedMs(rows.find((r) => r.agent === j.agent)), activityAt: activity?.at || 0, idleMs });
-      if (!due && !!j.stuck === res.stuck) continue;
+      const res = assessJob({ ...j, startedAt: j.takenOverAt || j.startedAt }, {
+        now, limits: limitsOfAgent(j.agent), activityAt: activity?.at || 0, quietMs: idleMs ?? undefined,
+        procAlive: alive(j.pid, cliOf(j)), doneFile: doneThere(j),
+      });
+      if (!due && !!j.stuck === res.stuck && !(res.notify && !j.stuckNotified)) continue;
       const flagged = store.update((s) => {
         const x = s.jobs.find((k) => k.id === j.id);
         if (!x || x.status !== "running") return false;
         if (activity) x.activity = activity;
         if (!res.stuck) { delete x.stuck; return false; }
-        const fresh = !x.stuck;
-        x.stuck = { kind: res.kind, reason: res.reason, at: x.stuck?.at || now };
-        if (fresh && !x.stuckNotified) { x.stuckNotified = now; return { ...x }; }
+        x.stuck = { reason: res.reason, at: x.stuck?.at || now };
+        if (res.notify && !x.stuckNotified) { x.stuckNotified = now; return { ...x }; }
         return false;
       });
       if (flagged) newly.push(flagged);
