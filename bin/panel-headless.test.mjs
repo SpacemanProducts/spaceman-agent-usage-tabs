@@ -1,7 +1,8 @@
 // Headless smoke test for Panel.qml — small and quick, no shell restart needed.
 //
 // Part A (always runs):
-//   1. Panel.qml has balanced braces/brackets (strings and comments stripped first).
+//   1. The panel's QML (Panel.qml plus every .qml under the plugin root) has
+//      balanced braces/brackets (strings and comments stripped first).
 //   2. The KeyboardPanel block has no non-Item direct children: handlers, timers,
 //      processes and other QtObject types only work inside an Item (the known
 //      KeyboardPanel pitfall). Custom Panel* types are trusted to be Items.
@@ -28,6 +29,19 @@ import { fileURLToPath } from "node:url";
 
 const pluginDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const qml = fs.readFileSync(path.join(pluginDir, "Panel.qml"), "utf8");
+// Panel.qml plus every .qml under the plugin root, sorted by path (Panel.qml is being split into panel/)
+const qmlFiles = [];
+const walkQml = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === ".git" || e.name === "node_modules" || e.name === "docs") continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkQml(p);
+    else if (e.name.endsWith(".qml")) qmlFiles.push(p);
+  }
+};
+walkQml(pluginDir);
+qmlFiles.sort();
+const allQml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 
 // Blank out strings and comments (newlines kept) so braces inside them don't
 // count. Template literals are blanked whole; any ${} inside them is balanced
@@ -56,12 +70,13 @@ function stripQml(src) {
   return out;
 }
 const code = stripQml(qml);
+const allCode = stripQml(allQml);
 
-// ---- Part A1: balanced braces and brackets ----
+// ---- Part A1: balanced braces and brackets (checked on all panel QML) ----
 {
   for (const [open, close, name] of [["{", "}", "braces"], ["[", "]", "brackets"]]) {
     let depth = 0;
-    for (const ch of code) {
+    for (const ch of allCode) {
       if (ch === open) depth++;
       if (ch === close) depth--;
       assert.ok(depth >= 0, `Panel.qml: unbalanced ${name} (went negative)`);
@@ -117,7 +132,7 @@ const code = stripQml(qml);
   // constance.X / constanceBoard.X (board is the alias for status.board), plus
   // deeper dotted reads like constance.pace.hard or constanceBoard.checklist.done.
   const reads = new Map(); // dotted path -> true
-  for (const m of qml.matchAll(/\bconstance(Board)?\.([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)/g)) {
+  for (const m of allQml.matchAll(/\bconstance(Board)?\.([A-Za-z_]\w*)((?:\.[A-Za-z_]\w*)*)/g)) {
     const segs = m[1] ? ["board", m[2], ...m[3].split(".").filter(Boolean)]
       : [m[2], ...m[3].split(".").filter(Boolean)];
     if (segs[0] === "mjs") continue; // "bin/constance.mjs" strings, not a field

@@ -17,7 +17,20 @@ assert.equal(resetNotifyArgs({ title: "T", body: "B" }, "").some((a) => String(a
 // the bundled picture exists and is a valid SVG; the panel's test notification uses it too
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 assert.ok(fs.readFileSync(path.join(root, "notify", "cash-burst.svg"), "utf8").startsWith("<svg"), "cash-burst.svg is bundled");
-assert.ok(fs.readFileSync(path.join(root, "Panel.qml"), "utf8").includes("notify/cash-burst.svg"), "the panel's Test celebration notification uses the picture");
+// read Panel.qml plus every .qml under the plugin root (Panel.qml is being split into panel/)
+const qmlFiles = [];
+const walkQml = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === ".git" || e.name === "node_modules" || e.name === "docs") continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkQml(p);
+    else if (e.name.endsWith(".qml")) qmlFiles.push(p);
+  }
+};
+walkQml(root);
+qmlFiles.sort();
+const panelQml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+assert.ok(panelQml.includes("notify/cash-burst.svg"), "the panel's Test celebration notification uses the picture");
 
 // A big drop: flagged, noticed once.
 const sent = []; const now = 1_000_000;
