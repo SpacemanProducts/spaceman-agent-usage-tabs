@@ -7,8 +7,9 @@
 //   - GIT_DIR and GIT_WORK_TREE are pinned to the folder's own git dir, resolved
 //     from its `.git` entry, so git never discovers a planted `.git` further up or
 //     down the tree.
-//   - GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM are left alone: the owner's identity
-//     and settings still apply.
+//   - GIT_CONFIG_COUNT/GIT_CONFIG_KEY_*/GIT_CONFIG_VALUE_*/GIT_CONFIG_PARAMETERS
+//     are stripped too: env-injected config (e.g. diff.external) must not run
+//     commands on the host either.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -33,7 +34,8 @@ export function gitDirOf(dir) {
 // point git elsewhere, plus the pinned dirs.
 export function safeEnv(dir, env = process.env) {
   const e = { ...env };
-  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_EXEC_PATH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF"]) delete e[k];
+  for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CEILING_DIRECTORIES", "GIT_EXEC_PATH", "GIT_SSH_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"]) delete e[k];
+  for (const k of Object.keys(e)) if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k)) delete e[k];
   const gd = gitDirOf(dir);
   if (gd) { e.GIT_DIR = gd; e.GIT_WORK_TREE = dir; }
   return e;
