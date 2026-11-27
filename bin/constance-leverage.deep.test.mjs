@@ -66,7 +66,7 @@ assert.equal(sessionSpent("ab"), 0);
 // Boundary: exactly MIN_SPENT_PCT (0.5) measures; a hair under does not.
 const edge = leverage({ tokens: 10e6, spentPct: 0.5 });
 assert.equal(edge.perPct, 20e6);
-assert.equal(edge.label, "20M per 1% (target 5M)");
+assert.equal(edge.label, "20M per 1% (target 10M)");
 assert.equal(leverage({ tokens: 10e6, spentPct: 0.499999 }).perPct, null);
 
 // spentPct must be a finite number; strings, NaN, infinities and negatives
@@ -82,7 +82,7 @@ const zero = leverage({ tokens: 0, spentPct: 10 });
 assert.equal(zero.perPct, 0);
 assert.equal(zero.perSession, 0);
 assert.equal(zero.vsTarget, 0);
-assert.equal(zero.label, "0 per 1% (target 5M)");
+assert.equal(zero.label, "0 per 1% (target 10M)");
 for (const tokens of [NaN, Infinity, -Infinity, "5", null, true]) {
   assert.equal(leverage({ tokens, spentPct: 10 }).label, "no worker tokens to measure yet", `tokens=${tokens}`);
 }
@@ -102,8 +102,8 @@ assert.equal(leverage({ tokens: "x", spentPct: 12, name: "Sonnet" }).label, "no 
 const big = leverage({ tokens: 2e9, spentPct: 50 });
 assert.equal(big.perPct, 40e6);
 assert.equal(big.perSession, 4e9);
-assert.equal(big.vsTarget, 8);
-assert.equal(big.label, "40M per 1% (target 5M)");
+assert.equal(big.vsTarget, 4);
+assert.equal(big.label, "40M per 1% (target 10M)");
 const frac = leverage({ tokens: 1, spentPct: 3 });
 assert.ok(Math.abs(frac.perPct - 1 / 3) < 1e-12);
 assert.ok(Math.abs(frac.perSession - 100 / 3) < 1e-9);
