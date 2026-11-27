@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { judge, judgeAll, launchCommand, accountEnv, preferOrder, kiloPaidVerdict, reviewText, KILO_NOTE, LAUNCH, DEVIN_FREE_UNTIL, RED } from "./constance-agents.mjs";
 import { isFreeModel, pickFreeModel, kiloArgs, costCheck } from "./kilo-free.mjs";
 const now = Date.UTC(2026, 10, 23, 12);
@@ -68,9 +69,25 @@ const acct = (id, label, percent, extra = {}) => ({ id, label, limits: [{ title:
   assert.deepEqual(accountEnv("grok", "work", { HOME: "/h", XDG_STATE_HOME: path.join(dir, "empty") }), {}, "no registry: no pin");
   fs.rmSync(dir, { recursive: true, force: true });
 }
-// The panel names the account she picked and the log does too.
+// The panel names the account she picked and the log does too. Panel.qml is
+// being split into components: read it plus every .qml file in the plugin,
+// sorted by path, so these checks see the whole UI wherever a line lands.
+function qmlAll() {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) {
+        if (![".git", "node_modules", "docs"].includes(e.name)) walk(path.join(dir, e.name));
+      } else if (e.name.endsWith(".qml")) files.push(path.join(dir, e.name));
+    }
+  };
+  walk(root);
+  files.sort();
+  return files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+}
 {
-  const qml = fs.readFileSync(new URL("../Panel.qml", import.meta.url), "utf8");
+  const qml = qmlAll();
   assert.match(qml, /\(modelData\.worker \|\| root\.constanceAgentName\(modelData\.id\)\)\) \+ \(modelData\.account \? " \(" \+ modelData\.account \+ "\)" : ""\)/, "agent rows show 'Name (Account)' (or the copy's worker name)");
   assert.match(qml, /\(e\.worker \|\| constanceAgentName\(e\.agent\)\) \+ \(e\.account \? " \(" \+ e\.account \+ "\)" : ""\)/, "log lines name the worker and account too");
 }

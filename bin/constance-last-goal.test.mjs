@@ -64,8 +64,23 @@ assert.equal(report(null), "");
 // Panel.qml wiring (static): the fold follows LastGoal.finished, the panel opens
 // folded with the goal box first when she is idle, the goal-era blocks hide
 // while folded, and Show report fetches the whole report through `C report`.
+// Panel.qml is being split into components: read it plus every .qml file in the
+// plugin, sorted by path, so these checks see the whole UI wherever a line lands.
+function qmlAll() {
+  const files = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) {
+        if (![".git", "node_modules", "docs"].includes(e.name)) walk(path.join(dir, e.name));
+      } else if (e.name.endsWith(".qml")) files.push(path.join(dir, e.name));
+    }
+  };
+  walk(root);
+  files.sort();
+  return files.map((f) => fs.readFileSync(f, "utf8")).join("\n");
+}
 {
-  const qml = fs.readFileSync(path.join(root, "Panel.qml"), "utf8");
+  const qml = qmlAll();
   assert.match(qml, /import "constance-last-goal\.js" as LastGoal/);
   assert.match(qml, /readonly property bool constanceFinished: LastGoal\.finished\(constance\.goal\)/);
   assert.match(qml, /property bool constanceLastOpen: false/, "folded by default");
