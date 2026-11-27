@@ -46,6 +46,16 @@ assert.equal(p.milk.steps.length, 5);
 assert.equal(V.lastProgressArgs, null, "no goal -> no progress args");
 assert.ok(p.tokens.line.includes("Today"));
 
+// overview (constance-overview.mjs): present, and built even when the instance
+// has no goal/jobs and copiesView isn't an array (no per-agent pool data).
+assert.ok("overview" in p, "statusPayload missing overview");
+assert.equal(p.overview.rows.length, 1, "one instance row");
+assert.equal(p.overview.rows[0].state, "idle", "no goal -> idle row");
+assert.equal(p.overview.rows[0].devinsRunning, 0);
+assert.equal(p.overview.poolMax, 10, "non-array copies -> default devin pool limit");
+assert.equal(p.overview.totalRunning, 0);
+assert.equal(p.overview.metric, "not available", "metricToday null -> not available");
+
 // status() prints the same payload as JSON on stdout.
 {
   const writes = [];
@@ -55,6 +65,7 @@ assert.ok(p.tokens.line.includes("Today"));
   const parsed = JSON.parse(writes.join(""));
   assert.equal(parsed.goal, null);
   assert.equal(parsed.practice, true);
+  assert.ok("overview" in parsed, "status() JSON carries overview");
 }
 assert.equal(V.SAMPLE_GAP_MS, 60000);
 
