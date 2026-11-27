@@ -163,7 +163,21 @@ for (const [name, bg] of realBgs.filter(([, bg]) => !isLight(bg))) {
 
 // ---- Panel.qml wiring: theme colors in, palette out, no hardcoded meter hex
 {
-  const qml = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "Panel.qml"), "utf8");
+  const root = path.join(here, "..");
+  // Panel.qml is about to be split into component files; read the concatenation
+  // of every .qml under the plugin root (sorted by path) so the checks keep
+  // working wherever a snippet lands.
+  const files = [];
+  const skip = new Set([".git", "node_modules", "docs"]);
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!skip.has(e.name)) walk(p); }
+      else if (e.name.endsWith(".qml")) files.push(p);
+    }
+  };
+  walk(root);
+  const qml = files.sort().map((f) => fs.readFileSync(f, "utf8")).join("\n");
   assert.match(qml, /import "usage-colors\.js" as UsageColors/, "Panel.qml imports the palette module");
   assert.match(qml, /foreground: Color\.popups\.text/, "text color comes from the theme");
   assert.match(qml, /panelBackground: Color\.popups\.background/, "background comes from the theme");
