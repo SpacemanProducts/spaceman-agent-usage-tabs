@@ -14,9 +14,16 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 
+// Inside the self-merge suite box /run is an empty tmpfs, so a nested worker
+// sandbox's `--tmpfs /run/user/<uid>` has no mount point and bwrap fails with
+// "Can't mkdir parents". The box's /run is ours to write: make the dir a normal
+// host has. A no-op on a plain run, where /run/user/<uid> already exists.
+try { if (typeof process.getuid === "function") fs.mkdirSync(`/run/user/${process.getuid()}`, { recursive: true }); } catch {}
+
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
-// Jobs run sandboxed, where /tmp is a fresh folder per job: the fakes live in /var/tmp (or ~/.cache
-// when /var/tmp can't be used), which the sandbox shows read-only.
+// Jobs run sandboxed, where /tmp is a fresh folder per job: the scratch dirs live in /var/tmp
+// (or ~/.cache when /var/tmp can't be used), which the sandbox shows read-only except the
+// project folder and the fake home's .local/bin the fakes are bind-mounted from.
 let root = "";
 for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
   if (!path.isAbsolute(base)) continue;
@@ -24,9 +31,17 @@ for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-opus-"));
 if (!path.isAbsolute(root)) throw new Error(`scratch root is not absolute: ${root}`);
-const state = path.join(root, "state"), bin = path.join(root, "bin"), repo = path.join(root, "repo");
+const state = path.join(root, "state"), repo = path.join(root, "repo");
+// A fake home and projects folder (the guard snapshots them), a quiet busctl and a recording notify-send.
+const fakeHome = path.join(root, "home");
+// The fake CLIs live in the fake home's .local/bin: sandboxArgs binds that folder
+// read-only into every worker (HOME_RO) and constance.mjs prepends $HOME/.local/bin
+// to PATH, so the fakes resolve inside the worker sandbox too. Under the suite
+// box the scratch root sits in /tmp, which each worker remounts — a bin/ next to
+// root would be invisible inside and the real CLIs (mise shims) would run instead.
+const bin = path.join(fakeHome, ".local", "bin");
 const tabs = path.join(state, "omarchy/agent-usage-tabs");
-fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin); fs.mkdirSync(repo);
+fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(repo);
 const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
 git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
 fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-qm", "init");
@@ -85,8 +100,7 @@ echo "opus: partial work seen=$ok"
 echo "done by opus (saw=$ok)" > "$name"
 echo "{\\"summary\\": \\"finished $name (saw=$ok)\\", \\"files\\": [\\"$name\\"]}" > "$d"
 `, { mode: 0o755 });
-// A fake home and projects folder (the guard snapshots them), a quiet busctl and a recording notify-send.
-const fakeHome = path.join(root, "home"); fs.mkdirSync(path.join(fakeHome, "Projects"), { recursive: true });
+fs.mkdirSync(path.join(fakeHome, "Projects"), { recursive: true });
 fs.writeFileSync(path.join(bin, "busctl"), "#!/bin/bash\nsleep 30\n", { mode: 0o755 });
 fs.writeFileSync(path.join(bin, "notify-send"), `#!/bin/bash\nprintf '%s\\n' "$*" >> "${root}/notified.txt"\n`, { mode: 0o755 });
 const proc = path.join(root, "proc"); fs.mkdirSync(proc);
