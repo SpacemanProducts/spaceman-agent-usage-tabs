@@ -269,6 +269,15 @@ you give her a goal.
   her log instead of failing.
 - **Multiple accounts:** when an agent has more than one Omarchy account, she judges each account's limits as its own source of free
   capacity, picks the one with the most room, and pins the handoff to it — the agent list and her log name it, like "Claude (Work)".
+- **Auto-land:** a finished copy whose guard check is clean and whose changes stay inside the files it was allowed lands itself once
+  the tests its diff can reach pass, instead of waiting on a review of every job. On by default; set `"constanceAutoLand": false` in
+  `settings.json` to turn it off.
+- **Parallel Constances:** up to three Constances — A, B and C — can run side by side on the same install. Each keeps its own
+  history, job numbers come from one shared counter so branches never collide, and a repository is claimed by only one of them at a
+  time. Their Devin copies draw from one shared pool of at most 10 sessions across all three.
+- **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
+  agent — Devin's ceiling is 10, shared with the other Constances.
+- **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
 
 Dark and light:
 
