@@ -34,6 +34,15 @@ env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require ${timeScale}`].filter(Boolean).
 // It runs in the suite sandbox, so it must pass there.
 fs.mkdirSync(path.join(repo, ".constance"), { recursive: true });
 fs.writeFileSync(path.join(repo, ".constance", "rules.md"), "Never touch generated files.\ntest: test -f a.txt\n");
+// The fake repo has no .test.mjs files, so auto-land refuses every bk job with
+// "no affected tests ran". Turn it off so selfMerge takes the whole-suite path
+// ("test: test -f a.txt" in rules.md).
+{
+  const settingsFile = path.join(tabs, "settings.json");
+  const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+  settings.constanceAutoLand = false;
+  fs.writeFileSync(settingsFile, JSON.stringify(settings));
+}
 
 // Claude's own limit wall: the exit writes wall.json, the goal pauses, and the
 // driver resumes her once the stated reset plus the 60 s grace has passed —
@@ -133,12 +142,14 @@ assert.ok(await until(() => status().goal && status().goal.status === "done", 12
 
 // Batch review: `batchreview` prints one prompt for up to five merged,
 // unreviewed jobs; `--apply` parses the verdict reply — ok confirms the merge,
-// fail reverts it through the same path `review` send-back uses.
+// fail reverts it through the same path `review` send-back uses. The file
+// names carry "merge" on purpose: riskOf() flags them, so the jobs stay in
+// the lead's batch instead of being diverted to a free agent's first review.
 fs.rmSync(path.join(root, "go"), { force: true });
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
-$C delegate --agent devin --files bk1.txt --task "add bk1 selfmerge" >> "${root}/bk.out" 2>&1
-$C delegate --agent devin --files bk2.txt --task "add bk2 selfmerge" >> "${root}/bk.out" 2>&1
+$C delegate --agent devin --files bkmerge1.txt --task "add bkmerge1 selfmerge" >> "${root}/bk.out" 2>&1
+$C delegate --agent devin --files bkmerge2.txt --task "add bkmerge2 selfmerge" >> "${root}/bk.out" 2>&1
 touch "${root}/go"
 $C wait --timeout 60 > "${root}/bk-wait1.json"
 $C wait --timeout 60 > "${root}/bk-wait2.json"
@@ -157,13 +168,13 @@ assert.ok(await until(() => status().goal && status().goal.status === "done", 12
   const prompt = fs.readFileSync(path.join(root, "bk-prompt.txt"), "utf8");
   assert.match(prompt, /Review these 2 merged jobs/, "the batch prompt covers both: " + prompt.slice(0, 200));
   assert.match(prompt, /<job id> ok/);
-  const mine = bk.jobs.filter((j) => j.goal === bk.goal.id && ["bk1.txt", "bk2.txt"].some((f) => j.files.includes(f)));
+  const mine = bk.jobs.filter((j) => j.goal === bk.goal.id && ["bkmerge1.txt", "bkmerge2.txt"].some((f) => j.files.includes(f)));
   assert.equal(mine.length, 2);
-  const ok = mine.find((j) => j.files.includes("bk1.txt")), bad = mine.find((j) => j.files.includes("bk2.txt"));
+  const ok = mine.find((j) => j.files.includes("bkmerge1.txt")), bad = mine.find((j) => j.files.includes("bkmerge2.txt"));
   assert.equal(ok.status, "accepted", "the ok verdict confirmed the merge");
   assert.equal(bad.status, "sent back"); assert.ok(bad.revertedAt, "the fail verdict reverted the merge");
-  assert.ok(fs.existsSync(path.join(repo, "bk1.txt")), "the confirmed job's file stayed");
-  assert.ok(!fs.existsSync(path.join(repo, "bk2.txt")), "the reverted job's file is gone");
+  assert.ok(fs.existsSync(path.join(repo, "bkmerge1.txt")), "the confirmed job's file stayed");
+  assert.ok(!fs.existsSync(path.join(repo, "bkmerge2.txt")), "the reverted job's file is gone");
   const pend = JSON.parse(fs.readFileSync(path.join(tabs, "constance", "reviews.json"), "utf8"));
   assert.deepEqual(pend.pending.filter((p) => mine.some((j) => j.id === p.job)), [], "no batch job left pending");
   assert.ok(pend.reviewed.some((p) => p.job === ok.id && p.verdict === "ok"), "the ok verdict is recorded");
