@@ -10,7 +10,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeWorld } from "./constance-testkit.mjs";
 
-const { CLI, root, bin, repo, tabs, run, status, until, writeData } = makeWorld("constance-walls-");
+const { CLI, root, bin, repo, tabs, env, run, status, until, writeData } = makeWorld("constance-walls-");
+
+// The driver sleeps real minutes between its checks (the wall pause's 60 s
+// ticks, the sweep's WAIT_TICK_MS, the watcher's intervals). A tiny preload
+// scales setTimeout and setInterval in every node child ~20x via NODE_OPTIONS,
+// so those waits elapse in seconds; Date.now() is untouched, so wall.json's
+// stated reset and its 60 s resume grace still run on the real clock and every
+// assert still holds.
+const timeScale = path.join(root, "time-scale.cjs");
+fs.writeFileSync(timeScale, `const F = 0.05;
+const st = globalThis.setTimeout, si = globalThis.setInterval;
+const patch = (real) => function (cb, ms, ...a) {
+  return typeof cb === "function" && typeof ms === "number" ? real(cb, ms * F, ...a) : real(cb, ms, ...a);
+};
+globalThis.setTimeout = patch(st);
+globalThis.setInterval = patch(si);
+`);
+env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require ${timeScale}`].filter(Boolean).join(" ");
 
 // Self-merge (which the backlog refill and the batch review need) only fires
 // when the project names a real test command: the rules carry one up front.
@@ -21,14 +38,15 @@ fs.writeFileSync(path.join(repo, ".constance", "rules.md"), "Never touch generat
 // Claude's own limit wall: the exit writes wall.json, the goal pauses, and the
 // driver resumes her once the stated reset plus the 60 s grace has passed —
 // without asking the owner and without waiting on a fresh reading. The stated
-// reset is minute-precision, so it must be minutes ahead: +3 min is the
-// smallest offset whose truncated minute is always more than 2 min out.
+// reset has minute precision and statedReset accepts one up to 60 s in the
+// past, so naming the CURRENT UTC minute keeps the real-clock wait under a
+// minute (until + grace is the next minute boundary) instead of minutes.
 fs.rmSync(path.join(root, "go"), { force: true });
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 echo run >> "${root}/wall-resume-runs"
 echo "$@" > "${root}/wall-resume-args-$(wc -l < "${root}/wall-resume-runs")"
 if [[ "$(wc -l < "${root}/wall-resume-runs")" == "1" ]]; then
-  echo "You've hit your 5-hour limit · resets $(date -u -d '+3 minutes' '+%-I:%M%p') (UTC)"
+  echo "You've hit your 5-hour limit · resets $(date -u '+%-I:%M%p') (UTC)"
   exit 1
 fi
 node ${CLI} check 1 --note "done after the reset" >> "${root}/wall-resume.out" 2>&1
