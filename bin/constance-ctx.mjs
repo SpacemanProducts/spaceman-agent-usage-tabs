@@ -13,7 +13,8 @@ import { pace } from "./constance-pace.mjs";
 import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
 import { bwrapWorks, sandboxProblem } from "./constance-sandbox.mjs";
 import { OPUS } from "./constance-takeover.mjs";
-import { openStore, doneFile } from "./constance-jobs.mjs";
+import { openStore, doneFile, stateDir } from "./constance-jobs.mjs";
+import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
 import { holdsSession } from "./constance-slots.mjs";
 import { planSpare } from "./constance-spare.mjs";
 import { openItems as openBacklog } from "./constance-backlog.mjs";
@@ -24,7 +25,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SELF = path.join(HERE, "constance.mjs");
 export { HERE };
 export const ENV = { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH || ""}` };
-const base = openStore();
+// CONSTANCE_INSTANCE=A|B|C runs this Constance on its own state dir
+// (constance-instances.stateDir: A keeps the base dir, B/C get -b/-c
+// siblings). Unset — or anything else — keeps today's dir exactly.
+const instId = INSTANCES.includes(process.env.CONSTANCE_INSTANCE) ? process.env.CONSTANCE_INSTANCE : "";
+const base = openStore(instId ? instStateDir(instId, stateDir()) : stateDir());
 export const STATE = path.dirname(base.dir);   // <state>/omarchy/agent-usage-tabs
 // jobs.json is hand-editable state: a null job entry or a goal/guards value that
 // isn't an object would crash readers and writers alike. Every read and update
@@ -181,12 +186,13 @@ export const asAccepted = (jobs) => jobs.map((j) => (j.status === "merged" ? { .
 
 // Copies of one agent that still hold their slot: a copy counts while it
 // holds a live agent session (constance-slots' holdsSession — waiting/running,
-// plus a held copy mid-launch). A finished job frees its session the moment it
-// lands even though its files stay claimed through review (lockedFiles
-// elsewhere); merged, conflicted, accepted, sent-back and stopped jobs hold
-// nothing.
+// plus a held copy mid-launch) or is parked 'held' — a parked copy already
+// reserved its copy number, and without it claimCopy could hand that number
+// to another job. A finished job frees its session the moment it lands even
+// though its files stay claimed through review (lockedFiles elsewhere);
+// merged, conflicted, accepted, sent-back and stopped jobs hold nothing.
 export function copySlots(s, agent, dir) {
-  return s.jobs.filter((j) => j.agent === agent && j.dir === dir && j.copy && holdsSession(j));
+  return s.jobs.filter((j) => j.agent === agent && j.dir === dir && j.copy && (holdsSession(j) || j.status === "held"));
 }
 
 // Goal history: goal records only — the end-of-goal ratio report shares the
