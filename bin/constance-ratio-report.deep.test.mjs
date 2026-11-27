@@ -428,14 +428,14 @@ assert.equal(rateThird.sentBackRate, 0.3);
 assert.equal(rateThird.topFixes.length, 0);
 assert.ok(rateThird.text.includes("3 of 10 decided jobs sent back (30%)."), rateThird.text);
 
-// perPct exactly at TARGET_PER_PCT (5M) does not fire (< required); one
+// perPct exactly at TARGET_PER_PCT (10M) does not fire (< required); one
 // token less does.
-const atTarget = ratioReport({ jobs: [{ tokens: 5e6 * 10 }], sessionStartPct: 0, sessionEndPct: 10 });
-assert.equal(atTarget.perPct, 5e6);
+const atTarget = ratioReport({ jobs: [{ tokens: 10e6 * 10 }], sessionStartPct: 0, sessionEndPct: 10 });
+assert.equal(atTarget.perPct, 10e6);
 assert.equal(atTarget.topFixes.length, 0);
-const underTarget = ratioReport({ jobs: [{ tokens: 5e6 * 10 - 1 }], sessionStartPct: 0, sessionEndPct: 10 });
+const underTarget = ratioReport({ jobs: [{ tokens: 10e6 * 10 - 1 }], sessionStartPct: 0, sessionEndPct: 10 });
 assert.equal(underTarget.topFixes.length, 1);
-assert.ok(underTarget.topFixes[0].includes("per 1% of her session (target 5M)"), underTarget.topFixes[0]);
+assert.ok(underTarget.topFixes[0].includes("per 1% of her session (target 10M)"), underTarget.topFixes[0]);
 assert.deepEqual(underTarget.lessons,
   ["Delegate more routine work: free tokens per 1% of her session ran below target."]);
 
