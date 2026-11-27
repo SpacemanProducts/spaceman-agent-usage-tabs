@@ -255,7 +255,8 @@ you give her a goal.
   folder check, tells it to run `git status` first and commit only its own changes, lists the only files it may edit (two jobs never
   share files), and ends with a done file (`.constance/done-<job>.json`, kept out of git) holding a summary and the commit.
 - **Review:** finished jobs are reviewed one at a time in the order they finished; she reads the diff, runs the tests and the build,
-  checks a job against an earlier one that changed the same files, and fixes it or sends it back.
+  checks a job against an earlier one that changed the same files, and fixes it or sends it back. A routine self-merged job first goes
+  to a free Devin for a quick read-only review: a clean pass accepts it, and anything risky or unclear comes to her instead.
 - **Her own limits:** she compares how much of her session and weekly limit is used with how much of each window has gone. Spending
   faster than the time allows (or past 70%), she keeps only planning and review and delegates the rest; at 90% she pauses and picks the
   goal back up after the reset, so she never runs out.
@@ -301,6 +302,7 @@ Her work is split into small helpers (`bin/constance-*.mjs`), each with its own 
 - **Repo brief** (`constance-brief`): a cached short summary of a project — layout, how to test, the rules, files never to touch — so a
   worker's prompt carries just enough context.
 - **Batch review** (`constance-batchreview`): groups merged jobs into batches of five for one review pass instead of one diff at a time.
+  A routine job gets a read-only first review from a free Devin first — a clean pass accepts it, anything else lands in her batch.
 - **Spec templates** (`constance-specs`): fills job-spec skeletons (feature, test, bugfix, refactor, docs) that always end in a
   "Done when:" line.
 - **Backlog refill** (`constance-refill`): turns open backlog items into queued tasks when the ready queue runs low and free slots
@@ -316,7 +318,8 @@ Her work is split into small helpers (`bin/constance-*.mjs`), each with its own 
 
 All of these are wired into her loop, not just tested: the ready queue refills itself from the project's open backlog when it runs
 low, a copy that failed on its own gets one automatic redo carrying the tail of its error output, self-merged jobs waiting for her
-are reviewed in batches of five (`C batchreview --apply` confirms or reverts each from its verdict), and a finished goal writes its
+are reviewed in batches of five (`C batchreview --apply` confirms or reverts each from its verdict; routine jobs get a free Devin's
+read-only first look first and a clean pass accepts them outright), and a finished goal writes its
 ratio report into her history. `C split` and `C spec` turn a goal or a task into handoff-ready pieces, and `C route STEP` names the
 model her own step runs on.
 
