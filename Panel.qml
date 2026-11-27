@@ -2523,6 +2523,7 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
+    yielding: folderBrowser.running || nameAsker.running
     focusTarget: root.autoOpened ? null : keyCatcher
     // An automatic (reset) open must never take the keyboard: override the
     // panel's exclusive focus prime with none. A manual open is unchanged.
