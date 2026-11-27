@@ -226,7 +226,13 @@ echo "Report: done."
   // Once per reset window: no second backlog goal, then the morning report.
   assert.ok(await until(() => fs.existsSync(path.join(root, "notified.txt")) && /morning report/.test(fs.readFileSync(path.join(root, "notified.txt"), "utf8")), 10000), "the morning report went out after the backlog goal");
   await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(fs.readFileSync(path.join(root, "retry-goals.txt"), "utf8").trim().split("\n").filter((l) => /Use it or lose it/.test(l)).length, 1, "only one backlog goal for that window");
+  // Once per reset window: spare.json records each used window once (devin's
+  // Daily window here) however many handoff lines the fake claude wrote, and
+  // the morning report — rewritten when the spare goal ended — lists it once.
+  const spareUsed = JSON.parse(fs.readFileSync(path.join(tabs, "constance", "spare.json"), "utf8")).used;
+  assert.deepEqual(spareUsed.map((k) => k.split(":").slice(0, 2).join(":")), ["devin:Daily"], "only one spare window was used");
+  const spareReport = fs.readFileSync(path.join(tabs, "constance", "morning-report.md"), "utf8");
+  assert.equal(spareReport.split("\n").filter((l) => /^- Use it or lose it/.test(l)).length, 1, "the morning report lists the spare goal once");
   fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
   writeData();
 }
