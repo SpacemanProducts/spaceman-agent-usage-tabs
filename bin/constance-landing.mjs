@@ -38,7 +38,7 @@ const dep = (name) => {
 const normRel = (p) => String(p).replace(/^\.\//, "").replace(/\/+$/, "");
 export function coversPath(files, p) {
   const b = normRel(p);
-  return files.some((f) => { const a = normRel(f); return a === b || a === "." || b === a + "/" || a.startsWith(b + "/"); });
+  return files.some((f) => { const a = normRel(f); return a === b || a === "." || b === a + "/" || a.startsWith(b + "/") || b.startsWith(a + "/"); });
 }
 
 // The controller's commit: workers can't write git data, so Constance commits a
@@ -74,7 +74,7 @@ export function commitForJob(j) {
     store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.commit = head; x.controllerCommit = true; x.committedFiles = paths; } });
     j.commit = head; j.controllerCommit = true;
   } catch (e) {
-    store.log({ kind: "note", job: j.id, agent: j.agent, text: `Couldn't commit job ${j.id}'s work: ${e.message}` });
+    store.log({ kind: "note", job: j?.id, agent: j?.agent, text: `Couldn't commit job ${j?.id}'s work: ${e.message}` });
   }
 }
 
