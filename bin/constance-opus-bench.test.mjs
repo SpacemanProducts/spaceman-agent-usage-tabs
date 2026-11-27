@@ -3,6 +3,7 @@
 // mode (one job per item, all accepted), and her context stays small.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBench, tokens } from "./constance-opus-bench.mjs";
@@ -18,8 +19,26 @@ assert.equal(tokens(0), 0); assert.equal(tokens(1), 1); assert.equal(tokens(8), 
 // sandbox also mounts a tmpfs over /run/user/<uid>, which needs that folder to
 // exist already; the suite box's /run starts empty.
 const here = path.dirname(fileURLToPath(import.meta.url));
-const benchHome = path.join(path.dirname(here), ".opus-bench-home");
+const repoRoot = path.dirname(here);
+const benchHome = path.join(repoRoot, ".opus-bench-home");
 fs.mkdirSync(benchHome, { recursive: true });
+// runBench's scratch root falls back /var/tmp -> ~/.cache (benchHome/.cache
+// while HOME points here) -> os.tmpdir(). Every worker's own sandbox binds a
+// fresh job tmp over /tmp and hides anything under it — the fake agent
+// binaries, the fake HOME and the bench repo — so the real agent CLIs then run
+// and fail "Login canceled". Fail fast with a clear message instead.
+const underTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
+let scratchBase = "";
+for (const base of ["/var/tmp", path.join(benchHome, ".cache")]) {
+  try { fs.mkdirSync(base, { recursive: true }); scratchBase = base; break; } catch {}
+}
+if (!scratchBase) scratchBase = os.tmpdir();
+if (underTmp(repoRoot)) {
+  throw new Error(`constance-opus-bench: this checkout is under /tmp (${repoRoot}); worker sandboxes hide /tmp — run the test from a checkout outside /tmp`);
+}
+if (underTmp(scratchBase)) {
+  throw new Error(`constance-opus-bench: scratch root would be under /tmp (${scratchBase}); worker sandboxes hide /tmp — make /var/tmp writable`);
+}
 try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
 const savedHome = process.env.HOME;
 process.env.HOME = benchHome;
