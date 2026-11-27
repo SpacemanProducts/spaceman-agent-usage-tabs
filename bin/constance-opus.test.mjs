@@ -58,6 +58,18 @@ writeData();
 const settings = (extra = {}) => fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceUseItOrLoseIt: false, ...extra }));
 settings();
 
+// Stuck detection tells the owner only when a job is quiet AND slow (or its process
+// is gone), and "slow" comes from the agent's scorecard history (limitsFor). Give
+// grok five quick reviewed jobs so the fake job — silent for minutes — reads as
+// slow, not just quiet; without this row it would flag the card but never notify.
+const scorecardDir = path.join(tabs, "constance");
+fs.mkdirSync(scorecardDir, { recursive: true });
+fs.writeFileSync(path.join(scorecardDir, "scorecard.json"), JSON.stringify({
+  agents: { grok: { jobs: 5, accepted: 5, sentBack: 0, tokensSum: 0, tokensN: 0, msSum: 10000, msN: 5,
+    recent: Array.from({ length: 5 }, (_, i) => ({ job: i + 1, verdict: "accept", tokens: null, ms: 2000, files: 1, at: Date.now() - (5 - i) * 60000 })) } },
+  seen: ["g1:1", "g1:2", "g1:3", "g1:4", "g1:5"],
+}));
+
 // Fake grok: writes "half" into its one file, says so in its log, then hangs silently.
 fs.writeFileSync(path.join(bin, "grok"), `#!/bin/bash
 p="\${@: -1}"
@@ -131,9 +143,9 @@ try {
   let c = card(1);
   assert.equal(c.canTakeOver, true, "a running card offers Give it to Opus");
   assert.equal(c.worker, "Grok");
-  assert.ok(await until(() => card(1)?.stuck !== ""), "job 1 is flagged stuck after its silence");
-  assert.match(card(1).stuck, /no file changes and no log output/);
-  assert.match(notified(), /Job 1 looks stuck/, "the owner is notified");
+  assert.ok(await until(() => card(1)?.stuck !== "" && /Job 1 looks stuck/.test(notified())), "job 1 is flagged stuck after its silence and the owner is notified");
+  assert.match(card(1).stuck, /quiet for/);
+  assert.match(card(1).stuck, /over its usual/);
   assert.match(notified(), /press Give it to Opus/, "slider at its default: not handed over automatically");
   assert.equal(status().jobs.find((j) => j.id === 1).agent, "grok", "still grok's");
   await new Promise((r) => setTimeout(r, 1500)); status();
