@@ -951,15 +951,34 @@ Panel {
   function copyText(t) { Quickshell.execDetached(["wl-copy", "--", String(t)]) }
   // Copy all: the whole log.jsonl, not just the entries shown, with practice prompts in full.
   function copyConstanceLog() {
-    Quickshell.execDetached(["bash", "-c", 'node "$1" log | wl-copy', "copy-log", pluginDir + "/bin/constance.mjs"])
+    Quickshell.execDetached(root.constanceInstanceArgv().concat(["bash", "-c", 'node "$1" log | wl-copy', "copy-log", pluginDir + "/bin/constance.mjs"]))
   }
   // Copy summary: a short report (goals, checklist, failed jobs, leverage, last log lines), not the raw log.
   function copyConstanceSummary() {
-    Quickshell.execDetached(["bash", "-c", 'node "$1" summary | wl-copy', "copy-summary", pluginDir + "/bin/constance.mjs"])
+    Quickshell.execDetached(root.constanceInstanceArgv().concat(["bash", "-c", 'node "$1" summary | wl-copy', "copy-summary", pluginDir + "/bin/constance.mjs"]))
   }
   onConstanceOpenChanged: if (!constanceOpen) { goalArea.focus = false; constanceTyping = false }
   property var constance: ({ goal: null, jobs: [], agents: [], pace: null, log: [], practice: true, queue: [], signals: [] })
   property string constanceError: ""
+  // The Constance instances A/B/C (panel/constance/InstanceSwitcher.qml): the switcher picks which
+  // instance's goal, jobs, queue and log the panel shows; the overview lists them all. A is the
+  // default and sets no env; B and C run constance.mjs with CONSTANCE_INSTANCE=<id> (bin/constance-ctx.mjs).
+  property int constanceInstance: 0
+  readonly property var constanceInstanceIds: ["A", "B", "C"]
+  function constanceInstanceId() {
+    var id = constanceInstanceIds[constanceInstance]
+    return id === "A" ? "" : String(id || "")
+  }
+  // Extra environment for a constance.mjs Process: {} for A (the default), {CONSTANCE_INSTANCE: "B"|"C"} otherwise.
+  function constanceInstanceEnv() {
+    var id = constanceInstanceId()
+    return id === "" ? ({}) : ({ "CONSTANCE_INSTANCE": id })
+  }
+  // argv prefix for execDetached copies of constance.mjs: ["env", "CONSTANCE_INSTANCE=B"] or [] for A.
+  function constanceInstanceArgv() {
+    var id = constanceInstanceId()
+    return id === "" ? [] : ["env", "CONSTANCE_INSTANCE=" + id]
+  }
   // Practice mode (on by default for now): she plans and logs every handoff prompt but launches nothing.
   readonly property bool constancePractice: userSettings.constancePractice !== undefined
     ? userSettings.constancePractice !== false : root.setting("constancePractice", true) !== false
@@ -985,6 +1004,7 @@ Panel {
   Process {
     id: constanceLastReader
     command: ["node", root.pluginDir + "/bin/constance.mjs", "report"]
+    environment: root.constanceInstanceEnv()
     stdout: StdioCollector {
       onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && d.id) { root.constanceLastReport = String(d.report || ""); root.constanceLastReportId = String(d.id) } } catch (e) {} }
     }
@@ -1302,6 +1322,7 @@ Panel {
   }
   Process {
     id: constanceJobReader
+    environment: root.constanceInstanceEnv()
     stdout: StdioCollector {
       onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && d.id === root.constanceCardOpen) root.constanceJobDetail = d } catch (e) {} }
     }
@@ -1324,6 +1345,7 @@ Panel {
   }
   Process {
     id: constanceTakeoverRunner
+    environment: root.constanceInstanceEnv()
     stderr: StdioCollector { id: constanceTakeoverErr }
     onExited: function(code) {
       if (code !== 0) root.constanceError = String(constanceTakeoverErr.text).trim() || ("That didn't work (exit " + code + ").")
@@ -1350,6 +1372,7 @@ Panel {
   function cancelGoalEdit() { root.constanceEditId = ""; root.constanceAddingGoal = false; goalArea.text = "" }
   Process {
     id: constanceGoalsRunner
+    environment: root.constanceInstanceEnv()
     stderr: StdioCollector { id: constanceGoalsErr }
     onExited: function(code) {
       if (code !== 0) root.constanceError = String(constanceGoalsErr.text).trim() || ("That didn't work (exit " + code + ").")
@@ -1461,6 +1484,7 @@ Panel {
   Process {
     id: constanceReader
     command: ["node", root.pluginDir + "/bin/constance.mjs", "status"]
+    environment: root.constanceInstanceEnv()
     stdout: StdioCollector {
       onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && typeof d === "object") root.constance = d } catch (e) {} }
     }
@@ -1468,6 +1492,7 @@ Panel {
   Process {
     id: constanceStarter
     running: false
+    environment: root.constanceInstanceEnv()
     stderr: StdioCollector { id: constanceStarterErr }
     onExited: function(code) {
       if (code !== 0) root.constanceError = String(constanceStarterErr.text).trim() || ("Constance couldn't start (exit " + code + ").")
@@ -1478,11 +1503,12 @@ Panel {
   Process {
     id: constanceStopper
     command: ["node", root.pluginDir + "/bin/constance.mjs", "stop"]
+    environment: root.constanceInstanceEnv()
     running: false
     onExited: root.refreshConstance()
   }
   // At load (a shell restart): if she was on a goal and her driver isn't running, pick it back up.
-  Process { id: constanceRecover; command: ["node", root.pluginDir + "/bin/constance.mjs", "recover"]; running: true }
+  Process { id: constanceRecover; command: ["node", root.pluginDir + "/bin/constance.mjs", "recover"]; environment: root.constanceInstanceEnv(); running: true }
   Timer { interval: 3000; running: root.constanceOpen && root.opened; repeat: true; triggeredOnStart: true; onTriggered: root.refreshConstance() }
 
   function refreshNow() { if (!collector.running) collector.running = true }
@@ -2543,7 +2569,13 @@ Panel {
         onHoveredChanged: if (hovered && root.autoOpened) autoCloseTimer.stop()
       }
       onMoveRequested: function(dx, dy) {
-        if (dx !== 0) root.selectIndex(root.selectedIndex + dx)
+        // Left/Right cycle Constance's instances while her view is open — but never while the
+        // goal TextArea has the keys (keyCatcher is blocked then, and this stays quiet regardless).
+        if (dx !== 0) {
+          if (root.constanceOpen && !goalArea.activeFocus) {
+            if (dx > 0) constanceInstanceSwitcher.next(); else constanceInstanceSwitcher.prev()
+          } else root.selectIndex(root.selectedIndex + dx)
+        }
         if (dy !== 0) flick.contentY = root.clamp(flick.contentY + dy * Style.space(56), 0, Math.max(0, flick.contentHeight - flick.height))
       }
       onActivateRequested: root.daysOpen = !root.daysOpen
@@ -2985,6 +3017,34 @@ Panel {
                     font.pixelSize: Style.font.caption
                   }
                 }
+              }
+            }
+
+            // The instance switcher and the all-instances overview sit above the goal box:
+            // ‹ Constance A › picks whose goal, jobs and log the panel shows (Left/Right do the
+            // same while the goal TextArea doesn't have the keys); the overview is one line per
+            // instance plus the shared Devin pool, straight from status's `overview`.
+            Column {
+              id: constanceInstanceBox
+              width: parent.width
+              spacing: Style.space(4)
+              InstanceSwitcher {
+                id: constanceInstanceSwitcher
+                width: parent.width
+                ids: root.constanceInstanceIds
+                index: root.constanceInstance
+                folder: root.constance.goal ? String(root.constance.goal.dir || "") : ""
+                foreground: root.foreground
+                dim: root.dim
+                fontFamily: root.fontFamily
+                onMoved: function(i) { root.constanceInstance = i; root.refreshConstance() }
+              }
+              InstanceOverview {
+                width: parent.width
+                overview: root.constance.overview
+                foreground: root.foreground
+                dim: root.dim
+                fontFamily: root.fontFamily
               }
             }
 
