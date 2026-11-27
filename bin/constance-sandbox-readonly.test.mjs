@@ -29,6 +29,10 @@ try {
   assert.ok(ro(sandboxArgs({ agent: "grok", dir: proj, tmp, env })).includes(cdir), ".constance/ is read-only even without readOnly");
 
   if (bwrapWorks()) {
+    // sandboxArgs always mounts a tmpfs at /run/user/<uid>. Inside the
+    // self-merge suite /run is an empty tmpfs and bwrap can't create that
+    // mountpoint's parents, so make it first when the fs allows.
+    try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
     const r = spawnSync("bwrap", [...a, "--", "sh", "-c", `echo w > ${proj}/ok.txt && echo yes || echo no; echo x >> ${cdir}/handoff.md 2>/dev/null && echo yes || echo no; touch ${cdir}/new 2>/dev/null && echo yes || echo no`], { encoding: "utf8" });
     assert.deepEqual(r.stdout.trim().split("\n"), ["yes", "no", "no"], "project writable, .constance read-only: " + r.stdout + r.stderr);
     assert.equal(fs.readFileSync(path.join(cdir, "handoff.md"), "utf8"), "controller\n", "the handoff file is untouched");
