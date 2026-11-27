@@ -38,46 +38,30 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { preferOrder, KILO_NOTE, kiloPaidVerdict, reviewText } from "./constance-agents.mjs";
+import { kiloPaidVerdict, reviewText } from "./constance-agents.mjs";
 import { readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
-import { canResume, keptGoing } from "./constance-pace.mjs";
-import { writeWall, clock } from "./constance-wall.mjs";
-import { nextModel, modelName } from "./constance-model.mjs";
-import { reviewQueue, overlaps, inHand } from "./constance-jobs.mjs";
-import { readLessons, addLesson, lessonsBlock, readProjectRules, rulesBlock } from "./constance-lessons.mjs";
+import { reviewQueue, inHand } from "./constance-jobs.mjs";
+import { addLesson } from "./constance-lessons.mjs";
 import { checkRun, restoreRun } from "./constance-guard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
-import { addTask, peekNext, finishTask, removeTask, queueView } from "./constance-queue.mjs";
-import { pendingReviews } from "./constance-selfmerge.mjs";
-import { safeGit } from "./constance-git.mjs";
-import { logText } from "./constance-logtext.mjs";
+import { peekNext, finishTask, queueView } from "./constance-queue.mjs";
 import { dropWorktree } from "./constance-worktree.mjs";
 import { tokenMeter, matchJobs } from "./constance-tokens.mjs";
 import { parseItems, parseItemArg, checklist } from "./constance-checklist.mjs";
 import { goalRecord } from "./constance-board.mjs";
 import { readGoalQueue, addGoal, removeGoal, editGoal, moveGoal, takeNext, pauseQueue, resumeQueue, queueStops, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
-import { readScorecard, scoreRows, sizeHint, rankAgents, scoreLine } from "./constance-scorecard.mjs";
-import { autosplit } from "./constance-autosplit.mjs";
-import { fillSpec } from "./constance-specs.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
-import { readBacklog, addItem as addBacklogItem, markTaken, markDone, removeItem as removeBacklogItem, formatItem, KINDS as BACKLOG_KINDS } from "./constance-backlog.mjs";
+import { formatItem } from "./constance-backlog.mjs";
 import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs";
-import { bestReturnLesson, TARGET_PER_PCT } from "./constance-leverage.mjs";
-import { readMilk, milkPrompt } from "./constance-milk.mjs";
-import { writeRemoteStatus } from "./constance-remote.mjs";
-import { tick as progressTick } from "./constance-progress.mjs";
-import { resumePlan, logAsk } from "./constance-resume.mjs";
-import { goalReport } from "./constance-report.mjs";
-import { memoryOf, addDecision, addProblem, solveProblem, addNext, beginStep, endStep, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
-import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
-import { routeModel, logRoute } from "./constance-route.mjs";
-import { brainCommand, brainWall } from "./constance-brain.mjs";
-import { buildSummary } from "./constance-summary.mjs";
-import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, judged, readSettings, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, sparePlan } from "./constance-ctx.mjs";
-import { statusPayload, status, keepTokens, tokensView, leverageView, weekBoard, wallJson, ratioReportFor, sampleCopiesRunning, bindStatusDeps, lastProgressArgs, SAMPLE_GAP_MS } from "./constance-statusview.mjs";
+import { bestReturnLesson } from "./constance-leverage.mjs";
+import { keepTokens, leverageView, ratioReportFor, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeOver, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
-import { coversPath, commitForJob, reviewsFile, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps } from "./constance-landing.mjs";
+import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
+import { dispatch } from "./constance-commands.mjs";
+import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
+import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, brainCli, readSettings, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, sparePlan } from "./constance-ctx.mjs";
+import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
 // constance-atomic.test.mjs imports this file for writeAtomic/alive.
 export { writeAtomic, alive };
@@ -212,12 +196,6 @@ function guardFinished(j) {
   store.log({ kind: "guard", job: j.id, agent: j.agent, text: `${violations.join("; ")}. ${did.join("; ") || "Nothing was reverted."} Lesson logged; ${j.agent} gets smaller tasks now.` });
 }
 
-function changedFiles(dir, commit) {
-  if (!/^[0-9a-f]{7,40}$/i.test(commit || "")) return [];
-  const r = safeGit(dir, ["show", "--name-only", "--format=", commit]);
-  return r.status === 0 ? r.stdout.split("\n").filter(Boolean) : [];
-}
-
 // Per agent that can run copies: the limit, how many are running and held, and
 // why the held ones wait. For the panel and `jobs`.
 function copiesView(s) {
@@ -255,63 +233,10 @@ function autoNext(j) {
   }
 }
 
-// `C queue`: the ready-task list for the current goal's project. She fills it
-// while planning; an accepted job hands the next one to the same agent at once.
-function queueCmd() {
-  const g = store.read().goal;
-  if (!g || !g.dir) fail("No goal is running, so there is no project queue.");
-  const sub = process.argv[3];
-  if (sub === "rm") {
-    const id = Number(process.argv[4]);
-    if (!removeTask(g.dir, id, store.dir)) fail(`No queued task ${id}.`);
-    store.log({ kind: "note", text: `Ready queue: task ${id} removed.` });
-    out("removed");
-    return;
-  }
-  const task = arg("--task");
-  if (task) {
-    const files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
-    const item = addTask(g.dir, { task, files, agent: arg("--agent"), items: parseItemArg(arg("--item")), title: arg("--title"), goal: g.id }, store.dir);
-    store.log({ kind: "note", text: `Ready queue: "${task.slice(0, 80)}" queued (${files.length ? files.join(", ") : "read-only"}${item.agent ? ", for " + item.agent : ", any agent"}).` });
-    out(`Queued as task ${item.id}. It goes to ${item.agent || "the finishing agent"} automatically when the current job is accepted.`);
-    return;
-  }
-  const q = queueView(g.dir, store.dir, g.id);
-  if (!q.length) { out("The ready queue is empty."); return; }
-  out(q.map((t) => `${t.id}. ${t.task}${t.files.length ? `  [${t.files.join(", ")}]` : "  [read-only]"}${t.agent ? `  → ${t.agent}` : ""}`).join("\n"));
-}
-
 // What `wait` reports as still working: running jobs plus finished ones whose
 // self-merge is still running in the background.
 const busyJobs = (s) => s.jobs.filter((j) => j.status === "running" || inHand(j))
   .map((j) => ({ id: j.id, agent: j.agent, worker: j.worker || null, ...(j.selfMerging ? { selfMerging: true } : {}) }));
-
-// What she needs to review one finished job: its report, changed files, guard
-// result, earlier jobs in this goal that touched the same files, and its log's
-// tail. `wait` returns it; a review step gets one per job in its prompt.
-function reviewPacket(next, s) {
-  const files = changedFiles(next.dir, next.commit);
-  // Earlier finished, merged or accepted jobs in this goal that changed the same files: check against them first.
-  const earlier = s.jobs.filter((j) => j.id !== next.id && j.goal === next.goal && ["finished", "merged", "accepted"].includes(j.status) && (j.finishedAt || 0) <= (next.finishedAt || 0))
-    .map((j) => ({ id: j.id, agent: j.agent, commit: j.commit, shared: overlaps(changedFiles(j.dir, j.commit), files) })).filter((x) => x.shared.length);
-  let tail = ""; try { tail = fs.readFileSync(next.log, "utf8").slice(-2500); } catch {}
-  return { id: next.id, agent: next.agent, worker: next.worker || null, dir: runDir(next), files: next.files, task: next.task, summary: reviewText(next.agent, next.summary), commit: next.commit, changedFiles: files,
-    ...(next.status === "merged" ? { selfMerged: true } : {}),
-    guardViolation: next.guardViolation || null,
-    checkAgainst: earlier, logTail: reviewText(next.agent, tail) };
-}
-
-// The driver's view of a goal's open work, for nextStep(): jobs ready for her
-// review (finished or self-merged, not still being checked), and jobs still in
-// flight (running, held, waiting, or finished but settling/self-merging).
-function stepView(s) {
-  const g = s.goal;
-  const mine = s.jobs.filter((j) => !j.goal || j.goal === g?.id);
-  const reviewable = [...reviewQueue(mine).filter((j) => !inHand(j)), ...mine.filter((j) => j.status === "merged" && !inHand(j))];
-  const inFlight = mine.filter((j) => ["running", "held", "waiting"].includes(j.status) || (["finished", "merged"].includes(j.status) && inHand(j)));
-  const items = checklist(g, asAccepted(s.jobs)).items;
-  return { reviewable, inFlight, items, openItems: items.filter((i) => i.state !== "done"), mark: progressMark({ jobs: mine, items }) };
-}
 
 async function waitJob() {
   const until = Date.now() + Math.min(560, Number(arg("--timeout", "100")) || 100) * 1000;
@@ -334,34 +259,6 @@ async function waitJob() {
       next: held.length ? `Still running; ${held.length} held cop${held.length === 1 ? "y starts" : "ies start"} by itself when the machine has room. Call \`wait\` again.` : "Still running; call `wait` again." });
     await sleep(5000);
   }
-}
-
-// `split`: autosplit a goal's text into ready-to-delegate jobs (one per
-// checklist item, disjoint file lists, deeper-test padding) printed as JSON —
-// for planning a big goal. Defaults to the running goal's text and folder;
-// --goal/--dir override.
-function splitCmd() {
-  const g = store.read().goal;
-  const text = arg("--goal") || g?.text;
-  const dir = arg("--dir") ? path.resolve(arg("--dir")) : g?.dir;
-  if (!text) fail("No goal is running: pass --goal TEXT (and --dir PROJECT).");
-  let files = [];
-  if (dir) {
-    const r = safeGit(dir, ["ls-files"]);
-    if (r.status === 0) files = r.stdout.split("\n").filter(Boolean);
-  }
-  try { out(autosplit(text, { files, scorecard: scoreRows(readScorecard(store.dir)), agent: arg("--agent") || null, min: Number(arg("--min")) || 15 })); }
-  catch (e) { fail(e.message); }
-}
-
-// `spec KIND --what ... --files a,b --accept ... [--notes ...]`: fill a job-spec
-// template (constance-specs.mjs) and print it — a precise task text for
-// `delegate --task`.
-function specCmd() {
-  const kind = process.argv[3] && !process.argv[3].startsWith("--") ? process.argv[3] : "";
-  try {
-    out(fillSpec(kind, { what: arg("--what"), files: arg("--files").split(",").map((x) => x.trim()).filter(Boolean), accept: arg("--accept"), notes: arg("--notes") }));
-  } catch (e) { fail(e.message); }
 }
 
 // ---------------------------------------------------------------- the handoff file
@@ -418,30 +315,6 @@ function handoffCmd() {
 }
 
 // ---------------------------------------------------------------- the goal and the driver
-const ROLE = (dir) => `You are Constance, the quarterback of the owner's coding agents. You run on the owner's one paid plan (Claude). You plan, delegate, review and still play yourself when the work is hard or risky. You have full authority: never stop to ask permission.
-
-Your toolbox is \`node ${SELF} <command>\` (call it C below). Work only in ${dir}.
-- \`C pace\`: your own session/weekly pacing. Obey its mode. "normal": keep hard, risky or architectural work, delegate routine well-defined low-risk pieces. "delegate": you are burning your limits too fast, so delegate editing and testing too and keep only planning and review. You never run out of your own limits; the driver pauses you at 90% and resumes after the reset.
-- \`C agents\`: who is available right now (under their limits, signed in, readable, free), best scorecard first, each with its record (jobs, accepted, sent back, average tokens and time) and how big a job suits it. Re-check right before every handoff; availability changes as limits reset. No agent is the default: spread work over whoever has spare capacity, and size each task to its agent's record. Never use an agent that isn't listed as available, and never anything that costs money.
-- The goal's checklist: \`C status\` shows the goal split into numbered items (board.checklist), which the owner watches tick. Tag every handoff with the item it is for, \`--item N\` (or \`--item 1,3\`), and give it \`--title "fixing the guard"\`: a few plain words, starting with a verb in -ing form, shown to the owner as "Devin 2 is fixing the guard". An item ticks when one of its jobs is merged and none is still open. When you finish an item yourself, \`C check N --note "..."\`.
-- \`C needs-owner "one plain sentence"\` is only for what truly needs the owner: a decision only they can make, a merge conflict, or a failure that two tries could not fix — never an ordinary failure you can retry or delegate again. Run it before your report; the owner's next queued goal then waits for them instead of starting.
-- \`C delegate --agent ID --files a,b --item N --title "..." --task "..."\`: hand off one small, clear task — the smaller and more self-contained, the better; give weaker agents smaller pieces. List every file it may edit; two editing jobs may never share files, and you must not edit a running job's files yourself. For read-only work (investigating a cause, summarizing a file) omit \`--files\`. The tool adds the folder check, git rules, tests/build and done file to the prompt, so the task text itself only needs to say what to do.
-- Devin may run as several copies at once (up to ${limitOf("devin")}): each editing job gets its own worktree and branch, shows up as Devin 1..${limitOf("devin")}, and merges into the project only after you accept it. Give copies tasks whose files never overlap; if a merge ever conflicts the job is marked and left for the owner — report it, don't force it. Copies ramp up as the machine allows: a delegate may come back "held" — its files are reserved and it starts by itself when the load and free memory allow, so never delegate it again; just keep going.
-- Second-try rule: when a job comes back wrong, a redo goes out with \`--again ID\` (the job it redoes). Work sent back twice is never resent as it was: split it into smaller jobs with fewer files each, or do it yourself. \`delegate\` refuses a third try with the same files.
-- Use it or lose it: \`C spare\` shows which agents have room they would lose at a reset that is close, and which items of this project's backlog (\`C backlog\`; \`C backlog add --kind review|bug|design|task|test|docs --text "..."\`) could use it. Spend leftover room only on backlog items, never on made-up work just to burn it. Your own leftover Opus goes to reviews, tangled bugs and design. When you hand a backlog item out, \`C backlog take N --job ID\`; when it is finished, \`C backlog done N\`.
-- When a bug's cause is unknown, the first handoff changes nothing: tell the agent to find the cause, report it in a few lines and stop. Send the fix as a second handoff once you know the cause.
-- When a large file needs reading, hand that to a free agent to summarize instead of reading it all yourself.
-- Some work stays with you, never delegated: live database changes, bugs tangled across many parts of the code, and anything involving secrets or credentials.
-- Reviews come to you as review steps: the controller waits for the jobs (never run \`C wait\` yourself) and starts a fresh session with a batch of finished jobs, each with its report, changed files, guard result and log tail. The agent runs the tests and build itself and reports in plain text what changed, the results and the files. Check the report against the goal; read the full diff yourself only when the change is risky or the report doesn't add up. Compare with any earlier job it lists under checkAgainst. Fix small problems yourself or send it back with a new delegate. Then \`C review ID accept|send-back --note "..."\`.
-- The handoff file (.constance/handoff.md, given to you in full at the start of every step) is your whole memory between sessions: goal, checklist, job board, decisions, open problems and notes for the next session. Only the controller writes it; never edit it yourself. Record with \`C handoff decide "..."\` (a decision and its reason), \`C handoff problem "..."\` (something unresolved; \`C handoff solved N --note "..."\` once fixed) and \`C handoff next "..."\` (what the next session must know). One line each; the next session knows nothing else.
-- \`C status\` shows \`practice: true\` during a dry run (the panel's Practice switch, on by default for now): plan and delegate exactly as usual — the tool logs each handoff's agent, reason and full prompt instead of launching it — but don't edit files yourself, and say in your report that it was a practice run.
-- \`C note "..."\`: a short line in the owner's log for anything he should know.
-- \`C queue --task "..." [--files a,b] [--agent ID]\`: while planning, keep a short queue of ready tasks for this project so free agents never sit idle. When you accept a job, the next queued task is handed to the same agent automatically. \`C queue\` lists what is pending, \`C queue rm ID\` drops one.
-- \`C signals\`: recent "agent finished" notifications heard from the desktop. One matched to your job means check it; one for an agent with no job is the owner's own run — noted, never touched.
-- \`C lesson "..."\`: add one short lesson to your lessons file — something you learned the hard way this goal (a skipped check, a surprise an agent caused, a rule that saved time). It is advice for your future goals, never a rule that overrides the ones above. Read your lessons before each goal; they are already in your first message.
-- You work in steps, each a fresh session: a planning step (delegate everything that can start now, queue the rest) or a review batch (review the jobs it lists, delegate follow-ups). Do the step, record what the next session needs with \`C handoff\`, and end your turn; the controller waits for the jobs and starts the next step. Never write the final report while checklist items are still todo or jobs are open.
-Before you edit anything, run \`git status\`; commit only your own changes, never push or deploy. When the goal is done and every job is reviewed, finish with a short plain report for the owner: what was done, by whom, the commits, anything left open.`;
-
 // The project folder for a goal: --dir, or a "+ New project" name made in ~/Projects. Throws with a
 // human reason when it can't be used (never the home folder itself).
 function resolveDir(dirArg, fresh) {
@@ -625,24 +498,6 @@ function morningReport() {
   } catch (e) { store.log({ kind: "note", text: `Morning report not written: ${e.message}` }); return null; }
 }
 
-// `backlog`: the project's worthwhile-work list (list | add --kind K --text T [--files a,b] | take N --job ID | done N | rm N).
-function backlogCmd() {
-  const g = store.read().goal;
-  const dir = arg("--dir") ? path.resolve(arg("--dir")) : g?.dir;
-  if (!dir) fail("No goal is running: pass --dir PROJECT.");
-  const sub = process.argv[3], n = Number(process.argv[4]);
-  if (sub === "add") {
-    try { const it = addBacklogItem(dir, { kind: arg("--kind", "task"), text: arg("--text"), files: arg("--files").split(",").map((x) => x.trim()).filter(Boolean) }); out(`Backlog #${it.id}: ${formatItem(it)}`); }
-    catch (e) { fail(`${e.message} (kinds: ${BACKLOG_KINDS.join(", ")})`); }
-    return;
-  }
-  if (sub === "take") { if (!markTaken(dir, n, Number(arg("--job")) || 0)) fail(`No backlog item ${n}.`); return out(`Backlog #${n} marked as handed out.`); }
-  if (sub === "done") { if (!markDone(dir, n)) fail(`No backlog item ${n}.`); return out(`Backlog #${n} done.`); }
-  if (sub === "rm") { if (!removeBacklogItem(dir, n)) fail(`No backlog item ${n}.`); return out(`Backlog #${n} removed.`); }
-  const items = readBacklog(dir);
-  out(items.length ? items.map((it) => `#${it.id} ${it.done ? "[done] " : it.job !== null ? `[job ${it.job}] ` : ""}${formatItem(it)}`).join("\n") : "The backlog is empty.");
-}
-
 // `goals`: the owner's goal queue.
 function goalsCmd() {
   const sub = process.argv[3], id = process.argv[4];
@@ -698,32 +553,11 @@ function startNextNow() {
   out(`Constance is on it: ${next.text.split("\n")[0]}`);
 }
 
-// `check N`: she ticks an item she did herself.
-function checkCmd() {
-  const n = Number(process.argv[3]), note = arg("--note");
-  const g = store.read().goal;
-  if (!g) fail("No goal.");
-  const total = checklist(g, []).total;
-  if (!(Number.isInteger(n) && n >= 1 && n <= total)) fail(`Pick an item from 1 to ${total}.`);
-  store.update((s) => { s.goal.checked = { ...(s.goal.checked || {}), [n]: note || "done by Constance" }; });
-  store.log({ kind: "note", text: `Item ${n} done${note ? ": " + note : ""}.` });
-  out(`Item ${n} ticked.`);
-}
-
-// `job ID`: one job in full for the panel's card.
-// `C report`: the current (or last) goal's full report, for the panel's Show report.
-function reportCmd() {
-  const g = store.read().goal;
-  if (!g) fail("No goal yet.");
-  out({ id: g.id, status: g.status, report: goalReport(store.dir, g) });
-}
-
-function jobCmd() {
-  const id = Number(process.argv[3]);
-  const s = store.read(), j = s.jobs.find((x) => x.id === id);
-  if (!j) fail(`No job ${id}.`);
-  const { guardBefore, ...rest } = j;
-  out({ ...rest, summary: reviewText(j.agent, rest.summary || ""), log: store.readLog(2000).filter((e) => e.job === id && e.kind !== "practice").slice(-20) });
+// `jobs`: the board snapshot for the panel and `C jobs`.
+function jobsCmd() {
+  sweep(); releaseHeld();
+  const s = store.read();
+  out({ goal: s.goal && { text: s.goal.text, dir: s.goal.dir, status: s.goal.status }, queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], copies: copiesView(s), jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j) });
 }
 
 function spawnDriver() {
@@ -805,263 +639,6 @@ async function watch() {
   await new Promise(() => {});
 }
 
-// What is still open on the goal, phrased for the nudge she gets when a clean
-// exit leaves work unfinished: checklist items not done and jobs still
-// running/held/waiting or finished-but-unreviewed. "" when nothing is open.
-function openWork(s) {
-  const g = s.goal;
-  if (!g) return "";
-  const items = checklist(g, asAccepted(s.jobs)).items.filter((i) => i.state !== "done").map((i) => i.n);
-  const jobs = s.jobs.filter((j) => (!j.goal || j.goal === g.id) && ["waiting", "held", "running", "finished", "merged"].includes(j.status));
-  const parts = [];
-  if (items.length) parts.push(`items ${items.join(", ")} are still open`);
-  if (jobs.length) parts.push(`jobs ${jobs.map((j) => j.id).join(", ")} are open`);
-  return parts.join(" and ");
-}
-
-// The driver's heartbeat (its watch interval and adopt loop): refresh the
-// leverage samples and the phone-safe remote status, each at most once a
-// minute. statusPayload() does the sampling; nothing is sent anywhere. It also
-// ticks the progress ping: the line goes out as a silent notify-send at most
-// once per 15 minutes while a goal runs (constance-progress.mjs keeps the
-// stamp in her state dir).
-let lastBeat = 0;
-// notify-send for the progress ping, with test overrides: CONSTANCE_NO_NOTIFY=1
-// skips the send, CONSTANCE_NOTIFY_CMD replaces the notify-send binary.
-const progressExec = (cmd, args, opts) => {
-  if (process.env.CONSTANCE_NO_NOTIFY === "1") return { status: 1 };
-  return spawnSync(process.env.CONSTANCE_NOTIFY_CMD || cmd, args, opts);
-};
-function heartbeat() {
-  const now = Date.now();
-  if (now - lastBeat < SAMPLE_GAP_MS) return;
-  lastBeat = now;
-  try { writeRemoteStatus(statusPayload(), remoteFile()); } catch {}
-  try { sampleCopiesRunning(); } catch {}
-  try {
-    if (lastProgressArgs) progressTick({ ...lastProgressArgs, target: TARGET_PER_PCT, stateFile: path.join(store.dir, "progress.json"), exec: progressExec });
-  } catch {}
-}
-
-async function drive() {
-  let pausedLogged = false, failures = 0;
-  for (;;) {
-    const g = store.read().goal;
-    if (!g || !["running", "paused"].includes(g.status)) return;
-    const dNow = freshData();
-    const p = paceNow(dNow);
-    // A goal paused by Claude's own limit wall follows wall.json, not the
-    // readings: resumePlan waits out the stated reset plus a grace, then
-    // resumes her — no owner ask and no fresh reading required. The raw file
-    // is read (not readWall, which expires at `until`) so the grace still
-    // counts in the minute after the reset.
-    const wallPlan = g.status === "paused" ? resumePlan({ wall: wallJson(), now: Date.now(), goalStatus: g }) : null;
-    if (wallPlan?.action === "wait") { await sleep(60e3); continue; }
-    if (wallPlan?.action === "resume") {
-      store.update((s) => { s.goal.status = "running"; delete s.goal.pauseReason; });
-      store.log({ kind: "resumed", text: "The wall's stated reset plus a minute has passed; picking the goal up again." });
-      g.status = "running"; delete g.pauseReason;
-      pausedLogged = false;
-    } else if (p.mode === "stop") {
-      store.update((s) => { s.goal.status = "paused"; s.goal.pauseReason = p.reason; });
-      if (!pausedLogged) { store.log({ kind: "paused", text: p.reason }); pausedLogged = true; }
-      await sleep(60e3); continue;
-    }
-    if (g.status === "paused") {
-      // Resume only on a reading that is current: a cached or unreadable one can't prove the
-      // limit is gone (Keep going is the owner's own call and doesn't need one).
-      const kept = keptGoing(p);
-      if (!canResume(p, brainOf(readData()))) {
-        const why = `Waiting for a current reading of ${brainName(readData(), brainNow())}'s limits before picking the goal up again.`;
-        if (g.pauseReason !== why) { store.update((s) => { s.goal.pauseReason = why; }); store.log({ kind: "paused", text: why }); }
-        pausedLogged = true;
-        await sleep(60e3); continue;
-      }
-      store.update((s) => { s.goal.status = "running"; delete s.goal.pauseReason; });
-      store.log({ kind: "resumed", text: kept ? "You chose Keep going; picking the goal up again." : "Back under her limits; picking the goal up again." });
-      pausedLogged = false;
-    }
-    // After a restart the previous brain run may still be going: adopt it rather than start a second one.
-    const cli = brainCli(g.brainId);
-    if (alive(g.brainPid, cli)) {
-      let killed = false;
-      while (alive(g.brainPid, cli)) {
-        const st = store.read().goal;
-        if (!st || st.status === "stopped") return;
-        if (!killed && paceNow(readData()).mode === "stop") { killGroup(g.brainPid); killed = true; }
-        try { releaseHeld(); fillSlots(); heartbeat(); } catch {}
-        await sleep(5000);
-      }
-      const st = store.read().goal;
-      // The adopted run's step is closed (its exit code is unknown; the board says what it did).
-      // A killed one stays open, so the next session is told it was cut off.
-      if (st && !killed) store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); if (openStep(m)) { endStep(m, { outcome: "ok" }); openStep(m); } x.goal.handoff = m; } });
-      if (!st || st.status !== "running" || killed) continue;
-    }
-    // What next (constance-steps.mjs): a fresh brain session for a planning step
-    // or a review batch, or — while the workers work — no brain at all: the
-    // driver sweeps (what \`C wait\` used to do inside her session) and keeps the
-    // board and the handoff file current.
-    try { sweep(); releaseHeld(); } catch {}
-    let st = store.read();
-    let step = decideStep(st);
-    if (step.action === "wait") {
-      for (;;) {
-        const cur = store.read().goal;
-        if (!cur || cur.status === "stopped") return;
-        if (cur.status !== "running" || paceNow(readData()).mode === "stop") break;
-        try { sweep(); releaseHeld(); fillSlots(); heartbeat(); renderHandoffNow(); } catch {}
-        st = store.read();
-        step = decideStep(st);
-        if (step.action !== "wait") break;
-        await sleep(WAIT_TICK_MS);
-      }
-      continue;
-    }
-    if (step.action === "done") {
-      if (step.why === "no progress after the nudges") store.log({ kind: "note", text: `The last ${MAX_NUDGES + 1} steps moved nothing (${openWork(st) || "nothing open"}); ending the goal.` });
-      const report = (() => { try { return fs.readFileSync(path.join(store.dir, `report-${g.id}.txt`), "utf8").trim(); } catch { return ""; } })();
-      store.update((s) => { s.goal.status = "done"; s.goal.finishedAt = Date.now(); s.goal.report = report.slice(-4000); });
-      logStepTotals();
-      store.log({ kind: "report", text: report.slice(-4000) || "(no report)" });
-      try { renderHandoffNow(); } catch {}
-      if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
-      return;
-    }
-    // The brain is picked fresh at every step: the owner can flip
-    // settings.constanceBrain between runs. Wanted-but-not-allowed is told to
-    // the owner once per goal, then she quietly stays on Claude Code.
-    const b = brainNow();
-    if (b.wanted !== "claude" && !b.ok && !g.brainNoteLogged) {
-      store.update((s) => { if (s.goal) s.goal.brainNoteLogged = true; });
-      store.log({ kind: "note", text: b.why });
-    }
-    const model = brainModel(dNow, b);
-    const kind = step.action;
-    // A step that didn't end cleanly (a crash, a restart, a limit pause, a
-    // failed run) is closed and the fresh session is told so; everything it did
-    // is already on the board, so the handoff file is all it needs.
-    const prevStep = memoryOf(st.goal).steps.at(-1);
-    const resumed = resumedFrom(prevStep);
-    if (prevStep && !prevStep.endedAt) store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome: "interrupted (a restart or a crash)" }); x.goal.handoff = m; } });
-    let nudgeText = "";
-    if (step.nudge) {
-      const n = (st.goal.nudges || 0) + 1;
-      store.update((x) => { if (x.goal) x.goal.nudges = n; });
-      nudgeText = `The goal is not finished: ${openWork(st) || "work is still open"}. The last session ended without moving it. Keep going: delegate or review, don't ask.`;
-      store.log({ kind: "note", text: `${brainName(dNow, b)} ended a step but the goal is unfinished (${openWork(st)}); a fresh session picks it up, nudge ${n} of ${MAX_NUDGES}.` });
-    }
-    st = store.read();
-    const batch = kind === "review" ? step.jobs.map((id) => st.jobs.find((j) => j.id === id)).filter(Boolean).map((j) => reviewPacket(j, st)) : [];
-    const ho = renderHandoffNow() || { text: "", file: "" };
-    const firstPlan = kind === "plan" && !memoryOf(st.goal).steps.length;
-    // Fresh lessons and this project's own rules ride along on every step (advice only — her core rules never change).
-    // The week's drifted intensity is the level she runs on; the owner's Milk
-    // Opus slider stays the setting it drifts from (board.week is null without a weekly reading).
-    const week = weekBoard(st, dNow);
-    const milkLevel = week?.effective ?? readMilk(readSettings());
-    const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" });
-    const session = randomUUID();
-    const mark = stepView(st).mark;
-    store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
-    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false });
-    const reportPath = path.join(store.dir, `report-${g.id}.txt`);
-    const fd = fs.openSync(reportPath, "w");
-    const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: ["ignore", fd, fd] });
-    store.update((s) => { s.goal.started = true; s.goal.brainPid = brain.pid; s.goal.brainId = b.id; s.goal.brainModel = model; s.goal.session = session; });
-    store.log({ kind: "step", step: kind, model, text: `Step ${memoryOf(store.read().goal).steps.at(-1)?.n}: ${kind === "review" ? `review of job${batch.length === 1 ? "" : "s"} ${batch.map((j) => j.id).join(", ")}` : "planning"} in a fresh session (${prompt.length} prompt chars)${resumed ? `, after ${resumed}` : ""}.` });
-    // Every step leaves a route line: the step, the model she actually runs on,
-    // and why (constance-route.mjs routes planning; a review batch runs on her brain model).
-    try {
-      store.log({ kind: "route", step: kind, model, text: kind === "plan" ? routeModel("plan", { milk: milkLevel }).why : "a review batch runs on her own brain model" });
-      logRoute(path.join(store.dir, "routes.jsonl"), { step: kind, model, job: g.id });
-    } catch {}
-    let pausedByUs = false;
-    const watch = setInterval(() => {
-      const cur = store.read().goal;
-      if (!cur || cur.status === "stopped") { killGroup(brain.pid); return; }
-      try { releaseHeld(); fillSlots(); heartbeat(); } catch {}
-      if (paceNow(readData()).mode === "stop") { pausedByUs = true; killGroup(brain.pid); }
-    }, 30e3);
-    const code = await new Promise((r) => brain.on("exit", (c) => r(c)));
-    clearInterval(watch);
-    const report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
-    const close = (outcome) => store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome, code: code ?? -1, outChars: report.length }); x.goal.handoff = m; } });
-    const now = store.read().goal;
-    if (!now || now.status === "stopped") { close("stopped by the owner"); try { renderHandoffNow(); } catch {} return; }
-    if (pausedByUs) { close("paused for her limits"); continue; }
-    if (code === 0) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
-    // Her brain said it hit its limit (Claude's "You've hit your 5-hour limit · resets 5:50pm
-    // (America/New_York)", or agy's quota text): a pause until the time it stated, never a
-    // failure. pace() reads wall.json and stops her until then.
-    const wall = brainWall(b.id, report, Date.now(), brainOf(freshData()).limits);
-    if (wall && (code !== 0 || report.length < 400)) {
-      writeWall(store.dir, wall);
-      close("her limit wall");
-      // The pause reason must name the wall even when its stated reset already
-      // passed (the readings then show "on pace"): resumePlan only follows
-      // wall.json for a pause whose reason starts "<Brain> said it hit its limit".
-      const wallReason = `${brainName(freshData(), b)} said it hit its limit; paused until ${clock(wall.until)}.`;
-      store.update((s) => { if (s.goal) { s.goal.status = "paused"; s.goal.pauseReason = wallReason; } });
-      store.log({ kind: "paused", text: wallReason });
-      pausedLogged = true;
-      continue;
-    }
-    // Opus (or whatever she is on) isn't allowed on this Claude plan: drop to the
-    // best model that is and run the step again on it. Not a failure.
-    const cur = store.read().goal;
-    const next = cur && cur.status === "running" && b.id === "claude" ? nextModel(cur.model || "opus", report) : null;
-    if (next) {
-      close(`a model switch to ${modelName(next)}`);
-      store.update((s) => { if (s.goal) s.goal.model = next; });
-      store.log({ kind: "model", text: `${modelName(cur.model || "opus")} isn't allowed on this Claude plan; Constance switched to ${modelName(next)} and started the step over.` });
-      continue;
-    }
-    close(`a failed run (exit ${code})`);
-    if (++failures >= 3) {
-      const last = report.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) || "";
-      const reason = `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
-      store.update((s) => { s.goal.status = "failed"; s.goal.finishedAt = Date.now(); s.goal.failReason = reason; });
-      logStepTotals();
-      store.log({ kind: "failed", text: reason });
-      try { renderHandoffNow(); } catch {}
-      // A failed goal is a note, not a stop: afterGoal() starts the next queued goal.
-      if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
-      return;
-    }
-    store.log({ kind: "note", text: `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
-    await sleep(60e3);
-  }
-}
-
-// How often the driver sweeps while workers work and no brain runs (tests shorten it).
-const WAIT_TICK_MS = Number(ENV.CONSTANCE_WAIT_TICK_MS) || 5000;
-
-// The step decision for the goal as it stands (constance-steps.mjs).
-function decideStep(s) {
-  const v = stepView(s);
-  const mem = memoryOf(s.goal);
-  const ended = mem.steps.filter((x) => x.endedAt);
-  const last = mem.steps.at(-1);
-  return nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
-    stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
-    lastMark: last && last.endedAt && last.outcome === "ok" && last.mark !== undefined ? last.mark : null, mark: v.mark,
-    lastUnclean: !!last && (!last.endedAt || last.outcome !== "ok"),
-    ...(ENV.CONSTANCE_REVIEW_WAIT_MS ? { waitMs: Number(ENV.CONSTANCE_REVIEW_WAIT_MS) } : {}) });
-}
-
-// One log line per goal with what her brain sessions cost in prompt size: the
-// numbers to compare against the old one-long-session goals.
-function logStepTotals() {
-  const g = store.read().goal;
-  const steps = memoryOf(g).steps;
-  if (!steps.length) return;
-  const chars = steps.reduce((a, x) => a + (x.promptChars || 0), 0), top = Math.max(...steps.map((x) => x.promptChars || 0));
-  const plan = steps.filter((x) => x.kind === "plan").length, rev = steps.filter((x) => x.kind === "review").length;
-  store.log({ kind: "steps", sessions: steps.length, plan, review: rev, promptChars: chars, maxPromptChars: top,
-    text: `This goal ran ${steps.length} fresh brain session${steps.length === 1 ? "" : "s"} (${plan} planning, ${rev} review); prompts ${chars} chars in all, the largest ${top}.` });
-}
-
 function stopAll() {
   // Jobs that were actually running still get their guard check before their
   // worktrees and temp folders go: a stopped agent's stray changes count too.
@@ -1099,95 +676,23 @@ function recover() {
   out("ok");
 }
 
-// remote-status.txt path shared by the `remote` command and the driver heartbeat.
+// remote-status.txt path the driver heartbeat writes (bound into constance-driverloop).
 const remoteFile = () => path.join(store.dir, "remote-status.txt");
+
+// The pieces of the driver loop that stayed here (constance-driverloop.mjs):
+// the per-tick sweep and slot filling, the goal start/queue helpers the panel
+// commands also use, the handoff re-render, and the owner-facing notices.
+bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir, beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile });
 
 const cmd = process.argv[2];
 if (process.argv[1] === SELF) {
   // A closed pipe (e.g. `status | head -1`) must end quietly, not with an 'write EPIPE' stack trace.
   for (const s of [process.stdout, process.stderr]) s.on("error", (e) => { if (e?.code === "EPIPE") process.exit(0); throw e; });
-  if (cmd === "start") startGoal();
-  else if (cmd === "drive") await drive();
-  else if (cmd === "status") status();
-  // The phone-safe summary (constance-remote.mjs): written to her state dir,
-  // nothing is sent anywhere and no port is opened. Prints the file's path.
-  else if (cmd === "remote") { writeRemoteStatus(statusPayload(), remoteFile()); out(remoteFile()); }
-  else if (cmd === "agents") {
-    const d = freshData(), guards = store.read().guards || {}, card = readScorecard(store.dir), rows = scoreRows(card);
-    const all = judged(d), order = rankAgents(all.filter((a) => a.available).map((a) => a.id), card);
-    // Available agents first, best scorecard first — except Devin leads while
-    // it is available and kilo sits right behind it (preferOrder); each with
-    // its record and a size hint.
-    const sorted = preferOrder([...order.map((id) => all.find((a) => a.id === id)), ...all.filter((a) => !a.available)]);
-    out(sorted.map((a) => {
-      const row = rows.find((r) => r.agent === a.id), h = sizeHint(row);
-      const sc = a.available ? `  [${row ? scoreLine(row) : "no reviewed jobs yet"}; ${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job]` : "";
-      return `${a.available ? "AVAILABLE  " : "skip       "}${a.id.padEnd(12)} ${a.reason}${guards[a.id]?.strikes ? `  (guardrail strikes: ${guards[a.id].strikes} — smaller tasks only)` : ""}${sc}${a.id === "kilo" ? `  (${KILO_NOTE})` : ""}`;
-    }).join("\n"));
-  }
-  else if (cmd === "pace") out(paceNow(freshData()));
-  else if (cmd === "jobs") { sweep(); releaseHeld(); const s = store.read(); out({ goal: s.goal && { text: s.goal.text, dir: s.goal.dir, status: s.goal.status }, queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], copies: copiesView(s), jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j) }); }
-  else if (cmd === "queue") queueCmd();
-  else if (cmd === "backlog") backlogCmd();
-  else if (cmd === "scorecard") { const rows = scoreRows(readScorecard(store.dir)); out(rows.length ? rows.map((r) => `${scoreLine(r)} — ${sizeHint(r).note}`).join("\n") : "No reviewed jobs yet."); }
-  else if (cmd === "spare") { const g = store.read().goal; const p = sparePlan(arg("--dir") ? path.resolve(arg("--dir")) : g?.dir); out(p.picks.length ? [p.reason, ...p.picks.flatMap((x) => x.items.map((it) => `${x.agent}: #${it.id} ${formatItem(it)}`))].join("\n") : p.reason); }
-  else if (cmd === "signals") out(recentSignals(store.dir, 20));
-  // The whole log as plain text (the panel's Copy all): every entry, practice prompts in full.
-  else if (cmd === "log") { const names = Object.fromEntries((readData().agents || []).map((a) => [a.id, a.name || a.id])); process.stdout.write(logText(store.readLog(Infinity), (id) => names[id] || id)); }
-  // `summary`: the panel's "Copy summary" — a plain-text board snapshot
-  // (constance-summary.mjs), capped at 80 lines.
-  else if (cmd === "summary") {
-    const s = store.read(), d = readData();
-    const records = keepTokens();
-    const tv = tokensView(s, d, records);
-    out(buildSummary({
-      current: s.goal || null,
-      items: checklist(s.goal, asAccepted(s.jobs)).items,
-      history: readHistory(),
-      queue: readGoalQueue(store.dir).goals,
-      jobs: s.jobs,
-      leverage: leverageView(s, tv.goal?.total ?? null),
-      log: store.readLog(Infinity),
-    }));
-  }
-  else if (cmd === "watch") await watch();
-  // Internal: the detached half of a self-merge (spawned by maybeSelfMerge).
-  else if (cmd === "selfmerge") runSelfMerge(Number(process.argv[3]));
-  else if (cmd === "delegate") delegate();
-  else if (cmd === "wait") await waitJob();
-  else if (cmd === "review") review();
-  else if (cmd === "reviews") out(pendingReviews(reviewsFile()));
-  else if (cmd === "note") { store.log({ kind: "note", text: process.argv.slice(3).join(" ") }); out("noted"); }
-  else if (cmd === "lesson") {
-    const text = process.argv.slice(3).join(" ").trim();
-    if (!text) fail("Usage: lesson TEXT");
-    addLesson(text, store.dir);
-    store.log({ kind: "lesson", text });
-    out("lesson added");
-  }
-  else if (cmd === "stop") stopAll();
-  else if (cmd === "takeover") takeoverCmd();
-  else if (cmd === "goals") goalsCmd();
-  else if (cmd === "check") checkCmd();
-  else if (cmd === "job") jobCmd();
-  else if (cmd === "report") reportCmd();
-  else if (cmd === "needs-owner") {
-    const text = process.argv.slice(3).join(" ").trim();
-    if (!text) fail("Usage: needs-owner TEXT");
-    logAsk(path.join(store.dir, "asks.jsonl"), { reason: text });
-    store.update((s) => { if (s.goal && typeof s.goal === "object") s.goal.needsOwner = text; });
-    store.log({ kind: "needs-you", text });
-    out("noted: the goal queue waits for the owner after this goal");
-  }
-  else if (cmd === "route") {
-    const step = process.argv[3];
-    if (!step) fail("Usage: route STEP");
-    out(routeModel(step, { milk: readMilk(readSettings()) }));
-  }
-  else if (cmd === "handoff") handoffCmd();
-  else if (cmd === "batchreview") batchReviewCmd();
-  else if (cmd === "split") splitCmd();
-  else if (cmd === "spec") specCmd();
-  else if (cmd === "recover") recover();
-  else fail("Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|stop|recover");
+  // The command table lives in constance-commands.mjs; the driver's internals
+  // (the ones only this file has) are handed to it as handlers.
+  await dispatch(cmd, {
+    start: startGoal, drive, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
+    delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
+    goals: goalsCmd, handoff: handoffCmd, batchreview: batchReviewCmd, recover,
+  });
 }
