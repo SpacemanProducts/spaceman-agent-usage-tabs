@@ -27,7 +27,20 @@ r = run(`sleep 10`, 1);                                                        /
 assert.equal(r.status, 1); assert.match(r.stderr, /didn't open within 1s/);
 
 // the panel runs Start through this script and shows what it says
-const qml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+// read Panel.qml plus every .qml under the plugin root (Panel.qml is being split into panel/)
+const pluginDir = path.join(here, "..");
+const qmlFiles = [];
+const walkQml = (dir) => {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === ".git" || e.name === "node_modules" || e.name === "docs") continue;
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walkQml(p);
+    else if (e.name.endsWith(".qml")) qmlFiles.push(p);
+  }
+};
+walkQml(pluginDir);
+qmlFiles.sort();
+const qml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 assert.match(qml, /launch-wait\.sh", "org\.omarchy\.agent"/, "Start goes through launch-wait.sh");
 assert.match(qml, /root\.agentHereError = String\(agentLauncherErr\.text\)/, "a failed start shows its error in the panel");
 assert.match(qml, /if \(code === 0\) root\.close\(\)/, "the panel closes only after the window appeared");
