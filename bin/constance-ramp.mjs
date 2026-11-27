@@ -26,11 +26,19 @@ export const PUBLISHED_MAX = Object.fromEntries(
   Object.entries(CAPS).map(([id, cap]) => [id, cap.copies ?? 1]),
 );
 
-// The owner can lower it (settings.json `constanceMaxCopies`, 1..the published max).
+// The owner can lower it per agent (settings.json `constanceMaxCopiesByAgent`,
+// keyed by agent id) or for every agent at once (`constanceMaxCopies`),
+// each 1..the published max. A bad value is ignored and the next source is
+// tried, so a typo can't lock an agent out.
 export function copyLimit(id, settings = {}) {
   const top = copiesFor(id);
-  const want = Math.floor(Number(settings?.constanceMaxCopies));
-  return Number.isFinite(want) && want >= 1 ? Math.min(top, want) : top;
+  const good = (v) => {
+    const n = Math.floor(Number(v));
+    return Number.isFinite(n) && n >= 1 ? Math.min(top, n) : null;
+  };
+  return good(settings?.constanceMaxCopiesByAgent?.[id])
+    ?? good(settings?.constanceMaxCopies)
+    ?? top;
 }
 
 // Room for one more copy: at least minFreeBytes and minFreeShare of memory
