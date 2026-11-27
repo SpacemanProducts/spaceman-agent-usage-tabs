@@ -60,6 +60,8 @@ import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchRe
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
+import { runFullSuiteDue } from "./constance-autolandrun.mjs";
+import { runSuite, testCommands } from "./constance-selfmerge.mjs";
 import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, readSettings, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, sparePlan } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
@@ -134,9 +136,111 @@ function sweep() {
   // Whoever's sweep sees the finish logs the return — status polls can beat `wait` to it.
   for (const j of changed) store.log({ kind: "returned", job: j.id, agent: j.agent, worker: j.worker, account: j.account?.label || "", text: j.summary + (j.commit ? ` (commit ${j.commit.slice(0, 9)})` : "") });
   for (const { j, source } of signals) recordSignal(store.dir, jobFinishSignal(j, { source, runDir: jobDoneDir(j) }));
+  maybeFullSuite();
   checkStuck();
   fillSlots();
   return changed;
+}
+
+// ---------------------------------------------------------------- full-suite watchdog
+// Every FULL_SUITE_EVERY landings the project's whole suite runs once, in a
+// detached `fullsuite` process — the same shape as spawnSelfMerge: sweep only
+// does the cheap checks and spawns, the suite itself is never awaited here
+// and never runs under the merge lock. fullsuite.json in her state dir is the
+// small marker: `at` is the mergedAt watermark already handed to the
+// watchdog, `pid` the running check's. A sweep spawns only when a merged job
+// is newer than `at` and no check is alive; the child recounts, advances `at`
+// before running (a crash can't recount the same landings) and claims
+// fullsuite.lock so two sweeps can't start two suites.
+const fullSuiteMarkerFile = () => path.join(store.dir, "fullsuite.json");
+const fullSuiteLockFile = () => path.join(store.dir, "fullsuite.lock");
+// runSuite's own timeout is 45 min per command; past this a lock is stale.
+const FULL_SUITE_STALE_MS = 90 * 60e3;
+
+const readFullSuiteMarker = () => {
+  try { const m = JSON.parse(fs.readFileSync(fullSuiteMarkerFile(), "utf8")); return m && typeof m === "object" ? m : {}; } catch { return {}; }
+};
+
+// Merged jobs newer than the marker, oldest first (culprit() bisects in that
+// order). mergedAt is the landing time constance-landing stamps.
+const fullSuiteLandings = (at) => store.read().jobs
+  .filter((j) => j.status === "merged" && (j.mergedAt || 0) > at)
+  .map((j) => ({ jobId: j.id, mergeCommit: j.mergeCommit || j.commit || "", dir: j.dir || "", mergedAt: j.mergedAt || 0 }))
+  .sort((a, b) => a.mergedAt - b.mergedAt);
+
+function maybeFullSuite() {
+  try {
+    const m = readFullSuiteMarker();
+    if (alive(m.pid, "fullsuite")) return;
+    if (!fullSuiteLandings(Number(m.at) || 0).length) return;
+    let fd = null;
+    try { fd = fs.openSync(path.join(store.dir, "fullsuite.log"), "a"); } catch {}
+    try {
+      const child = spawn(process.execPath, [SELF, "fullsuite"], { detached: true, stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"], env: ENV });
+      child.unref();
+      // Record the pid at once so the next sweep doesn't spawn a twin while
+      // the child is still starting; `at` stays put — the child advances it.
+      writeAtomic(fullSuiteMarkerFile(), `${JSON.stringify({ at: Number(m.at) || 0, pid: child.pid })}\n`);
+    } finally { if (fd !== null) try { fs.closeSync(fd); } catch {} }
+  } catch (e) {
+    store.log({ kind: "note", text: `full-suite check could not start: ${e.message}` });
+  }
+}
+
+// The detached half: `node constance.mjs fullsuite`. Claims fullsuite.lock
+// exclusively (a fresh lock means a check is already running; a stale one is
+// taken over), recounts the landings newer than the marker, advances the
+// marker, then hands runFullSuiteDue the sandboxed suite — runSuite's
+// default launch is suiteLaunch (no network, no bus, fake HOME).
+async function fullSuiteRun() {
+  const lock = fullSuiteLockFile();
+  const claim = () => {
+    const take = () => { const fd = fs.openSync(lock, "wx"); fs.writeSync(fd, String(process.pid)); fs.closeSync(fd); };
+    try { take(); return true; }
+    catch {
+      let age = Infinity;
+      try { age = Date.now() - fs.statSync(lock).mtimeMs; } catch {}
+      if (age < FULL_SUITE_STALE_MS) return false;
+      try { fs.unlinkSync(lock); take(); return true; } catch { return false; }
+    }
+  };
+  if (!claim()) return out("a full-suite check is already running");
+  try {
+    const at = Number(readFullSuiteMarker().at) || 0;
+    const landings = fullSuiteLandings(at);
+    if (!landings.length) return out("no new landings");
+    // Advance the marker before anything else can fail: these landings are
+    // handed off now, so a crash or a skip below can't recount them next sweep.
+    writeAtomic(fullSuiteMarkerFile(), `${JSON.stringify({ at: landings[landings.length - 1].mergedAt, pid: process.pid })}\n`);
+    const repo = [...landings].reverse().find((l) => l.dir)?.dir || store.read().goal?.dir || "";
+    if (!repo) {
+      store.log({ kind: "note", text: "Full-suite check skipped: the recent landings have no project dir." });
+      return out("no project dir");
+    }
+    const commands = testCommands(repo);
+    if (!commands.length) {
+      // Landings on a repo with no test command don't count toward the
+      // cadence — there is no suite to run.
+      store.log({ kind: "note", text: `Full-suite check skipped: ${repo} has no test command.` });
+      return out("no test command");
+    }
+    let r = null;
+    try {
+      r = await runFullSuiteDue({
+        stateDir: store.dir,
+        landedSinceLastRun: landings.length,
+        runFullSuite: () => runSuite(repo, { commands, env: ENV }),
+        landings: landings.map(({ jobId, mergeCommit }) => ({ jobId, mergeCommit })),
+      });
+    } catch (e) {
+      store.log({ kind: "note", text: `Full-suite check failed: ${e.message}` });
+    }
+    if (r && r.ok === false) store.log({ kind: "note", text: `Full suite red: ${r.log || r.error || "see landsuite.json"}` });
+    else if (r) store.log({ kind: "note", text: "Full suite green." });
+    out(r ? JSON.stringify(r) : "not due");
+  } finally {
+    try { fs.unlinkSync(lock); } catch {}
+  }
 }
 
 // A finished kilo job's own --format json stream is its log: kiloPaidVerdict
@@ -699,9 +803,11 @@ const cmd = process.argv[2];
 if (process.argv[1] === SELF) {
   // A closed pipe (e.g. `status | head -1`) must end quietly, not with an 'write EPIPE' stack trace.
   for (const s of [process.stdout, process.stderr]) s.on("error", (e) => { if (e?.code === "EPIPE") process.exit(0); throw e; });
-  // The command table lives in constance-commands.mjs; the driver's internals
-  // (the ones only this file has) are handed to it as handlers.
-  await dispatch(cmd, {
+  // Internal: the detached half of the every-10-landings full-suite check
+  // (spawned by maybeFullSuite). The command table lives in
+  // constance-commands.mjs, which doesn't know it, so it is intercepted here.
+  if (cmd === "fullsuite") await fullSuiteRun();
+  else await dispatch(cmd, {
     start: startGoal, drive, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
     goals: goalsCmd, handoff: handoffCmd, batchreview: batchReviewCmd, recover,
