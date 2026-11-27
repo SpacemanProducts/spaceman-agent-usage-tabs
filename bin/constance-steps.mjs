@@ -13,9 +13,12 @@
 //   { action: "done", why }                nothing open (or practice/owner ends it)
 //   { action: "review", jobs: [ids] }      a review batch is due
 //   { action: "wait", why }                jobs are in flight; no brain session
-//   { action: "plan" }                     open items and nothing in flight
+//   { action: "plan" }                     open items, nothing in flight — or a
+//                                          free slot while jobs still run
 // A step started when the last clean step moved nothing (same progress mark)
 // carries `nudge: true`; past MAX_NUDGES of those the goal ends, as before.
+
+import { shouldPlan } from "./constance-slots.mjs";
 
 export const MAX_NUDGES = 3;
 export const REVIEW_BATCH = 3;              // this many waiting reviews start a batch at once
@@ -35,8 +38,11 @@ export function progressMark({ jobs = [], items = [] }) {
 // or self-merged jobs ready for her review, each with finishedAt. lastMark is
 // the mark when the last cleanly ended step started (null when there is none).
 // lastUnclean: the last step was cut off (a crash, restart, limit pause or failed run).
+// freeSlots/readyTasks/planning feed shouldPlan(): with jobs in flight a free
+// session slot, a queue under READY_MAX and open items mean a plan step, not a wait.
 export function nextStep({ openItems = [], inFlight = [], reviewable = [], practice = false, needsOwner = false, stepsDone = 0,
-  nudges = 0, lastMark = null, mark = null, lastUnclean = false, now = Date.now(), batch = REVIEW_BATCH, waitMs = REVIEW_WAIT_MS } = {}) {
+  nudges = 0, lastMark = null, mark = null, lastUnclean = false, now = Date.now(), batch = REVIEW_BATCH, waitMs = REVIEW_WAIT_MS,
+  freeSlots = 0, readyTasks = 0, planning = false } = {}) {
   // Practice is one dry-run planning step, and an owner flag ends the goal after the step that raised it.
   if (stepsDone > 0 && (practice || needsOwner)) return { action: "done", why: practice ? "practice run" : "needs the owner" };
   if (!openItems.length && !inFlight.length && !reviewable.length) return stepsDone > 0 ? { action: "done", why: "nothing open" } : { action: "plan" };
@@ -54,7 +60,17 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
   // a planning step now, not after the running jobs come back. (A clean planning
   // step may hold an item back on purpose, so that waits.)
   if (lastUnclean && openItems.some((i) => i.state === "todo" && !(i.jobs || []).length)) return { action: "plan" };
-  if (inFlight.length) return { action: "wait", why: `${inFlight.length} job${inFlight.length === 1 ? "" : "s"} in flight` };
+  if (inFlight.length) {
+    // Jobs in flight don't idle a free agent slot: shouldPlan() (constance-slots.mjs)
+    // plans while a session slot is free, the ready queue is under READY_MAX and
+    // items are still open. A due review batch above still wins over plan, and a
+    // stalled plan keeps the same nudge cap as any other step.
+    if (shouldPlan({ freeSlots, readyTasks, openItems, planning })) {
+      if (stalled && nudges >= MAX_NUDGES) return { action: "done", why: "no progress after the nudges" };
+      return { action: "plan", ...nudge };
+    }
+    return { action: "wait", why: `${inFlight.length} job${inFlight.length === 1 ? "" : "s"} in flight` };
+  }
   // An item held up by a merge conflict is the owner's to untangle: another
   // planning session can't fix it, so when only those are left the goal ends
   // (afterGoal() reports the conflict to the owner).
