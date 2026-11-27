@@ -1,0 +1,202 @@
+// constance-ctx.mjs — the shared state and small helpers every constance.mjs
+// module needs: her store, the argv/stdout helpers, settings and agent data,
+// the brain/pacing helpers and the job-file helpers. Modules import this
+// file, never constance.mjs itself (that would be an import cycle).
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { judgeAll, LAUNCH } from "./constance-agents.mjs";
+import { copyLimit } from "./constance-ramp.mjs";
+import { pace } from "./constance-pace.mjs";
+import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
+import { bwrapWorks, sandboxProblem } from "./constance-sandbox.mjs";
+import { OPUS } from "./constance-takeover.mjs";
+import { openStore, doneFile } from "./constance-jobs.mjs";
+import { planSpare } from "./constance-spare.mjs";
+import { openItems as openBacklog } from "./constance-backlog.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// SELF is constance.mjs's own path (this file sits next to it in bin/): the
+// driver, watcher and self-merge children are all `node <SELF> <command>`.
+export const SELF = path.join(HERE, "constance.mjs");
+export { HERE };
+export const ENV = { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH || ""}` };
+const base = openStore();
+export const STATE = path.dirname(base.dir);   // <state>/omarchy/agent-usage-tabs
+// jobs.json is hand-editable state: a null job entry or a goal/guards value that
+// isn't an object would crash readers and writers alike. Every read and update
+// sees only well-shaped entries — bad ones are skipped, never wiped by a crash.
+const cleanState = (s) => {
+  if (s && typeof s === "object") {
+    s.jobs = (Array.isArray(s.jobs) ? s.jobs : []).filter((j) => j && typeof j === "object");
+    if (!s.goal || typeof s.goal !== "object" || Array.isArray(s.goal)) s.goal = null;
+    if (!s.guards || typeof s.guards !== "object") s.guards = {};
+  }
+  return s;
+};
+export const store = { ...base, read: () => cleanState(base.read()), update: (fn) => base.update((s) => fn(cleanState(s))) };
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function arg(name, fallback = "") { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] ?? fallback : fallback; }
+export function out(x) { process.stdout.write(typeof x === "string" ? x + "\n" : JSON.stringify(x, null, 2) + "\n"); }
+export function fail(msg) { process.stderr.write(msg + "\n"); process.exit(1); }
+
+// Small state files are rewritten through a temp file in the same folder + rename, so a
+// concurrent reader never sees a torn file; the temp is removed if the rename fails.
+export function writeAtomic(file, data) {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data);
+  try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
+}
+
+// A pid is ours only if it is alive and its command line still names what we started.
+export function alive(pid, needle = "") {
+  if (!(pid > 0)) return false;
+  try { process.kill(pid, 0); } catch { return false; }
+  if (!needle) return true;
+  try { return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(needle); } catch { return false; }
+}
+export const claudeOf = (d) => (d.agents || []).find((a) => a.id === "claude");   // takeover always runs Claude
+export function killGroup(pid, sig = "SIGTERM") { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} } }
+// The CLI a job's process runs: its agent's, or Claude Code's once Opus took it over.
+export const cliOf = (j) => (j.handedFrom ? OPUS.cli : LAUNCH[j.agent]?.cli || "");
+
+// data.json is collector output but still just a file on disk: a payload that
+// isn't an object, or an agents list holding non-object entries, reads as no
+// data rather than crashing every command that uses it.
+export function readData() {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(STATE, "data.json"), "utf8"));
+    if (!d || typeof d !== "object" || Array.isArray(d)) return { agents: [] };
+    return { ...d, agents: (Array.isArray(d.agents) ? d.agents : []).filter((a) => a && typeof a === "object" && !Array.isArray(a)) };
+  } catch { return { agents: [] }; }
+}
+// Fresh numbers before a handoff: run the collector when data.json is over 5 minutes old (same sound
+// settings as the panel's own runs).
+export function freshData() {
+  let d = readData();
+  if (Date.now() - (Number(d.generatedAt) || 0) > 5 * 60e3) {
+    let vol = 60; try { const s = JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")); vol = s.resetSound === false ? 0 : Number(s.resetVolume ?? 60); } catch {}
+    spawnSync("node", [path.join(HERE, "collect.mjs"), "--notify", "95", "--volume", String(vol)], { env: ENV, stdio: "ignore", timeout: 120e3 });
+    d = readData();
+  }
+  return d;
+}
+// Her planning brain (constance-brain.mjs): Claude Code by default, or another
+// agent's CLI when the owner picked it and it passed its opt-ins. brainOf()/paceNow()
+// hand pace() the brain's own limits — for agy that's only the quota pool her chosen model
+// burns, renamed to plain Session/Weekly so the pacing windows line up with Claude's.
+export const brainNow = () => pickBrain(readSettings());
+export const agentOf = (d, id) => (d.agents || []).find((a) => a.id === id);
+export const capId = (id) => String(id || "").replace(/^./, (c) => c.toUpperCase());
+// Any non-Claude brain burns its own agent's top model; Claude keeps her goal model.
+export const brainTop = (d, b) => (b.id === "claude" ? null : topModel(agentOf(d, b.id), readSettings()));
+export const brainName = (d, b) => (b && b.id !== "claude" ? (agentOf(d, b.id)?.name || capId(b.id)) : "Claude");
+export const brainCli = (id) => (BRAINS[id]?.cli || "claude");
+// The model one brain run spawns with: a non-Claude brain's picked model id, else her Claude model.
+export function brainModel(d, b) {
+  if (b.id !== "claude") return brainTop(d, b)?.id || "";
+  return store.read().goal?.model || "opus";
+}
+export function brainOf(d) { const b = brainNow(); return brainLimits(d, b.id, brainTop(d, b)); }
+export function paceNow(d) {
+  const b = brainNow();
+  return pace(brainLimits(d, b.id, brainTop(d, b)), Date.now(), undefined, { name: brainName(d, b) });
+}
+
+// Agents the owner lets reach the desktop keyring from inside the sandbox
+// (settings.json constanceKeyringAgents; none by default — see constance-sandbox.mjs).
+export function keyringAgents() {
+  try { const v = JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")).constanceKeyringAgents; return Array.isArray(v) ? v.map(String) : []; }
+  catch { return []; }
+}
+// Why an agent can't run sandboxed right now ("" when it can): judge() refuses it otherwise.
+export function boxProblem(id) {
+  if (!LAUNCH[id]) return "";
+  if (!bwrapWorks()) return "bubblewrap (bwrap) is missing or can't run here";
+  return sandboxProblem(id, keyringAgents());
+}
+export const judged = (d) => {
+  const list = judgeAll(d, Date.now(), { sandbox: boxProblem });
+  // While a non-Claude agent is her brain it never doubles as a worker.
+  const brainId = brainNow().id;
+  if (brainId !== "claude")
+    for (const a of list) if (a.id === brainId) { a.available = false; a.reason = "it is her brain right now"; }
+  return list;
+};
+
+// Practice mode (the panel's switch, on by default for now): a dry run. She still plans the goal and
+// picks agents, but delegate() only writes each handoff's agent, reason and full prompt into the log —
+// nothing launches and nothing changes. Missing settings.json means practice is on.
+export function readSettings() {
+  try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")) || {}; } catch { return {}; }
+}
+export const limitOf = (agent) => copyLimit(agent, readSettings());
+export function practiceMode() {
+  try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")).constancePractice !== false; }
+  catch { return true; }
+}
+
+// The folder the agent actually worked in: a copy job's worktree, or the repo
+// itself for ordinary jobs. j.dir stays the project repo so conflicts, the
+// queue and reviews all talk about one place.
+export const runDir = (j) => j.worktree || j.dir;
+
+// Where a job's done file is read from: a copy's worktree, or the job's own
+// sandbox tmp for a job that works in the project folder itself (inside the
+// sandbox that tmp is /tmp — see handOut; a done file inside the project would
+// count as a plugin change and reload the owner's shell).
+// Jobs handed out since 1.50.2 (doneInTmp) write their done file in their own
+// sandbox tmp, copies too: a worker can't write .constance/ anywhere. Older
+// copies still running wrote theirs in the worktree.
+export const jobDoneDir = (j) => (j.doneInTmp ? j.tmp : j.worktree || j.tmp) || runDir(j);
+export const jobDoneFile = (j) => doneFile(jobDoneDir(j), j.id);
+
+// A job's sandbox /tmp is only ever the folder handOut made for it; it goes when the job ends.
+export function dropJobTmp(j) {
+  const t = String(j.tmp || "");
+  if (t.startsWith(path.join(os.tmpdir(), "constance-job-"))) { try { fs.rmSync(t, { recursive: true, force: true }); } catch {} }
+}
+
+// The last `n` bytes of a file as text ("" when unreadable) — a job log can be
+// megabytes, but only its tail can say the run finished.
+export function tailFile(f, n = 8192) {
+  try {
+    const fd = fs.openSync(f, "r");
+    try {
+      const size = fs.fstatSync(fd).size, len = Math.min(n, size), buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      return buf.toString("utf8");
+    } finally { fs.closeSync(fd); }
+  } catch { return ""; }
+}
+
+// A self-merged job is already in the repo: wherever an accepted job counts
+// (checklist ticks, goal history, the goal-end checks) a merged one counts the
+// same — her later review only confirms it or reverts it.
+export const asAccepted = (jobs) => jobs.map((j) => (j.status === "merged" ? { ...j, status: "accepted" } : j));
+
+// Copies of one agent that still hold their slot: held (waiting for room on the
+// machine), waiting/running, finished and awaiting review (the branch isn't
+// merged yet), merged and awaiting its background review, or conflicted (left
+// for the owner). Accepted, sent-back and stopped jobs free their number.
+export function copySlots(s, agent, dir) {
+  return s.jobs.filter((j) => j.agent === agent && j.dir === dir && j.copy && ["held", "waiting", "running", "finished", "merged", "conflict"].includes(j.status));
+}
+
+// Goal history: goal records only — the end-of-goal ratio report shares the
+// file, marked by `kind`.
+export const historyFile = () => path.join(store.dir, "history.jsonl");
+export function readHistory() {
+  try { return fs.readFileSync(historyFile(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r && typeof r === "object" && !r.kind); } catch { return []; }
+}
+
+// Limits per agent for the spare-room planner: the agent's own meters, else its first account's.
+export const limitsOf = (a) => ((a.limits || []).length ? a.limits : (a.accounts || []).find((x) => (x.limits || []).length)?.limits || []);
+export function sparePlan(dir, d = freshData()) {
+  const available = judged(d).filter((a) => a.available).map((a) => a.id);
+  return planSpare({ agents: (d.agents || []).map((a) => ({ id: a.id, limits: limitsOf(a) })), available,
+    backlog: dir ? openBacklog(dir) : [], settings: readSettings() });
+}
