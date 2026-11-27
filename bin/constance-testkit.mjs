@@ -32,6 +32,16 @@ export function makeWorld(prefix) {
   }
   if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   if (!path.isAbsolute(root)) throw new Error(`test scratch root is not absolute: ${root}`);
+  // A root under /tmp is invisible inside worker sandboxes: each worker's /tmp is
+  // its own job tmp, so a world rooted there can never launch a sandboxed job and
+  // the e2e tests fail later with "the agent exited without writing its done
+  // file". Fail fast with the real cause instead. The fake HOME (a mktemp dir
+  // under /tmp) makes its own .cache land there too — same trap.
+  const isUnder = (p, base) => { const rel = path.relative(base, p); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
+  const homeCache = path.join(os.homedir(), ".cache");
+  if (isUnder(root, os.tmpdir()) || (isUnder(homeCache, "/tmp") && isUnder(root, homeCache))) {
+    throw new Error(`scratch root ${root} is invisible inside worker sandboxes; run with a writable /var/tmp`);
+  }
   // A worker's sandbox mounts a tmpfs at /run/user/<uid>; bwrap can only mount
   // onto a path that exists, and inside the suite box /run is a fresh tmpfs
   // where it doesn't. Make it when /run is writable (the suite box); on a real
