@@ -10,7 +10,11 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
 import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
-import { handoffPrompt, doneFile, conflicts } from "./constance-jobs.mjs";
+import { handoffPrompt, doneFile, conflicts, stateDir } from "./constance-jobs.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir } from "./constance-instances.mjs";
+import { POOL_FILE } from "./constance-pool.mjs";
+import { withLock } from "./constance-mergelock.mjs";
+import { holdsSession } from "./constance-slots.mjs";
 import { readProjectRules, rulesBlock, guardrailBlock } from "./constance-lessons.mjs";
 import { fileCap, snapshot as guardSnapshot } from "./constance-guard.mjs";
 import { scanTasks, waitNotes, finishTask, expireTasks, pendingTasks, queueView, addTask } from "./constance-queue.mjs";
@@ -111,7 +115,7 @@ export function fillSlots() {
     const agents = {};
     let slots = 0;
     for (const agent of Object.keys(PUBLISHED_MAX)) {
-      const free = Math.max(0, limitOf(agent) - copySlots(s, agent, dir).length);
+      const free = Math.max(0, limitOf(agent) - copySlotsEverywhere(s, agent, dir).length);
       agents[agent] = free;
       slots += free;
     }
@@ -120,7 +124,7 @@ export function fillSlots() {
     // copy number, so copySlots is always empty for it), or the scan would
     // call it unavailable and it would never go out.
     for (const t of pendingTasks(dir, store.dir, g.id)) {
-      if (t.agent && !Object.hasOwn(agents, t.agent)) agents[t.agent] = Math.max(1, limitOf(t.agent) - copySlots(s, t.agent, dir).length);
+      if (t.agent && !Object.hasOwn(agents, t.agent)) agents[t.agent] = Math.max(1, limitOf(t.agent) - copySlotsEverywhere(s, t.agent, dir).length);
     }
     let handed = 0;
     const scan = scanTasks(dir, { busyFiles, limit: slots, goal: g.id, agents, copyAgents: Object.keys(PUBLISHED_MAX).filter((a) => agents[a] > 0) }, store.dir);
@@ -200,8 +204,47 @@ export function refillQueue(dir, { freeSlots, busyFiles, goal }) {
   } catch {}
 }
 
+// Copy slots across every Constance instance (A/B/C share one plugin but keep
+// separate state dirs). This store's jobs come from copySlots; each sibling
+// instance's jobs.json is read read-only — a missing dir is skipped, never
+// created — and a job counts under the same rule copySlots applies (same
+// agent, same repo dir, a copy number, and a live session or parked 'held').
+// Sibling rows are raw jobs.json entries, so holdsSession is re-checked here.
+function siblingStateDirs() {
+  let base;
+  try { base = stateDir(); } catch { return []; }
+  return INSTANCES.map((id) => instStateDir(id, base)).filter((d) => d !== store.dir);
+}
+export function copySlotsEverywhere(s, agent, dir) {
+  const own = copySlots(s, agent, dir);
+  const extra = [];
+  for (const sd of siblingStateDirs()) {
+    let d;
+    try { d = JSON.parse(fs.readFileSync(path.join(sd, "jobs.json"), "utf8")); } catch { continue; }
+    for (const j of Array.isArray(d?.jobs) ? d.jobs : []) {
+      if (j && typeof j === "object" && j.agent === agent && j.dir === dir && j.copy && (holdsSession(j) || j.status === "held")) extra.push(j);
+    }
+  }
+  return own.concat(extra);
+}
+// True when at least one sibling instance has a state dir on disk — only then
+// can another Constance be mid-decision, so only then is the pool lock taken
+// (and the shared dir created). A single instance keeps the old behavior
+// exactly: no lock file, no shared dir.
+function poolLockNeeded() {
+  return siblingStateDirs().some((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
+}
+// The count-and-launch decision for copy slots runs inside the pool's lock
+// file (the same one constance-pool locks on, in the instances' shared dir),
+// so two instances can't both take the last slot.
+function withPoolLock(fn) {
+  const shared = sharedDir(stateDir());
+  try { fs.mkdirSync(shared, { recursive: true }); } catch {}
+  return withLock(path.join(shared, `${POOL_FILE}.lock`), fn);
+}
+
 export function claimCopy(s, agent, dir, limit, prefer = 0) {
-  const used = new Set(copySlots(s, agent, dir).map((j) => j.copy));
+  const used = new Set(copySlotsEverywhere(s, agent, dir).map((j) => j.copy));
   if (prefer > 0 && prefer <= limit && !used.has(prefer)) return prefer;
   for (let i = 1; i <= limit; i++) if (!used.has(i)) return i;
   return 0;
@@ -254,13 +297,14 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
   const extra = rulesBlock(readProjectRules(dir)) + "\n" + guardrailBlock(files);
   const limit = limitOf(agent);
   const machine = readMachine();
-  const job = store.update((s) => {
+  const copyJob = limit > 1 && files.length > 0 && !practice;
+  const decide = () => store.update((s) => {
     const busy = conflicts(s.jobs, dir, files);
     if (busy.length) return { busy };
-    const useCopy = limit > 1 && files.length > 0 && !practice;
+    const useCopy = copyJob;
     let copy = 0, worker = "", room = { ok: true, reason: "" };
     if (useCopy) {
-      const slots = copySlots(s, agent, dir);
+      const slots = copySlotsEverywhere(s, agent, dir);
       if (slots.length >= limit) return { cap: limit };
       copy = claimCopy(s, agent, dir, limit, preferCopy);
       if (!copy) return { cap: limit };
@@ -297,6 +341,17 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
     s.jobs.push(j);
     return j;
   });
+  // The copy count spans every instance's jobs.json, so the whole
+  // count-and-launch decision runs under the pool lock whenever a sibling
+  // instance exists — two instances can't both take the last slot. With no
+  // siblings (or a non-copy job) it runs exactly as before, unlocked.
+  let job;
+  try {
+    job = copyJob && poolLockNeeded() ? withPoolLock(decide) : decide();
+  } catch (e) {
+    if (/still running/.test(e.message)) throw new Error("another Constance instance is handing out a copy right now; try again in a moment");
+    throw e;
+  }
   if (job.busy) throw new Error(`Those files overlap job ${job.busy.map((b) => `${b.id} (${b.agent}: ${b.files.join(", ")})`).join("; ")}. Wait for it, or split the work differently.`);
   if (job.cap) throw new Error(`${agent} already has ${job.cap} copies running or held (the limit is ${job.cap}). Wait for one to be reviewed, or hand the task to another agent.`);
   const who = (job.worker || verdict.name) + (verdict.account ? ` (${verdict.account})` : "");
