@@ -276,9 +276,17 @@ you give her a goal.
   affected tests run sandboxed outside the merge lock, then the branch rebases and merges `--no-ff` under it. On by default; set
   `"constanceAutoLand": false` in `settings.json` to keep the old whole-suite self-merge. The watchdog that runs the full suite every
   10 landings and reverts the merge that broke it is built but nothing calls it yet. *Groundwork, not yet live.*
-- **Parallel Constances:** up to three Constances — A, B and C — can run side by side on the same install. Each keeps its own
-  history, job numbers come from one shared counter so branches never collide, and a repository is claimed by only one of them at a
-  time. Their Devin copies draw from one shared pool of at most 10 sessions across all three.
+- **Parallel Constances:** up to three Constances — A, B and C — can run side by side on one install. Each is launched with
+  `CONSTANCE_INSTANCE=A|B|C` and keeps its own history in its own state folder (`constance-ctx.mjs`). B and C mint job numbers,
+  branches and worktrees through one shared counter with an instance prefix, so they never collide with A or each other
+  (`constance-instances.mjs`, wired in `constance-handouts.mjs`); A keeps its own numbering. Copy slots are counted across all
+  three per project — a sibling's live copies come out of the same per-agent limit, read read-only from its `jobs.json`, and when
+  a sibling state folder exists the count-and-launch decision runs under a shared lock (`copySlotsEverywhere`/`withPoolLock` in
+  `constance-handouts.mjs`). Near the shared Claude Session limit, B and C stop planning earlier than A (75% and 80% vs 90%),
+  and a plan step waits when the next free Devin slot belongs to a sibling (`poolPlanGate` in `constance-driverloop.mjs`).
+  *Groundwork, not yet live:* nothing claims a whole repository for one instance, the pool's own session acquire/release and
+  memory gate have no callers, there is no launcher beyond the env var, and the per-instance overview rows are computed but no
+  panel shows them.
 - **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
   agent — Devin's ceiling is 10, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
