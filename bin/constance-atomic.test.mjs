@@ -13,7 +13,19 @@ import { pathToFileURL } from "node:url";
 import { spawnSync, spawn } from "node:child_process";
 
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
-const SRC = fs.readFileSync(CLI, "utf8");
+// constance.mjs was split: writeAtomic() itself lives in constance-ctx.mjs and
+// the >4000-line trim rewrite in constance-statusview.mjs. The source checks
+// below therefore read constance.mjs plus every bin/constance-*.mjs module
+// that uses writeAtomic, so the same guarantees hold wherever the code lives.
+// (Modules with their own unrelated temp+rename writes never touch writeAtomic
+// and stay out of this set, keeping the single-writeFileSync count meaningful.)
+const BIN = path.dirname(CLI);
+const SRC = [CLI, ...fs.readdirSync(BIN)
+  .filter((n) => /^constance-.*\.mjs$/.test(n) && !n.endsWith(".test.mjs"))
+  .map((n) => path.join(BIN, n))
+  .filter((f) => f !== CLI && fs.readFileSync(f, "utf8").includes("writeAtomic"))]
+  .map((f) => fs.readFileSync(f, "utf8"))
+  .join("\n");
 
 let root = "";
 for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
