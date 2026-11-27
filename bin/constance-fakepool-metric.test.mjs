@@ -3,8 +3,9 @@
 // constance-slotsampler (sample/append/read/intervals) and then scored by
 // constance-devinmetric. Asserts the Devin metric — share of active time all
 // 10 copy slots were filled — is >= 80%, that running never exceeds 10, that
-// no two running jobs share a file, that no two jobs share a worktree, and
-// that a single-instance run still finishes every job. All state is mktemp.
+// no two running jobs share a file or a branch, that each of A, B and C ran
+// jobs, that a legacy single-Constance state dir still loads, and that a
+// single-instance run still finishes every job. All state is mktemp.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -15,6 +16,9 @@ import { landDecision } from "./constance-autoland.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
 import { sample as slotSample, append as slotAppend, read as slotRead, intervals } from "./constance-slotsampler.mjs";
 import { sample as metricSample, addSample, readSamples, summarize, TARGET } from "./constance-devinmetric.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor } from "./constance-instances.mjs";
+import { openStore } from "./constance-jobs.mjs";
+import { readGoalQueue } from "./constance-goalqueue.mjs";
 
 const mkTmp = () => {
   for (const base of ["/var/tmp", os.tmpdir()]) {
@@ -31,6 +35,35 @@ const REVIEW_TICKS = 2;
 const MAX_TICKS = 400;
 const START = 1_700_000_000_000;
 
+// A legacy single-Constance state dir: jobs.json and goal-queue.json carry no
+// instance field (as written before instances existed). The dir itself is
+// instance A's state dir, so everything in it is A's history.
+const base = path.join(tmp, "constance");
+const stateDirs = INSTANCES.map((id) => instStateDir(id, base));
+const instShared = sharedDir(base);
+fs.mkdirSync(base, { recursive: true });
+fs.writeFileSync(path.join(base, "jobs.json"), JSON.stringify({
+  goal: { text: "old goal", status: "done", dir: "/old/project", items: [] },
+  jobs: [
+    { id: 1, agent: "devin", status: "accepted", files: ["a.mjs"] },
+    { id: 368, agent: "devin", status: "accepted", files: ["b.mjs"] },
+  ],
+  next: 369,
+}));
+fs.writeFileSync(path.join(base, "goal-queue.json"), JSON.stringify({
+  goals: [{ id: "g1", text: "a queued goal", dir: "/old/project", addedAt: 1 }],
+  paused: "", ownerPaused: false, ownerPausedAt: 0,
+}));
+
+const legacyStore = openStore(base).read();
+assert.equal(legacyStore.next, 369, "legacy jobs.json loads with its next counter");
+assert.equal(legacyStore.jobs.length, 2, "legacy jobs.json loads its jobs");
+assert.equal(legacyStore.goal.text, "old goal", "legacy goal loads");
+const legacyQueue = readGoalQueue(base);
+assert.equal(legacyQueue.goals.length, 1, "legacy goal-queue.json loads its goals");
+assert.equal(instStateDir("A", base), base, "the legacy dir is instance A's state dir");
+assert.equal(nextJobId(instShared, stateDirs), 369, "the shared counter seeds from the legacy dir (instance A's history)");
+
 const task = (instance, instIdx, j) => {
   const n = instIdx * 20 + j;
   const id = `${instance}-${j + 1}`;
@@ -42,6 +75,7 @@ const task = (instance, instIdx, j) => {
     report: `fake report ${id}`,
     files: [`src/${instance}/job-${j + 1}.mjs`, `shared-${n % 32}.mjs`],
     worktree: `/fake/wt/${instance}/job-${j + 1}`,
+    branch: branchFor(instance, id),
     ticks: 2 + ((n * 7 + instIdx) % 6),
     guardClean: n % 9 !== 4,
     diffInsideFiles: n % 9 !== 7,
@@ -137,8 +171,10 @@ function runPool(instances, shared, onTick) {
     maxRunning = Math.max(maxRunning, running.length);
     for (let a = 0; a < running.length; a++) {
       for (let b = a + 1; b < running.length; b++) {
-        const sharedFile = running[a].files.find((f) => running[b].files.includes(f));
-        assert.equal(sharedFile, undefined, `tick ${ticks}: ${running[a].id} and ${running[b].id} share ${sharedFile}`);
+        const x = running[a], y = running[b];
+        const sharedFile = x.files.find((f) => y.files.includes(f));
+        assert.equal(sharedFile, undefined, `tick ${ticks}: ${x.id} and ${y.id} share ${sharedFile}`);
+        assert.notEqual(x.branch, y.branch, `tick ${ticks}: ${x.id} and ${y.id} share branch ${x.branch}`);
       }
     }
     if (onTick) {
@@ -188,8 +224,16 @@ try {
   assert.equal(new Set(wts).size, wts.length, "two jobs share a worktree path");
   assert.equal(run.outcomes.size, 60, "every fake job reached an outcome");
   assert.equal(run.maxRunning, MAX_COPIES, "the shared pool actually filled to its cap");
+  const ranByInstance = Object.fromEntries(big.map((i) => [i.name, i.jobs.length]));
+  for (const name of ["A", "B", "C"]) {
+    assert.ok(ranByInstance[name] >= 1, `instance ${name} ran no jobs (per-instance counts ${JSON.stringify(ranByInstance)})`);
+  }
 
-  const spans = intervals(slotRead(slotDir));
+  const records = slotRead(slotDir);
+  for (const r of records) {
+    assert.ok(r.running <= MAX_COPIES, `slot sample at ${r.t} shows ${r.running} running over ${MAX_COPIES}`);
+  }
+  const spans = intervals(records);
   assert.ok(spans.length > 10, `expected many slot intervals, got ${spans.length}`);
   for (const sp of spans) {
     if (!sp.record) continue; // gap spans carry no state; none expected at 1 s ticks
