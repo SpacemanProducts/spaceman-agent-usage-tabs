@@ -9,9 +9,9 @@
 // owner's own run: logged and left alone.
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
 import { doneFile } from "./constance-jobs.mjs";
 import { LAUNCH } from "./constance-agents.mjs";
+import { safeGit } from "./constance-git.mjs";
 
 export function notifyFile(dir) {
   return path.join(dir, "notify.jsonl");
@@ -121,9 +121,9 @@ export function matchJob(text, jobs) {
 export function inspectJobDir(dir, id) {
   if (!dir) return "no run dir";
   const parts = [fs.existsSync(doneFile(dir, id)) ? "done file present" : "no done file yet"];
-  const log = spawnSync("git", ["-C", dir, "log", "--oneline", "-3"], { encoding: "utf8", timeout: 5000 });
+  const log = safeGit(dir, ["log", "--oneline", "-3"], { timeout: 5000 });
   if (log.status === 0 && log.stdout.trim()) parts.push("git log: " + log.stdout.trim().split("\n").join(" | "));
-  const st = spawnSync("git", ["-C", dir, "status", "--porcelain"], { encoding: "utf8", timeout: 5000 });
+  const st = safeGit(dir, ["status", "--porcelain"], { timeout: 5000 });
   if (st.status === 0) {
     const lines = st.stdout.split("\n").filter(Boolean);
     parts.push(lines.length ? `uncommitted: ${lines.slice(0, 4).join(", ")}` : "worktree clean");
