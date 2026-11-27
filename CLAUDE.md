@@ -282,6 +282,17 @@ keeps the developer in flow:
   Caution: the `claude` profile binds `~/.claude` and `~/.claude.json` writable inside the sandbox, so a
   sandboxed Opus can change Claude Code's own settings/hooks, which the owner's unsandboxed Claude Code
   later runs (open question, 2026-11-26).
+  Since 1.58.0: auto-land is the default landing path (`constanceAutoLand`, on unless settings turn it
+  off): a clean copy lands through `runLanding` in `bin/constance-autolandrun.mjs` — rebase, only the
+  affected .test.mjs files its diff can reach, then the merge — instead of the whole-suite self-merge.
+  Instances A, B and C share Devin's 10 sessions: `bin/constance-instances.mjs` gives each its own
+  state dir, branches and worktrees over one shared job counter, `copySlotsEverywhere()` counts every
+  instance's live and held copies against one limit, and the count-and-launch decision takes the shared
+  pool lock (`bin/constance-pool.mjs`) only when a sibling state dir exists. `decideStep` also gates a
+  plan step on the pool: near the shared Claude limit later letters stop planning first, and the next
+  free Devin slot goes to the instance with the most room. The ready queue runs deep: `scanTasks()`
+  walks past blocked tasks (each keeps a waitReason), `fillSlots()` hands every free slot a ready task
+  after each sweep, and the backlog refills it when it runs low.
 
 ## Working rules
 
