@@ -6,6 +6,7 @@
 // followUp turns last goal's fixes plus the old/new records into plain lines.
 import fs from "node:fs";
 import path from "node:path";
+import { compare as productivityCompare } from "./constance-productivity.mjs";
 
 const MAX_FIXES = 3;
 
@@ -71,7 +72,31 @@ function betterOf(record, compare, name) {
     const e = numEntry(c, n);
     return e ? e.better : null;
   };
-  return from(compare, name) || "up";
+  return from(compare, name) || metricDirection(name) || "up";
+}
+
+// Flat productivity records carry no `better` flag, so without this fallback
+// every metric would default to "up" and a rising jobsSentBack would read
+// "improved". The directions live in constance-productivity's METRICS table;
+// one probe compare() recovers them (a rising pair verdicts "better" for
+// higher-is-better metrics, "worse" for lower-is-better ones) so the table is
+// never duplicated here. Cached on first use.
+let metricDirs = null;
+function metricDirection(name) {
+  if (!metricDirs) {
+    metricDirs = new Map();
+    const probe = (v) => ({
+      goalId: "selfimprove-probe",
+      jobsPerHour: v, jobsSentBack: v, devinTokens: v,
+      leadChef: { perStep: v }, freeTokensPerPct: v, stuckFalseAlarms: v,
+    });
+    const metrics = productivityCompare(probe(2), [probe(1)]).metrics || {};
+    for (const [k, e] of Object.entries(metrics)) {
+      const d = e && e.verdict === "better" ? "up" : e && e.verdict === "worse" ? "down" : null;
+      if (d) metricDirs.set(normName(k), d);
+    }
+  }
+  return metricDirs.get(normName(name)) || null;
 }
 
 const fmtVal = (e) => (e && e.value !== null && e.value !== undefined ? `${e.value}${e.unit ? " " + e.unit : ""}` : "not available");
@@ -158,7 +183,7 @@ export function readImprove(dir, goalId) {
 // (or number names) when prevFixes is the saved { fixes, done } shape.
 function fixDone(f, topDone) {
   if (topDone) {
-    if (topDone.has(f.n) || topDone.has(f.number)) return true;
+    if (topDone.has(f.n) || topDone.has(f.number) || topDone.has(normName(f.number))) return true;
   }
   if (f.done === true || f.status === "done") return true;
   if (Array.isArray(f.doneIds) && f.doneIds.length) return true;
@@ -166,6 +191,10 @@ function fixDone(f, topDone) {
 }
 
 const normName = (s) => String(s ?? "").trim().toLowerCase();
+
+// Fix fields come from a free agent's report; keep each emitted line to one
+// physical line so a stray newline can't split a fix's status from its text.
+const oneLine = (v) => String(v ?? "").replace(/[\r\n]+/g, " ").trim();
 
 // Find a record's entry for a fix's number name: exact, then case-insensitive.
 function lookup(record, name) {
@@ -199,22 +228,23 @@ export function followUp(prevFixes, prevRecord, newRecord) {
   const lines = [];
   for (const f of fixes.slice(0, MAX_FIXES)) {
     if (!f || typeof f !== "object") continue;
-    const label = `Fix ${f.n ?? "?"} (${f.number || "?"})`;
+    const numName = oneLine(f.number);
+    const label = `Fix ${oneLine(f.n ?? "?") || "?"} (${numName || "?"})`;
     const status = fixDone(f, topDone) ? "done" : "not done";
-    const before = lookup(prevRecord, f.number);
-    const after = lookup(newRecord, f.number);
+    const before = lookup(prevRecord, numName);
+    const after = lookup(newRecord, numName);
     if (!before || !after || before.value === null || after.value === null) {
-      lines.push(`${label}: ${status}; ${f.number || "number"} not available.`);
+      lines.push(`${label}: ${status}; ${numName || "number"} not available.`);
       continue;
     }
-    const dir = betterOf(newRecord, prevRecord, f.number) || betterOf(prevRecord, null, f.number);
+    const dir = betterOf(newRecord, prevRecord, numName) || betterOf(prevRecord, null, numName);
     const delta = after.value - before.value;
     if (delta === 0) {
-      lines.push(`${label}: ${status}; ${f.number} unchanged at ${fmtVal(after)}.`);
+      lines.push(`${label}: ${status}; ${numName} unchanged at ${fmtVal(after)}.`);
     } else {
       const moved = dir === "down" ? delta < 0 : delta > 0;
       const how = moved ? "improved" : "got worse";
-      lines.push(`${label}: ${status}; ${f.number} ${fmtVal(before)} -> ${fmtVal(after)} (${how}).`);
+      lines.push(`${label}: ${status}; ${numName} ${fmtVal(before)} -> ${fmtVal(after)} (${how}).`);
     }
   }
   return lines;
