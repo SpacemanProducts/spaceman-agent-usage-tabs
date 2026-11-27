@@ -279,6 +279,9 @@ you give her a goal.
   agent — Devin's ceiling is 10, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
   *Groundwork, not yet live.*
+- **Ready queue:** a queued task that doesn't name an agent goes to the first copy agent with a free slot, so it doesn't wait
+  for a particular agent to finish. A task that has to wait — its files are busy, or its agent has no free slot — says why in
+  her log, once per reason, not on every sweep.
 
 Dark and light:
 
