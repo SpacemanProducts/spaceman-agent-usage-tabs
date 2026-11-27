@@ -76,8 +76,9 @@ function projectList(data, projectDir) {
 // on t.status/t.id.
 const isTask = (t) => t !== null && typeof t === "object";
 
-// Add a ready task for a project. agent is optional: empty means "whoever
-// finishes the current job". Returns the stored task.
+// Add a ready task for a project. agent is optional: empty means "any free
+// agent" — a copy agent when the caller reports free slots, else whoever
+// finishes the current job. Returns the stored task.
 export function addTask(projectDir, { task, files = [], agent = "", items = [], title = "", goal = "" }, dir = stateDir()) {
   const text = String(task || "").trim();
   if (!text) throw new Error("queue needs a task");
@@ -115,22 +116,78 @@ export function expireTasks(projectDir, goal, dir = stateDir()) {
   });
 }
 
-// Pending tasks that can start right now, oldest first: a task is skipped when
-// any of its files is in busyFiles or is already claimed by an earlier picked
-// task (two picked tasks never share a file). Tasks with no files are read-only
-// and always eligible. At most `limit` tasks.
-export function readyTasks(projectDir, { busyFiles = [], limit = Infinity, goal = undefined } = {}, dir = stateDir()) {
+// Scan the pending tasks oldest-first and split them into ready and waiting.
+// A task waits when any of its files is in busyFiles (the caller includes the
+// files of running AND unlanded jobs, so a finished-but-unmerged job still
+// blocks its files) or is already claimed by an earlier picked task, or — when
+// `agents` is given — when its agent has no free slot. An agent-less task goes
+// to any free `copyAgents` entry (in order) instead of waiting for the
+// finishing agent; the returned task gets `agent` set so the caller knows who
+// to hand it to (in memory only, never written back). Blocked tasks never
+// stall the ones behind them: the scan always continues, and every waiting
+// task carries `waitReason` for waitNotes(). `tasks` holds every scanned task,
+// ready or not. At most `limit` tasks are picked.
+export function scanTasks(projectDir, { busyFiles = [], limit = Infinity, goal = undefined, agents = undefined, copyAgents = undefined } = {}, dir = stateDir()) {
   const busy = new Set(busyFiles.filter(Boolean));
   const claimed = new Set();
-  const ready = [];
+  const ready = [], tasks = [];
+  // agents: { agentId: freeSlots }; an agent missing from it (or at 0) is
+  // unavailable. Slots are consumed as tasks are picked, so two picks never
+  // take the same free slot.
+  const track = agents && typeof agents === "object" ? { ...agents } : null;
+  const left = (a) => Math.max(0, Math.floor(Number(track?.[a])) || 0);
+  const copies = track ? (Array.isArray(copyAgents) ? copyAgents.filter(Boolean) : Object.keys(track)) : [];
   for (const t of pendingTasks(projectDir, dir, goal)) {
     if (ready.length >= limit) break;
+    tasks.push(t);
     const files = (t.files || []).filter(Boolean);
-    if (files.some((f) => busy.has(f) || claimed.has(f))) continue;
+    const clash = files.filter((f) => busy.has(f) || claimed.has(f));
+    if (clash.length) { t.waitReason = `files busy: ${clash.join(", ")}`; continue; }
+    if (track) {
+      if (t.agent) {
+        if (!Object.hasOwn(track, t.agent)) { t.waitReason = `${t.agent} is unavailable`; continue; }
+        if (!left(t.agent)) { t.waitReason = `${t.agent} has no free slot`; continue; }
+        track[t.agent] = left(t.agent) - 1;
+      } else {
+        const pick = copies.find((a) => left(a) > 0);
+        if (!pick) { t.waitReason = "no free copy agent"; continue; }
+        track[pick] = left(pick) - 1;
+        t.agent = pick;
+      }
+    }
     for (const f of files) claimed.add(f);
     ready.push(t);
   }
-  return ready;
+  return { ready, tasks };
+}
+
+// Pending tasks that can start right now, oldest first. See scanTasks() for
+// the waiting rules; `agents`/`copyAgents` are optional and off by default.
+export function readyTasks(projectDir, opts = {}, dir = stateDir()) {
+  return scanTasks(projectDir, opts, dir).ready;
+}
+
+// The waiting reasons from one scanTasks() pass, filtered to the ones that
+// are new or changed since the last call, so the caller logs each reason once
+// instead of on every sweep. `prev` is a Map (or plain object) the caller keeps
+// between sweeps, task id -> last reported reason; it is updated in place, and
+// an entry is dropped when its task is ready again so a later repeat of the
+// same reason is reported again. Returns [{ id, task, reason }].
+export function waitNotes(tasks, prev = new Map()) {
+  const isMap = prev instanceof Map;
+  const last = (id) => (isMap ? prev.get(id) : prev[id]);
+  const keep = (id, reason) => {
+    if (isMap) { reason ? prev.set(id, reason) : prev.delete(id); }
+    else if (reason) prev[id] = reason; else delete prev[id];
+  };
+  const notes = [];
+  for (const t of tasks || []) {
+    if (!isTask(t)) continue;
+    const reason = typeof t.waitReason === "string" ? t.waitReason : "";
+    if (reason && reason !== last(t.id)) notes.push({ id: t.id, task: t.task, reason });
+    keep(t.id, reason);
+  }
+  return notes;
 }
 
 // The next task to hand out, or null. Does not remove it — call finishTask or
