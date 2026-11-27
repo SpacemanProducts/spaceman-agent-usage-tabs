@@ -1,0 +1,90 @@
+import QtQuick
+import QtQuick.Controls
+import Quickshell
+import qs.Commons
+import qs.Ui
+
+// Constance instance switcher: ‹ Constance A · folder ›. One click (or the
+// left/right keys, which call prev()/next()) moves between her instances;
+// `moved` carries the new index so the panel can switch what it shows.
+Item {
+  id: switcher
+
+  property var ids: ["A", "B", "C"]
+  property int index: 0
+  property string folder: ""
+  // Theme colors from the panel: foreground/dim text and the UI font.
+  property color foreground: "white"
+  property color dim: foreground
+  property string fontFamily: ""
+  signal moved(int index)
+
+  function soft(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
+  function count() { return (ids && ids.length) ? ids.length : 0 }
+  function at(i) {
+    var n = count()
+    if (!n) return ""
+    return String(ids[Math.max(0, Math.min(i, n - 1))])
+  }
+  function folderName() {
+    var f = String(folder || "").replace(/\/+$/, "")
+    var parts = f.split("/")
+    return parts.length ? parts[parts.length - 1] : ""
+  }
+  function label() {
+    var t = "Constance" + (at(index) !== "" ? " " + at(index) : "")
+    var f = folderName()
+    return t + (f !== "" ? " · " + f : "")
+  }
+  function step(d) {
+    var n = count()
+    if (!n) return
+    var j = index + d
+    if (j < 0) j = n - 1
+    if (j >= n) j = 0
+    index = j
+    moved(j)
+  }
+  function prev() { step(-1) }
+  function next() { step(1) }
+
+  implicitWidth: switcherRow.implicitWidth
+  implicitHeight: switcherRow.implicitHeight
+
+  component ArrowButton: Rectangle {
+    id: arrow
+    property string glyph: ""
+    signal clicked()
+    width: arrowLabel.implicitWidth + Style.space(12)
+    height: arrowLabel.implicitHeight + Style.space(6)
+    radius: Style.cornerRadius
+    color: arrowArea.containsMouse ? switcher.soft(switcher.foreground, 0.1) : "transparent"
+    border.width: 1
+    border.color: switcher.soft(switcher.foreground, 0.3)
+    Text {
+      id: arrowLabel
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: arrow.glyph
+      color: arrowArea.containsMouse ? Color.accent : switcher.dim
+      font.family: switcher.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+    MouseArea { id: arrowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: arrow.clicked() }
+  }
+
+  Row {
+    id: switcherRow
+    spacing: Style.space(6)
+    ArrowButton { glyph: "‹"; onClicked: switcher.prev() }
+    Text {
+      textFormat: Text.PlainText
+      text: switcher.label()
+      color: switcher.foreground
+      font.family: switcher.fontFamily
+      font.pixelSize: Style.font.bodySmall
+      anchors.verticalCenter: parent.verticalCenter
+    }
+    ArrowButton { glyph: "›"; onClicked: switcher.next() }
+  }
+}
