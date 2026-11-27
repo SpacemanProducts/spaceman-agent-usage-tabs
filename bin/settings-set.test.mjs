@@ -21,6 +21,16 @@ assert.deepEqual(applyVolume({}, "100"), { resetVolume: 100 });
 assert.deepEqual(applyMaxCopies({ resetSound: true }, "4"), { resetSound: true, constanceMaxCopies: 4 });
 assert.deepEqual(applyMaxCopies({}, "10"), { constanceMaxCopies: 10 });
 for (const bad of ["0", "11", "-1", "2.5", "x", ""]) assert.throws(() => applyMaxCopies({}, bad), /maxCopies must be/);
+// With an agent id the limit is per-agent in constanceMaxCopiesByAgent,
+// validated against constance-ramp.mjs's CAPS (devin and kilo can run copies).
+assert.deepEqual(applyMaxCopies({}, "4", "devin"), { constanceMaxCopiesByAgent: { devin: 4 } });
+assert.deepEqual(applyMaxCopies({ constanceMaxCopies: 6, resetSound: true }, "3", "kilo"), { constanceMaxCopies: 6, resetSound: true, constanceMaxCopiesByAgent: { kilo: 3 } }, "shared fallback and other keys kept");
+assert.deepEqual(applyMaxCopies({ constanceMaxCopiesByAgent: { devin: 8 } }, "4", "devin"), { constanceMaxCopiesByAgent: { devin: 4 } }, "replaces that agent's entry");
+assert.deepEqual(applyMaxCopies({ constanceMaxCopiesByAgent: { devin: 8, kilo: 2 } }, "3", "kilo"), { constanceMaxCopiesByAgent: { devin: 8, kilo: 3 } }, "merges into the existing map");
+assert.deepEqual(applyMaxCopies({ constanceMaxCopiesByAgent: "junk" }, "2", "devin"), { constanceMaxCopiesByAgent: { devin: 2 } }, "a non-object map is replaced");
+assert.deepEqual(applyMaxCopies({ constanceMaxCopiesByAgent: [1, 2] }, "2", "devin"), { constanceMaxCopiesByAgent: { devin: 2 } }, "an array map is replaced");
+for (const bad of ["grok", "claude", "mcode", "", "nope"]) assert.throws(() => applyMaxCopies({}, "4", bad), /agent can't run copies/, `rejects ${JSON.stringify(bad)}`);
+assert.throws(() => applyMaxCopies({}, "0", "devin"), /maxCopies must be/, "bad value rejected before the agent check");
 for (const bad of ["101", "-1", "6.5", "abc", "", "1e2", null]) assert.throws(() => applyVolume({}, bad), /integer 0-100/, `rejects ${bad}`);
 
 // Per-agent hidden list
@@ -33,8 +43,9 @@ assert.throws(() => applyHidden({}, "ghost", "true"), /unknown agent/);
 assert.throws(() => applyHidden({}, "amp", "maybe"), /true or false/);
 
 // End to end through the CLI, in a throwaway state dir.
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ss-")); const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "settings-set.mjs");
-const run = (...a) => spawnSync(process.execPath, [script, ...a], { env: { ...process.env, XDG_STATE_HOME: dir }, encoding: "utf8" });
+let scratch = os.tmpdir(); try { fs.accessSync("/var/tmp", fs.constants.W_OK); scratch = "/var/tmp"; } catch {}
+const dir = fs.mkdtempSync(path.join(scratch, "ss-")); const home = fs.mkdtempSync(path.join(scratch, "ss-home-")); const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "settings-set.mjs");
+const run = (...a) => spawnSync(process.execPath, [script, ...a], { env: { ...process.env, HOME: home, XDG_STATE_HOME: dir }, encoding: "utf8" });
 assert.equal(run("hideUninstalledAgents", "false").status, 0);
 assert.equal(run("showUnusedModels", "true").status, 0);
 const file = path.join(dir, "omarchy", "agent-usage-tabs", "settings.json");
@@ -44,6 +55,16 @@ assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).hiddenAgents, ["amp"]
 assert.equal(run("hidden", "amp", "false").status, 0);
 assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).hiddenAgents, []);
 assert.equal(run("volume", "35").status, 0); assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).resetVolume, 35);
+assert.equal(run("maxCopies", "5").status, 0); assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopies, 5, "no agent: shared fallback");
+assert.equal(run("maxCopies", "3", "devin").status, 0);
+assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopiesByAgent, { devin: 3 }, "per-agent via CLI");
+assert.equal(run("maxCopies", "2", "kilo").status, 0);
+assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopiesByAgent, { devin: 3, kilo: 2 }, "CLI merges into the map");
+assert.notEqual(run("maxCopies", "4", "grok").status, 0, "grok can't run copies");
+assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopiesByAgent.grok, undefined, "rejected agent writes nothing");
+assert.notEqual(run("maxCopies", "0", "devin").status, 0);
+assert.notEqual(run("maxCopies", "11").status, 0);
+assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopies, 5, "failed writes keep earlier settings");
 assert.equal(run("constanceBrain", "antigravity").status, 0);
 assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceBrain, "antigravity");
 assert.equal(run("constanceBrain", "grok").status, 0);
@@ -52,7 +73,7 @@ assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).resetVolume, 35);
 assert.notEqual(run("volume", "999").status, 0);
 assert.notEqual(run("bogus", "true").status, 0);
 assert.notEqual(run("hidden", "ghost", "true").status, 0);
-fs.rmSync(dir, { recursive: true });
+fs.rmSync(dir, { recursive: true }); fs.rmSync(home, { recursive: true });
 console.log("settings-set: all tests passed");
 
 // Tab order
