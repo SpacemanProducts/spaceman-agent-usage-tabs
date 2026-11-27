@@ -24,6 +24,10 @@ for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-donefile-"));
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
+// Last-resort sweep: if anything below fails before the async cleanup in the
+// finally gets to run, still try to drop the scratch root on the way out.
+// (Nothing has been launched yet if we die this early, so a sync rm is safe.)
+process.on("exit", () => { try { fs.rmSync(root, { recursive: true, force: true }); } catch {} });
 const state = path.join(root, "state"), repo = path.join(root, "repo");
 // The fake agents live in the fake home's .local/bin, not a scratch bin/: a
 // worker's sandbox empties $HOME except the read-only toolchain binds
@@ -82,59 +86,95 @@ const proc = path.join(root, "proc"); fs.mkdirSync(proc);
 fs.writeFileSync(path.join(proc, "loadavg"), "0.10 0.50 0.50 1/500 999\n");
 fs.writeFileSync(path.join(proc, "meminfo"), "MemTotal:       33554432 kB\nMemFree:        20971520 kB\nMemAvailable:   20971520 kB\n");
 const worktrees = path.join(root, "worktrees");
-const env = { ...process.env, CONSTANCE_WORKTREES: worktrees, HOME: fakeHome, SQUAD_PROJECTS: path.join(fakeHome, "Projects"), XDG_STATE_HOME: state, PATH: `${bin}:${process.env.PATH}`, CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", XDG_DATA_HOME: path.join(fakeHome, ".local", "share") };
+// TMPDIR keeps the CLI's own scratch (per-job constance-job-* run dirs, bus
+// sockets) under root too, so the rm below covers every temp dir it makes.
+const tmp = path.join(root, "tmp"); fs.mkdirSync(tmp);
+const env = { ...process.env, CONSTANCE_WORKTREES: worktrees, HOME: fakeHome, SQUAD_PROJECTS: path.join(fakeHome, "Projects"), XDG_STATE_HOME: state, PATH: `${bin}:${process.env.PATH}`, CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", XDG_DATA_HOME: path.join(fakeHome, ".local", "share"), TMPDIR: tmp };
 const run = (...a) => spawnSync("node", [CLI, ...a], { env, encoding: "utf8" });
 const status = () => JSON.parse(run("status").stdout);
 const job = (s, id) => s.jobs.find((j) => j.id === id);
 const until = async (fn, ms = 30000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise((r) => setTimeout(r, 150)); } return false; };
 
-assert.equal(run("start", "--dir", repo, "--goal", "done-file race check").status, 0);
-
-// Job 1: the agent writes its done file in two halves ~3 s apart. Every sweep
-// in between sees unparseable JSON while the process is alive — the job must
-// stay running and no retry job may appear.
-assert.equal(run("delegate", "--agent", "devin", "--files", "slow.txt", "--task", "write the done file in two slow halves").status, 0);
-let sawRunning = false;
-const finished1 = await until(() => {
-  const s = status(), j = job(s, 1);
-  assert.ok(j, "job 1 exists");
-  if (j.status !== "running") return true;
-  sawRunning = true;
-  assert.equal(j.status, "running");
-  assert.equal(s.jobs.length, 1, "no retry job while the first is still running");
-  assert.ok(!/not valid JSON/.test(j.summary || ""), "never finished on the torn read");
-  return false;
-});
-assert.ok(finished1, "job 1 finishes");
-assert.ok(sawRunning, "job 1 was observed running");
-{
-  const s = status(), j = job(s, 1);
-  assert.equal(j.status, "finished");
-  assert.match(j.summary, /two slow halves/);
-  assert.equal(s.jobs.length, 1, "still exactly one job: no phantom retry");
-}
-
-// Job 2: the agent writes garbage and exits. The file is fresh (< ~10 s) at
-// first, so the sweep must wait for it to go stale; only then does the job
-// finish with the invalid-JSON summary — and, as before, auto-retry fires.
-assert.equal(run("delegate", "--agent", "devin", "--files", "junk.txt", "--task", "leave a garbage done file").status, 0);
-const retried = await until(() => {
-  const s = status(), j = job(s, 2);
-  assert.ok(j, "job 2 exists");
-  if (j.status === "running") {
-    assert.ok(!/not valid JSON/.test(j.summary || ""), "garbage file is not believed while it is still fresh");
-    return false;
+// Everything this test creates lives under `root` (fake HOME, repo, state,
+// worktrees, fake /proc), and Constance's workers are detached process groups,
+// so an assert failure used to leave both the processes and the ~hundreds of
+// MB behind. Cleanup: `stop` kills the goal's job groups, brain, driver and
+// notification watcher; then we wait until no process on the box still points
+// at `root` (cmdline or environ — the watcher's own cmdline doesn't carry it)
+// before deleting, SIGKILLing any straggler first. The "exit" handler above is
+// the backstop for a failure before this finally can run.
+const rootProcs = () => {
+  const hits = [];
+  for (const d of fs.readdirSync("/proc")) {
+    if (!/^\d+$/.test(d) || Number(d) === process.pid) continue;
+    try {
+      if (fs.readFileSync(`/proc/${d}/cmdline`, "utf8").includes(root) ||
+          fs.readFileSync(`/proc/${d}/environ`, "utf8").includes(root)) hits.push(Number(d));
+    } catch {}
   }
-  return true;
-}, 45000);
-assert.ok(retried, "job 2 leaves running once the garbage file is stale");
-{
-  const s = status(), j = job(s, 2);
-  assert.match(j.summary, /done file was not valid JSON/);
-  assert.equal(j.status, "sent back", "the crash path still auto-retries it");
-}
-assert.ok(await until(() => status().jobs.length === 3, 20000), "the auto-retry handed out a redo");
-assert.ok(await until(() => job(status(), 3)?.status === "finished", 30000), "the retry job finishes normally");
+  return hits;
+};
+const cleanup = async () => {
+  try { run("stop"); } catch {}
+  const end = Date.now() + 20000;
+  while (Date.now() < end && rootProcs().length) await new Promise((r) => setTimeout(r, 250));
+  for (const pid of rootProcs()) { try { process.kill(-pid, "SIGKILL"); } catch { try { process.kill(pid, "SIGKILL"); } catch {} } }
+  const killEnd = Date.now() + 5000;
+  while (Date.now() < killEnd && rootProcs().length) await new Promise((r) => setTimeout(r, 200));
+  try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
+};
 
-run("stop");
-console.log("constance-donefile: ok");
+try {
+  assert.equal(run("start", "--dir", repo, "--goal", "done-file race check").status, 0);
+
+  // Job 1: the agent writes its done file in two halves ~3 s apart. Every sweep
+  // in between sees unparseable JSON while the process is alive — the job must
+  // stay running and no retry job may appear.
+  assert.equal(run("delegate", "--agent", "devin", "--files", "slow.txt", "--task", "write the done file in two slow halves").status, 0);
+  let sawRunning = false;
+  const finished1 = await until(() => {
+    const s = status(), j = job(s, 1);
+    assert.ok(j, "job 1 exists");
+    if (j.status !== "running") return true;
+    sawRunning = true;
+    assert.equal(j.status, "running");
+    assert.equal(s.jobs.length, 1, "no retry job while the first is still running");
+    assert.ok(!/not valid JSON/.test(j.summary || ""), "never finished on the torn read");
+    return false;
+  });
+  assert.ok(finished1, "job 1 finishes");
+  assert.ok(sawRunning, "job 1 was observed running");
+  {
+    const s = status(), j = job(s, 1);
+    assert.equal(j.status, "finished");
+    assert.match(j.summary, /two slow halves/);
+    assert.equal(s.jobs.length, 1, "still exactly one job: no phantom retry");
+  }
+
+  // Job 2: the agent writes garbage and exits. The file is fresh (< ~10 s) at
+  // first, so the sweep must wait for it to go stale; only then does the job
+  // finish with the invalid-JSON summary — and, as before, auto-retry fires.
+  assert.equal(run("delegate", "--agent", "devin", "--files", "junk.txt", "--task", "leave a garbage done file").status, 0);
+  const retried = await until(() => {
+    const s = status(), j = job(s, 2);
+    assert.ok(j, "job 2 exists");
+    if (j.status === "running") {
+      assert.ok(!/not valid JSON/.test(j.summary || ""), "garbage file is not believed while it is still fresh");
+      return false;
+    }
+    return true;
+  }, 45000);
+  assert.ok(retried, "job 2 leaves running once the garbage file is stale");
+  {
+    const s = status(), j = job(s, 2);
+    assert.match(j.summary, /done file was not valid JSON/);
+    assert.equal(j.status, "sent back", "the crash path still auto-retries it");
+  }
+  assert.ok(await until(() => status().jobs.length === 3, 20000), "the auto-retry handed out a redo");
+  assert.ok(await until(() => job(status(), 3)?.status === "finished", 30000), "the retry job finishes normally");
+
+  run("stop");
+  console.log("constance-donefile: ok");
+} finally {
+  await cleanup();
+}
