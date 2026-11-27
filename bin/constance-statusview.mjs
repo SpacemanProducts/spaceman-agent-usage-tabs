@@ -12,7 +12,9 @@ import { checklist } from "./constance-checklist.mjs";
 import { cards, nowLine, history, meters } from "./constance-board.mjs";
 import { leadTokens as leadTokenTotal } from "./constance-meters.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
-import { queueView } from "./constance-queue.mjs";
+import { queueView, readyTasks } from "./constance-queue.mjs";
+import { overview } from "./constance-overview.mjs";
+import { sample as slotSample, append as slotAppend } from "./constance-slotsampler.mjs";
 import { memoryOf } from "./constance-handoff.mjs";
 import { readWeekState, writeWeekState, weekStatus } from "./constance-weekwire.mjs";
 import { scoreRows, readScorecard, sizeHint, scoreLine } from "./constance-scorecard.mjs";
@@ -197,6 +199,26 @@ export function sampleCopiesRunning() {
   fs.appendFileSync(f, JSON.stringify({ at: Date.now(), copiesRunning }) + "\n");
   const lines = fs.readFileSync(f, "utf8").split("\n").filter(Boolean);
   if (lines.length > 4000) writeAtomic(f, lines.slice(-4000).join("\n") + "\n");
+  // The Devin-slot sampler (constance-slotsampler.mjs): one slots.jsonl line per
+  // beat so the Devin metric can be scored after the fact. Devin copies only —
+  // the pool it measures is Devin's session pool.
+  try {
+    const g = s.goal;
+    let readyQueued = 0;
+    if (g && g.dir) {
+      const busyFiles = s.jobs.filter((j) => ["held", "waiting", "running"].includes(j.status)).flatMap((j) => j.files || []);
+      readyQueued = readyTasks(g.dir, { busyFiles, goal: g.id }, store.dir).length;
+    }
+    const devinCopy = (j) => j.agent === "devin" && j.copy;
+    slotAppend(store.dir, slotSample({
+      running: s.jobs.filter((j) => devinCopy(j) && (j.status === "running" || j.status === "waiting")).length,
+      readyQueued,
+      inReview: s.jobs.filter((j) => j.agent === "devin" && j.status === "finished").length,
+      poolMax: limitOf("devin"),
+      constanceRunning: !!g && g.status === "running",
+      limitPaused: !!g && g.status === "paused",
+    }));
+  } catch {}
 }
 
 // Her Session window's used share right now, in percent (null when unreadable).
@@ -245,6 +267,19 @@ export function statusPayload() {
   const pline = pargs ? progressLine({ ...pargs, target: TARGET_PER_PCT }) : "";
   if (pline) board.now += ` · ${pline}`;
   lastProgressArgs = pargs;
+  const copies = hooks.copiesView(s);
+  // The multi-instance dashboard row (constance-overview.mjs). Only this
+  // instance's goal/jobs are in-process — the other instances' jobs.json are
+  // not read here, so they would show as idle rows; pass this instance alone.
+  // poolMax is Devin's effective copy limit; there is no today-percent source
+  // in the payload, so metricToday stays null ("not available").
+  const instId = /-([bc])$/.test(store.dir) ? store.dir.slice(-1).toUpperCase() : "A";
+  const devinPool = Array.isArray(copies) ? copies.find((c) => c.agent === "devin") : null;
+  const overviewView = overview({
+    instances: [{ id: instId, dir: s.goal?.dir || "", goal: s.goal, jobs: s.jobs }],
+    poolMax: devinPool?.limit ?? limitOf("devin"),
+    metricToday: null,
+  });
   // The brain picker the panel shows: the live pick (wanted vs ok), the model it
   // would run on (the non-Claude brain's top model name, else her Claude model) and its milk label.
   const b = brainNow();
@@ -252,7 +287,7 @@ export function statusPayload() {
     model: b.id !== "claude" ? (brainTop(d, b)?.name || "") : modelName(s.goal?.model || "opus"),
     milkLabel: milkLabel(b.id) };
   return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents: judged(d), pace: p, brain,
-    leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies: hooks.copiesView(s),
+    leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
 }
 
