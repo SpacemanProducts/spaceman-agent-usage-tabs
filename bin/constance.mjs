@@ -56,6 +56,7 @@ import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs"
 import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, ratioReportFor, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeOver, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
+import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
@@ -115,7 +116,12 @@ function sweep() {
       // (kept as reportedCommit); the job's commit is the one commitForJob makes.
       // `tests` is the worker's own claim, shown on its card only: it is never a
       // self-merge signal (that is the sandboxed suite's job).
-      if (done) { j.status = "finished"; j.settling = Date.now(); j.summary = reviewText(j.agent, String(done.summary || "")); j.reportedCommit = String(done.commit || ""); j.commit = ""; if (done.tests !== undefined) j.tests = done.tests; changed.push(j); signals.push({ j, source }); }
+      if (done) {
+        const wasStuck = !!j.stuck;
+        finishJob(j, { now: j.finishedAt, doneFile: source === "done-file" });
+        if (wasStuck) recordFalseAlarm(j);
+        j.settling = Date.now(); j.summary = reviewText(j.agent, String(done.summary || "")); j.reportedCommit = String(done.commit || ""); j.commit = ""; if (done.tests !== undefined) j.tests = done.tests; changed.push(j); signals.push({ j, source });
+      }
       // Still running, but its own log says it finished: record the signal
       // (deduped in notify.jsonl) without touching its status.
       else if (j.log && logSaysFinished(tailFile(j.log))) signals.push({ j, source: "log" });
