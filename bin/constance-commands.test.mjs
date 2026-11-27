@@ -87,6 +87,22 @@ const runChild = (code) => spawnSync(process.execPath, ["--input-type=module", "
   assert.equal(r.status, 1);
   assert.match(r.stderr, /Usage: lesson TEXT/);
 }
+// prodreport with no goal record in the (still empty) state dir fails in a child.
+{
+  const r = runChild(`const {dispatch}=await import(process.env.CMD_MOD); await dispatch("prodreport",{});`);
+  assert.notEqual(r.status, 0, "prodreport exits non-zero with no goal record");
+  assert.match(r.stderr, /no goal record/, r.stderr);
+}
+// With one goal record in history.jsonl it prints that goal's report.
+fs.writeFileSync(path.join(store.dir, "history.jsonl"), JSON.stringify({
+  id: "g-1", text: "Item 14 test goal", dir: "/p", startedAt: 1000, finishedAt: 4000,
+  status: "done", outcome: "done", jobs: 2, sentBack: 0, tokens: 1_000_000,
+  leverage: { perPct: 500_000 }, needsOwner: "",
+}) + "\n");
+await withArgv(["prodreport"], () => dispatch("prodreport", {}));
+const prodReport = lastOut();
+assert.ok(prodReport.includes("Constance productivity report"), prodReport);
+assert.ok(prodReport.includes('Goal g-1 "Item 14 test goal"'), prodReport);
 
 process.stdout.write = realWrite;
 fs.rmSync(root, { recursive: true, force: true });
