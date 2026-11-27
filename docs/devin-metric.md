@@ -97,3 +97,12 @@ report; `Panel.qml` has no "Copy productivity report" button;
 `bin/constance-improvesteer.mjs` and `bin/constance-selfimprove.mjs` consume
 *shapes* like these records but don't import them. The modules are library +
 CLI only: the sampler and record writer have no caller yet.
+
+## Simulated check
+
+`bin/constance-fakepool-metric.test.mjs` simulates 3 instances × 20 tasks
+through the real `constance-slotsampler` and `constance-devinmetric`
+modules and asserts ≥ 80% of running time with all 10 slots filled. With
+the shared-file pool widened to 32 files it measured 86.7% (avg 8.8 running,
+max 10); with 12 shared files it measured 74.4%. This is a simulation on
+fake data, not a live run.
