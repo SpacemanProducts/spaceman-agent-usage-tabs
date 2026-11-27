@@ -39,6 +39,12 @@ function makeRepo(name) {
 }
 const haveBwrap = bwrapWorks();
 if (!haveBwrap) console.log("constance-security: bwrap can't run here; the live-sandbox checks are skipped");
+// Inside the self-merge suite box /run is an empty tmpfs, so /run/user/<uid>
+// (which systemd provides on a real host) is missing — and a nested bwrap's
+// --tmpfs /run/user/<uid> can't create its parents on the read-only root.
+// /run is writable in that box, so making the folder here is a no-op on a
+// real host (it already exists) and repairs the mountpoint inside the box.
+try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
 
 // Run a shell script as a sandboxed grok worker in dir; returns { stdout, status }.
 function asWorker(dir, script) {
