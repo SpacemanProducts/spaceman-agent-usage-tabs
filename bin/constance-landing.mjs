@@ -15,6 +15,8 @@ import { dirtyPaths } from "./constance-guard.mjs";
 import { mergeBranch, dropWorktree, repoBranch } from "./constance-worktree.mjs";
 import { withLock } from "./constance-mergelock.mjs";
 import { selfMerge, selfMergeBranch, runSuite, testCommands, addPending, markReviewed, revertMerge } from "./constance-selfmerge.mjs";
+import { autoLandEnabled } from "./constance-autoland.mjs";
+import { runLanding } from "./constance-autolandrun.mjs";
 import { settling } from "./constance-jobs.mjs";
 import { sendBackAdvice } from "./constance-retry.mjs";
 import { recordReview, readScorecard, rankAgents } from "./constance-scorecard.mjs";
@@ -106,17 +108,26 @@ export const selfMergeOn = () => readSettings().constanceSelfMerge !== false;
 // a self-merge needs the project's real test commands (testCommands in
 // constance-selfmerge.mjs), run sandboxed. A project without one never
 // self-merges; its copies wait for her normal review.
+// The files j.branch changed against the merge-base with the repo's current
+// branch — the same diff branchDiffOk gates on. Auto-land feeds it to
+// affectedTests so only the tests the change can reach run. Unreadable git
+// means null.
+function branchChangedPaths(j) {
+  const base = safeGit(j.dir, ["merge-base", "HEAD", j.branch]);
+  if (base.status !== 0) return null;
+  const d = safeGit(j.dir, ["diff", "--name-only", `${base.stdout.trim()}..${j.branch}`]);
+  if (d.status !== 0) return null;
+  return d.stdout.split("\n").filter(Boolean);
+}
+
 // Every file the copy's branch changed against the repo's current branch must
 // sit inside the job's allowed list (never .git/ or .constance/). Unreadable
 // git means no.
 export function branchDiffOk(j) {
-  const base = safeGit(j.dir, ["merge-base", "HEAD", j.branch]);
-  if (base.status !== 0) return false;
-  const d = safeGit(j.dir, ["diff", "--name-only", `${base.stdout.trim()}..${j.branch}`]);
-  if (d.status !== 0) return false;
+  const changed = branchChangedPaths(j);
+  if (!changed || !changed.length) return false;
   const allowed = j.files || [];
-  const changed = d.stdout.split("\n").filter(Boolean);
-  return changed.length > 0 && changed.every((p) => coversPath(allowed, p) && !isProtectedPath(p));
+  return changed.every((p) => coversPath(allowed, p) && !isProtectedPath(p));
 }
 
 // The suite is the slow part of a self-merge, so it never runs inside sweep:
@@ -132,7 +143,11 @@ export function maybeSelfMerge(j) {
     // guardChecked with no guardViolation is the guard's clean bill; without it
     // there is no proof the run stayed inside its list, so no self-merge.
     if (!fresh || fresh.status !== "finished" || fresh.selfMergeTried || fresh.selfMerging || fresh.guardViolation?.length || !fresh.guardChecked) return;
-    if (!testCommands(fresh.dir).length) {
+    // Auto-land runs only the tests the branch diff can reach, so it needs no
+    // project test command; the self-merge path still does. Either way the
+    // checks above run before the flag is set, so a refused job is never left
+    // marked selfMerging.
+    if (!autoLandEnabled(readSettings()) && !testCommands(fresh.dir).length) {
       store.log({ kind: "note", job: j.id, agent: j.agent, text: `No self-merge for job ${j.id}: ${fresh.dir} has no test command (.constance/rules.md "test: ..." or package.json scripts.test), so it waits for review.` });
       return;
     }
@@ -167,10 +182,44 @@ export function spawnSelfMerge(j) {
   }
 }
 
+// The auto-land half of a self-merge (constance-autolandrun.mjs runLanding):
+// the branch diff picks the affected .test.mjs files, they run sandboxed
+// OUTSIDE the merge lock, and the rebase + `merge --no-ff` happen inside it.
+// The result is mapped onto the selfMerge() shape the tail of runSelfMerge
+// already understands: landed -> merged, conflict -> conflict/flagged,
+// anything else -> a plain "didn't land" so the job waits for review.
+async function landCopy(j, id) {
+  const r = await runLanding(j, {
+    settings: readSettings(),
+    changedPaths: (job) => branchChangedPaths(job) || [],
+    diffInsideFiles: (job) => branchDiffOk(job),
+    // runLanding hands repo-relative test paths ("bin/x.test.mjs"); each runs
+    // as `node <path>` in the copy's worktree through the same sandboxed
+    // suiteLaunch runSuite uses for project commands.
+    runSuite: (dir, tests) => runSuite(dir, { commands: (tests || []).map((t) => ({ kind: "test", cmd: `node ${t}` })), env: ENV }),
+    withMergeLock: (fn) => withMergeLock(fn, { waitMs: 60 * 60 * 1000, pollMs: 200 }),
+    // Same re-check the selfMerge path's merge callback does: a review that
+    // landed while the tests ran wins, and the merge must not fire on a job
+    // it already took.
+    selfMergeBranch: (repo, branch) => {
+      const cur = store.read().jobs.find((k) => k.id === id);
+      if (!cur || cur.status !== "finished" || cur.selfMerging !== true) return { ok: false, output: "the job was reviewed while the tests ran" };
+      return selfMergeBranch(repo, branch);
+    },
+  });
+  if (r.landed) return { merged: true, commit: r.commit || "", retried: !!r.retried };
+  const reason = [r.reason, r.log].filter(Boolean).join("\n");
+  if (r.status === "conflict") return { merged: false, conflict: true, flagged: true, retried: !!r.retried, reason };
+  return { merged: false, reason: reason || r.status || "auto-land did not land" };
+}
+
 // The detached half of a self-merge: re-check the job fresh (a review may have
 // taken it meanwhile), then the same checks/selfMerge/withMergeLock/drop/log
 // work maybeSelfMerge used to do inline — minus the part that blocked sweep.
-export function runSelfMerge(id) {
+// With auto-land on (the default) the merge itself is runLanding's
+// affected-tests path; constanceAutoLand: false keeps the whole-suite
+// selfMerge() exactly as it was.
+export async function runSelfMerge(id) {
   const j = store.read().jobs.find((k) => k.id === id);
   if (!j) return;
   try {
@@ -194,7 +243,11 @@ export function runSelfMerge(id) {
     // if that brought in new work, and the merge, so wait as long as a live
     // holder needs (a dead one's lock is taken over at once).
     const lock = (fn) => withMergeLock(fn, { waitMs: 60 * 60 * 1000, pollMs: 200 });
-    const m = selfMerge({ repo: j.dir, worktree: j.worktree, branch: j.branch, checks, suite, merge, lock });
+    // constanceAutoLand: false keeps the whole-suite selfMerge() exactly as
+    // it was; the default runs runLanding's affected-tests auto-land instead.
+    const m = autoLandEnabled(readSettings())
+      ? await landCopy(j, id)
+      : selfMerge({ repo: j.dir, worktree: j.worktree, branch: j.branch, checks, suite, merge, lock });
     if (m.merged) {
       keepTokens(true);
       const did = dropWorktree(j.dir, j.worktree, j.branch, { deleteBranch: true, merged: true });
