@@ -278,11 +278,11 @@ you give her a goal.
   10 landings and reverts the merge that broke it is built but nothing calls it yet. *Groundwork, not yet live.*
 - **Parallel Constances:** up to three Constances — A, B and C — can run side by side on the same install. Each keeps its own
   history, job numbers come from one shared counter so branches never collide, and a repository is claimed by only one of them at a
-  time. Their Devin copies draw from one shared pool of at most 10 sessions across all three. *Groundwork, not yet live.*
+  time. Their Devin copies draw from one shared pool of at most 10 sessions across all three.
 - **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
   agent — Devin's ceiling is 10, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
-  *Groundwork, not yet live.*
+  All Constance instances share Devin's 10 running sessions (job 535).
 - **Ready queue:** a queued task that doesn't name an agent goes to the first copy agent with a free slot, so it doesn't wait
   for a particular agent to finish. A task that has to wait — its files are busy, or its agent has no free slot — says why in
   her log, once per reason, not on every sweep.
