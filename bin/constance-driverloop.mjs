@@ -16,7 +16,10 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { reviewText } from "./constance-agents.mjs";
-import { reviewQueue, inHand, overlaps } from "./constance-jobs.mjs";
+import { reviewQueue, inHand, overlaps, stateDir } from "./constance-jobs.mjs";
+import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
+import { planningAllowed, nextInstance, PLANNING_STOP } from "./constance-pool.mjs";
+import { runningSessions } from "./constance-slots.mjs";
 import { checklist } from "./constance-checklist.mjs";
 import { memoryOf, openStep, endStep, beginStep } from "./constance-handoff.mjs";
 import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
@@ -130,6 +133,70 @@ export function heartbeat() {
 // How often the driver sweeps while workers work and no brain runs (tests shorten it).
 const WAIT_TICK_MS = Number(ENV.CONSTANCE_WAIT_TICK_MS) || 5000;
 
+// ---------------------------------------------------------------- the shared pool gate
+// Instances A/B/C share the one Claude Session meter and the one Devin pool
+// (constance-pool.mjs, docs/parallel-constances.md). A plan step is also the
+// moment she delegates new edits, so it waits when this instance's letter has
+// stopped planning near the shared limit, or when the next free pool slot
+// belongs to a sibling with ready work. With no live sibling this is a lone
+// instance and the step is returned untouched — exactly the old behavior (A's
+// own 90% pace pause already covers its side of the meter).
+const instId = () => (INSTANCES.includes(process.env.CONSTANCE_INSTANCE) ? process.env.CONSTANCE_INSTANCE : "A");
+
+// This instance's Session share as a percent, from the same pace reading the
+// drive loop uses; NaN when there is none (planningAllowed allows then).
+const sessionPct = () => {
+  try {
+    const w = paceNow(readData()).windows.find((x) => x && x.title === "Session");
+    return w && Number.isFinite(w.used) ? w.used * 100 : NaN;
+  } catch { return NaN; }
+};
+
+// One {instance, ready, running} row per instance for pool.nextInstance().
+// Sibling rows come from a plain read of their jobs.json and queue — a few
+// small files, no locks, cheap enough for a once-per-step check; an
+// unreadable or idle sibling counts as no ready work. `shared` turns on only
+// when a sibling has a running or paused goal: it shares the meter and may
+// resume, so the gate applies; otherwise this instance runs alone.
+function poolCopies(s, ready) {
+  const id = instId(), copies = [];
+  let shared = false;
+  for (const inst of INSTANCES) {
+    if (inst === id) { copies.push({ instance: inst, ready, running: runningSessions(s.jobs, "devin") }); continue; }
+    const sd = instStateDir(inst, stateDir());
+    let d = null;
+    try { d = JSON.parse(fs.readFileSync(path.join(sd, "jobs.json"), "utf8")); } catch {}
+    const jobs = Array.isArray(d?.jobs) ? d.jobs.filter((j) => j && typeof j === "object") : [];
+    const g = d?.goal && typeof d.goal === "object" ? d.goal : null;
+    const live = !!g && (g.status === "running" || g.status === "paused");
+    if (live) shared = true;
+    let r = 0;
+    if (live && g.status === "running" && g.dir) {
+      try {
+        const busy = jobs.filter((j) => ["held", "waiting", "running"].includes(j.status)).flatMap((j) => j.files || []);
+        r = readyTasks(g.dir, { busyFiles: busy, goal: g.id }, sd).length;
+      } catch {}
+    }
+    copies.push({ instance: inst, ready: r, running: live ? runningSessions(jobs, "devin") : 0 });
+  }
+  return { copies, shared };
+}
+
+// The plan step's pool check; returns the step untouched or a wait instead.
+function poolPlanGate(step, s, ready) {
+  const { copies, shared } = poolCopies(s, ready);
+  if (!shared) return step;
+  const id = instId();
+  const pct = sessionPct();
+  if (!planningAllowed(id, pct)) {
+    const stop = PLANNING_STOP[id] ?? PLANNING_STOP.A;
+    return { action: "wait", why: `the shared Session limit is at ${Math.round(pct)}% — instance ${id} stops planning at ${stop}%.` };
+  }
+  const next = nextInstance(copies);
+  if (next && next !== id) return { action: "wait", why: `the next free Devin pool slot goes to instance ${next}.` };
+  return step;
+}
+
 // The step decision for the goal as it stands (constance-steps.mjs).
 export function decideStep(s) {
   const v = stepView(s);
@@ -152,12 +219,13 @@ export function decideStep(s) {
     } catch {}
   }
   const planning = !!(g?.brainPid && alive(g.brainPid, brainCli(g.brainId)));
-  return nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
+  const step = nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
     stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
     lastMark: last && last.endedAt && last.outcome === "ok" && last.mark !== undefined ? last.mark : null, mark: v.mark,
     lastUnclean: !!last && (!last.endedAt || last.outcome !== "ok"),
     freeSlots: slots, readyTasks: ready, planning,
     ...(ENV.CONSTANCE_REVIEW_WAIT_MS ? { waitMs: Number(ENV.CONSTANCE_REVIEW_WAIT_MS) } : {}) });
+  return step.action === "plan" ? poolPlanGate(step, s, ready) : step;
 }
 
 // One log line per goal with what her brain sessions cost in prompt size: the
