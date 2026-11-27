@@ -42,9 +42,21 @@ for (const base of bases) {
   if (!path.isAbsolute(base)) continue;
   try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-hodrive-")); break; } catch {}
 }
-if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-hodrive-"));
+if (!root) {
+  // Prefer /var/tmp over os.tmpdir(): TMPDIR may point under /tmp, which the
+  // workers' sandboxes hide (see underTmp below).
+  for (const base of ["/var/tmp", os.tmpdir()]) {
+    try { root = fs.mkdtempSync(path.join(base, "constance-hodrive-")); break; } catch {}
+  }
+}
+// The scratch root holds the fake agents on PATH and the go-file the workers
+// wait on. bwrap rebinds /tmp and mounts an empty tmpfs over the home inside
+// each worker, so scratch under /tmp is invisible to them and every copy job
+// fails with a confusing missing-PATH/ENOENT — fail fast instead.
+assert.ok(!underTmp(root), `scratch root ${root} is under /tmp; it must stay visible inside the workers' sandboxes (move the checkout or TMPDIR off /tmp)`);
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
 const state = path.join(root, "state"), bin = path.join(root, "bin"), repo = path.join(root, "repo");
+assert.ok(!underTmp(repo), `test repo ${repo} is under /tmp; it must stay visible inside the workers' sandboxes`);
 assert.ok(path.isAbsolute(bin), "fake bin dir must be absolute before it goes on PATH");
 const tabs = path.join(state, "omarchy/agent-usage-tabs"), cdir = path.join(tabs, "constance");
 fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin); fs.mkdirSync(repo);
