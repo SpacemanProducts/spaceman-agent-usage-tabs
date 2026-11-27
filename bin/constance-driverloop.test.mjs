@@ -28,6 +28,7 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
 
 const dl = await import("./constance-driverloop.mjs");
 const { store } = await import("./constance-ctx.mjs");
+const { addGoal, readGoalQueue } = await import("./constance-goalqueue.mjs");
 
 // A real git repo so reviewPacket's changedFiles has a commit to read.
 const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
@@ -53,6 +54,44 @@ try {
   assert.equal(dl.afterGoal(), false, "done goal, empty queue: nothing starts");
   assert.equal(recorded, 1, "recordHistory hook ran once");
   assert.equal(told, 0, "no owner notice without a queue stop");
+  store.update((s) => { s.goal = null; s.jobs = []; });
+
+  // ---- afterGoal's tidy-up check (constance-tidyup.mjs, wired in job 482)
+  // Practice off so the tidy-up block runs; settings.json sits next to data.json.
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  const begun = [];
+  dl.bindDriverDeps({ recordHistory: () => recorded++, tellOwner: () => told++, resolveDir: (d) => d,
+    beginGoal: (text, dir) => { begun.push({ text, dir }); return { busy: false }; }, spawnWatcher: () => {} });
+  const tidyNotes = () => store.readLog().filter((e) => e.kind === "note" && /Tidy-up/.test(e.text || "")).map((e) => e.text);
+
+  // A clean goal (every checklist item done) queues nothing and starts nothing.
+  store.update((s) => { s.goal = { id: "gC", status: "done", dir: repo, text: "1. Run the final tests\n2. Update the changelog", checked: { 1: "done", 2: "done" } }; s.jobs = []; });
+  assert.equal(dl.afterGoal(), false, "clean goal: nothing starts");
+  assert.equal(begun.length, 0);
+  assert.equal(readGoalQueue(store.dir).goals.length, 0, "clean goal: goal queue stays empty");
+  assert.equal(tidyNotes().length, 0, "clean goal: no tidy-up note");
+  // An open item that is real work is not tidy-up either.
+  store.update((s) => { s.goal = { id: "gW", status: "done", dir: repo, text: "1. Implement the parser\n2. Run the final tests" }; s.jobs = []; });
+  assert.equal(dl.afterGoal(), false);
+  assert.equal(readGoalQueue(store.dir).goals.length, 0, "real work open: nothing queued");
+  assert.equal(tidyNotes().length, 0, "real work open: no tidy-up note");
+
+  // Open tidy-up items are queued as a follow-up goal before the end bookkeeping.
+  addGoal(store.dir, { text: "Already queued goal.", dir: repo });
+  store.update((s) => { s.goal = { id: "gT", status: "done", dir: repo,
+    text: "Ship it.\n1. Implement the parser\n2. Run the final tests\n3. Update the changelog" };
+    s.jobs = [{ id: 11, goal: "gT", agent: "devin", status: "accepted", items: [1], files: [] }]; });
+  assert.equal(dl.afterGoal(), true, "the pre-queued goal starts after the tidy-up check");
+  assert.equal(begun.length, 1);
+  assert.equal(begun[0].text, "Already queued goal.");
+  assert.equal(begun[0].dir, repo);
+  const queued = readGoalQueue(store.dir).goals;
+  assert.equal(queued.length, 1, "the tidy-up goal waits behind the queued one");
+  assert.ok(queued[0].text.startsWith("Tidy-up left over:"), queued[0].text);
+  assert.ok(queued[0].text.includes("Run the final tests") && queued[0].text.includes("Update the changelog"));
+  assert.equal(queued[0].dir, repo);
+  assert.equal(tidyNotes().length, 1);
+  assert.match(tidyNotes()[0], /Tidy-up: 2 open items queued as a follow-up goal/);
   store.update((s) => { s.goal = null; s.jobs = []; });
 
   // ---- stepView
