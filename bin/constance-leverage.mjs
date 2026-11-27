@@ -13,8 +13,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fmtTokens } from "./constance-tokens.mjs";
 
-export const TARGET_PER_PCT = 5e6;    // free-agent tokens per 1% of her session
-export const TARGET_PER_SESSION = 1e9;
+export const TARGET_PER_PCT = 10e6;   // free-agent tokens per 1% of her session
+export const TARGET_PER_SESSION = 2e9;
 const MAX_LINES = 2000;
 const MIN_SPENT_PCT = 0.5;           // below this, per-1% math gives silly numbers
 
