@@ -14,6 +14,7 @@ import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs"
 import { bwrapWorks, sandboxProblem } from "./constance-sandbox.mjs";
 import { OPUS } from "./constance-takeover.mjs";
 import { openStore, doneFile } from "./constance-jobs.mjs";
+import { holdsSession } from "./constance-slots.mjs";
 import { planSpare } from "./constance-spare.mjs";
 import { openItems as openBacklog } from "./constance-backlog.mjs";
 
@@ -178,12 +179,14 @@ export function tailFile(f, n = 8192) {
 // same — her later review only confirms it or reverts it.
 export const asAccepted = (jobs) => jobs.map((j) => (j.status === "merged" ? { ...j, status: "accepted" } : j));
 
-// Copies of one agent that still hold their slot: held (waiting for room on the
-// machine), waiting/running, finished and awaiting review (the branch isn't
-// merged yet), merged and awaiting its background review, or conflicted (left
-// for the owner). Accepted, sent-back and stopped jobs free their number.
+// Copies of one agent that still hold their slot: a copy counts while it
+// holds a live agent session (constance-slots' holdsSession — waiting/running,
+// plus a held copy mid-launch). A finished job frees its session the moment it
+// lands even though its files stay claimed through review (lockedFiles
+// elsewhere); merged, conflicted, accepted, sent-back and stopped jobs hold
+// nothing.
 export function copySlots(s, agent, dir) {
-  return s.jobs.filter((j) => j.agent === agent && j.dir === dir && j.copy && ["held", "waiting", "running", "finished", "merged", "conflict"].includes(j.status));
+  return s.jobs.filter((j) => j.agent === agent && j.dir === dir && j.copy && holdsSession(j));
 }
 
 // Goal history: goal records only — the end-of-goal ratio report shares the
