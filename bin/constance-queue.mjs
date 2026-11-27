@@ -1,7 +1,9 @@
 // Constance's ready-task queue: a short list of well-defined next tasks per
 // project, kept in her state folder (queue.json, outside any repo). She fills
-// it while planning a goal; when a job finishes and passes review, the next
-// queued task for that project is handed to the same agent automatically.
+// it while planning a goal; ready tasks are handed out automatically — every
+// sweep, a free copy slot takes the oldest task that fits (an agent-less task
+// goes to the first copy agent with room), and a passed review hands the next
+// task out right away too.
 // Every task belongs to the goal it was queued in (`goal`): it is only ever
 // handed out, shown or counted while that goal runs. A task left pending when
 // its goal ends never leaks into the next goal on the same project (its item
@@ -77,8 +79,8 @@ function projectList(data, projectDir) {
 const isTask = (t) => t !== null && typeof t === "object";
 
 // Add a ready task for a project. agent is optional: empty means "any free
-// agent" — a copy agent when the caller reports free slots, else whoever
-// finishes the current job. Returns the stored task.
+// agent" — a copy agent when the caller reports free slots, else (on review
+// accept) the agent whose job was just accepted. Returns the stored task.
 export function addTask(projectDir, { task, files = [], agent = "", items = [], title = "", goal = "" }, dir = stateDir()) {
   const text = String(task || "").trim();
   if (!text) throw new Error("queue needs a task");
