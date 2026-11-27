@@ -232,40 +232,48 @@ fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 $C queue --task "add h" --files h.txt >> "${root}/queue.out" 2>&1
 $C queue --task "add i" --files i.txt >> "${root}/queue.out" 2>&1
-$C queue --task "add j" --files j.txt >> "${root}/queue.out" 2>&1
+$C queue --task "add j" --files j.txt --agent copilot >> "${root}/queue.out" 2>&1
 $C queue rm 3 >> "${root}/queue.out" 2>&1
 $C queue >> "${root}/queue.out" 2>&1
 $C delegate --agent grok --files q.txt --task "add q" >> "${root}/queue.out" 2>&1
 touch "${root}/go"
 $C wait --timeout 30 > "${root}/wait-q1.json"
-$C review 8 accept --note "q ok" > "${root}/review-q1.txt" 2>&1
+id1=$(grep -o '"id": [0-9]*' "${root}/wait-q1.json" | head -1 | grep -o '[0-9]*')
+$C review "$id1" accept --note "ok" > "${root}/review-q1.txt" 2>&1
 $C wait --timeout 30 > "${root}/wait-q2.json"
-$C review 9 accept --note "h ok" > "${root}/review-q2.txt" 2>&1
+id2=$(grep -o '"id": [0-9]*' "${root}/wait-q2.json" | head -1 | grep -o '[0-9]*')
+$C review "$id2" accept --note "ok" > "${root}/review-q2.txt" 2>&1
 $C wait --timeout 30 > "${root}/wait-q3.json"
-$C review 10 accept --note "i ok" > "${root}/review-q3.txt" 2>&1
+id3=$(grep -o '"id": [0-9]*' "${root}/wait-q3.json" | head -1 | grep -o '[0-9]*')
+$C review "$id3" accept --note "ok" > "${root}/review-q3.txt" 2>&1
 echo "Queue report: q, h and i all done."
 `, { mode: 0o755 });
 assert.equal(run("start", "--dir", repo, "--goal", "queue goal").status, 0);
 assert.ok(await until(() => status().goal && status().goal.status === "done"), "the queue goal finishes: " + JSON.stringify(status().goal));
 {
   const qs = status();
-  const byId = Object.fromEntries(qs.jobs.map((j) => [j.id, j]));
-  assert.equal(byId[8].task, "add q"); assert.equal(byId[8].status, "accepted");
-  assert.equal(byId[9].task, "add h"); assert.equal(byId[9].agent, "grok", "the queued task went to the same agent");
-  assert.equal(byId[9].status, "accepted");
-  assert.equal(byId[10].task, "add i"); assert.equal(byId[10].status, "accepted");
-  assert.equal(qs.jobs.length, 3, "exactly three jobs: the delegate plus two auto-handed");
+  // Since 1.50.0 fillSlots() hands ready tasks to any free copy slot on every
+  // sweep, so job ids and agents are not the old accept-only order — look jobs
+  // up by task text and check each queued task was handed out exactly once.
+  const goalJobs = qs.jobs.filter((j) => j.goal === qs.goal.id);
+  for (const task of ["add q", "add h", "add i"]) {
+    const matches = goalJobs.filter((j) => j.task === task);
+    assert.equal(matches.length, 1, `"${task}" was handed out exactly once: ` + JSON.stringify(goalJobs.map((j) => [j.id, j.task, j.status])));
+    assert.equal(matches[0].status, "accepted");
+  }
+  assert.equal(goalJobs.length, 3, "exactly three jobs: the delegate plus two auto-handed");
+  assert.ok(!goalJobs.some((j) => j.task === "add j"), "the removed task was never handed out");
   const qout = fs.readFileSync(path.join(root, "queue.out"), "utf8");
   assert.match(qout, /Queued as task 1/, "first queued task got id 1");
   assert.match(qout, /removed/, "queue rm worked");
-  assert.match(qout, /1\. add h[\s\S]*2\. add i/, "the queue listing shows the pending tasks");
+  // The listing itself is racy now: fillSlots may already have handed h and i
+  // to free copy slots before `queue` prints it (it can even be empty).
   assert.doesNotMatch(qout, /add j/, "the removed task is gone");
-  assert.match(fs.readFileSync(path.join(root, "review-q1.txt"), "utf8"), /Next queued task went to grok as job 9/);
-  assert.match(fs.readFileSync(path.join(root, "review-q2.txt"), "utf8"), /Next queued task went to grok as job 10/);
-  assert.match(fs.readFileSync(path.join(root, "review-q3.txt"), "utf8"), /Job 10 accepted\.(\s|$)/, "nothing left queued after the last accept");
+  for (const f of ["review-q1.txt", "review-q2.txt", "review-q3.txt"])
+    assert.match(fs.readFileSync(path.join(root, f), "utf8"), /Job \d+ accepted/, f + " shows its job was accepted");
   const w1 = JSON.parse(fs.readFileSync(path.join(root, "wait-q1.json"), "utf8"));
-  assert.equal(w1.review.queue.length, 2, "wait showed the two pending tasks");
-  assert.deepEqual(w1.review.queue.map((t) => t.task), ["add h", "add i"]);
+  assert.ok(w1.review, "wait returned a job to review");
+  assert.deepEqual(w1.review.queue, [], "fillSlots had already emptied the ready queue");
   assert.equal(qs.queue.length, 0, "status reports an empty queue once all are handed");
   for (const f of ["q.txt", "h.txt", "i.txt"]) assert.ok(fs.existsSync(path.join(repo, f)), f + " exists");
   assert.equal(git("status", "--porcelain").trim(), "", "the repo is clean: every auto-handed job stayed in its files");
