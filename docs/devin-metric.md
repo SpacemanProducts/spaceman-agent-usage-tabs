@@ -200,3 +200,20 @@ Nothing is ever guessed or zero-filled:
   all — Devin jobs that reported no tokens make it "can't tell", not 0.
 - The report prints `not available` for every missing number and "none
   recorded" / "none." for empty lists.
+
+## Tests
+
+- `bin/constance-devinmetric.test.mjs` — unit tests: `sample()` counting
+  rules and cause attribution on hand-built snapshots (including explicit
+  `causes` winning), `addSample`/`readSamples` metric.jsonl round-trip with
+  torn lines skipped, and `summarize()`/`today()` time-weighting,
+  exclusions, from/to filtering and the `"not available"` contract.
+- `bin/constance-devinmetric.idle.test.mjs` — end-to-end idle-cause checks:
+  synthetic snapshots through `sample()` + `summarize()` assert each cause
+  (`planning`, `review`, `clash`, `empty`, `ending`, `memory`, `limits`)
+  lands in `idleMinutes` as documented, limit-paused/inactive spans count
+  for nothing, and gaps over 2 minutes are capped at `MAX_GAP_MS`.
+
+One caveat (job 583 finding): `summarize()` gives **all** idle slots in a
+sample to its single dominant cause — `dominantCause` picks one cause per
+sample, so `idleMinutes` is a coarse attribution, not a per-slot split.
