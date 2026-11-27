@@ -77,7 +77,8 @@ function affectedFromSuite(result, tests) {
       })),
     };
   }
-  if (Number.isFinite(r.ran) || Number.isFinite(r.passed) || Array.isArray(r.failed)) {
+  if (Number.isFinite(r.ran) || Number.isFinite(r.passed)
+    || (Array.isArray(r.failed) && !("ok" in r) && !("output" in r))) {
     return {
       ran: Number.isFinite(r.ran) ? r.ran : list.length,
       passed: Number.isFinite(r.passed) ? r.passed : 0,
