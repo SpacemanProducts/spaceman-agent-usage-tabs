@@ -31,17 +31,21 @@ import { assertProjectDir } from "./constance-projectdir.mjs";
 // `env` adds variables inside (Cursor only looks in the keyring when a display
 // is named; the ":99" here points at nothing — no display socket is visible).
 export const PROFILES = {
-  antigravity: { rw: [".gemini", ".config/antigravity"], keyring: true },
+  // `ro` paths (relative to $HOME) are bound read-only on top of the agent's
+  // writable folders: settings/hooks/config the agent may read but must not
+  // rewrite. Never a credential file (.credentials.json, auth.json,
+  // oauth_creds.json, credentials.toml) and never .claude.json itself.
+  antigravity: { rw: [".gemini", ".config/antigravity"], ro: [".gemini/settings.json"], keyring: true },
   grok: { rw: [".grok"] },
-  copilot: { rw: [".copilot", ".cache/copilot"], keyring: true },
-  devin: { rw: [".config/devin", ".local/share/devin", ".cache/devin"] },
-  codex: { rw: [".codex", ".local/state/codex"] },
-  cursor: { rw: [".cursor", ".config/cursor", ".local/share/cursor-agent", ".local/state/cursor", ".cache/cursor-compile-cache"], keyring: true, env: { DISPLAY: ":99" } },
+  copilot: { rw: [".copilot", ".cache/copilot"], ro: [".copilot/mcp-config.json"], keyring: true },
+  devin: { rw: [".config/devin", ".local/share/devin", ".cache/devin"], ro: [".config/devin/config.json", ".local/share/devin/cli/_versions"] },
+  codex: { rw: [".codex", ".local/state/codex"], ro: [".codex/config.toml"] },
+  cursor: { rw: [".cursor", ".config/cursor", ".local/share/cursor-agent", ".local/state/cursor", ".cache/cursor-compile-cache"], ro: [".cursor/mcp.json", ".cursor/hooks.json"], keyring: true, env: { DISPLAY: ":99" } },
   freebuff: { rw: [".config/manicode", ".freebuff"] },
-  kilo: { rw: [".config/kilo", ".local/share/kilo", ".cache/kilo"] },
+  kilo: { rw: [".config/kilo", ".local/share/kilo", ".cache/kilo"], ro: [".config/kilo/kilo.jsonc"] },
   // Opus as a worker ("Give it to Opus", bin/constance-takeover.mjs): Claude Code's own
   // config/login folder, and its settings file, bound only when it already exists.
-  claude: { rw: [".claude"], files: [".claude.json"] },
+  claude: { rw: [".claude"], files: [".claude.json"], ro: [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"] },
 };
 
 // Read-only toolchain and git identity, brought back into the empty home.
@@ -204,6 +208,12 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
   for (const rel of profile(agent).files || []) {
     const p = path.join(home, rel);
     if (exists(p) && fs.statSync(p).isFile()) a.push("--bind", p, p);
+  }
+  // The profile's `ro` paths sit on top of its writable binds: readable, never
+  // writable. Same exists() guard — bwrap can't bind what isn't there.
+  for (const rel of profile(agent).ro || []) {
+    const p = path.join(home, rel);
+    if (exists(p)) a.push("--ro-bind", p, p);
   }
   a.push("--bind", proj, proj);
   a.push(...protectedBinds(proj, exists));
