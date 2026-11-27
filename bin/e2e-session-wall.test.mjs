@@ -61,7 +61,11 @@ echo "{\\"summary\\": \\"added \${name%.*}\\", \\"commit\\": \\"$c\\", \\"files\
 // Fake Constance (the claude CLI). Each run appends a tag to claude-runs.log so the test
 // can count her starts without tripping over the multi-line role prompt:
 //   wall-first — the wall goal's first run: delegates the job, then exits 1 with Claude
-//     Code's real limit line and a reset two minutes out (computed at run time, in UTC).
+//     Code's real limit line and a reset about 40-60 s out (computed at run time, in
+//     UTC). The reset text only carries minutes, so the fake waits for the top of a
+//     minute (second <= 18, always reached within ~42 s — well inside the test's 60 s
+//     pause budget) and names the next boundary: a stated time inside the driver's
+//     first 60 s wall tick resumes her one tick sooner than a later one.
 //   resume    — the fresh session after the wall (its prompt says it is picking up
 //     after "her limit wall"; only the wall goal ever resumes): reviews the job,
 //     accepts it and reports. No session is ever --resume'd.
@@ -83,7 +87,21 @@ if [[ "$tag" == "resume" ]]; then
   exit 0
 elif [[ "$tag" == "wall-first" ]]; then
   $C delegate --agent grok --files w.txt --task "add w for the wall goal" >> "${root}/brain-wall.out" 2>&1
-  reset=$(date -u -d '+120 seconds' '+%b %d, %H:%M')
+  # State the next minute boundary while the second hand is at <= 18: the stated reset
+  # then lands ~40-60 s out — inside the assert's 30-200 s window, past the 60 s resume
+  # grace plus a hair, and always early enough for the driver's first 60 s wall tick.
+  # The loop always finds such a second within ~42 s; the +95 s line is only a fallback.
+  reset=""
+  for _ in $(seq 1 50); do
+    s=$(date +%S); s=$((10#$s))
+    if [ "$s" -le 18 ]; then
+      b=$(( ($(date +%s) / 60 + 1) * 60 ))
+      reset=$(date -u -d "@$b" '+%b %d, %H:%M')
+      break
+    fi
+    sleep 1
+  done
+  [ -n "$reset" ] || reset=$(date -u -d '+95 seconds' '+%b %d, %H:%M')
   echo "You've hit your 5-hour limit · resets $reset (UTC)"
   exit 1
 elif [[ "$tag" == "hundred" ]]; then
@@ -113,11 +131,11 @@ const worktrees = path.join(root, "worktrees");
 const env = { ...process.env, CONSTANCE_WORKTREES: worktrees, HOME: fakeHome, SQUAD_PROJECTS: path.join(fakeHome, "Projects"),
   XDG_STATE_HOME: state, XDG_CONFIG_HOME: path.join(root, "config"), XDG_CACHE_HOME: path.join(root, "cache"),
   XDG_DATA_HOME: path.join(fakeHome, ".local", "share"), PATH: `${bin}:${process.env.PATH}`,
-  CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", CONSTANCE_NO_NOTIFY: "1" };
+  CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", CONSTANCE_WAIT_TICK_MS: "1000", CONSTANCE_NO_NOTIFY: "1" };
 const run = (...a) => spawnSync("node", [CLI, ...a], { env, encoding: "utf8" });
 const status = () => JSON.parse(run("status").stdout);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (fn, ms = 20000, step = 200) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(step); } return false; };
+const until = async (fn, ms = 20000, step = 400) => { const end = Date.now() + ms; while (Date.now() < end) { if (await fn()) return true; await sleep(step); } return false; };
 // Cheap reads straight from her state files — status() spawns a whole CLI call, so the
 // tight poll loops use these and only call status() where a field needs computing.
 const goal = () => { try { return JSON.parse(fs.readFileSync(path.join(storeDir, "jobs.json"), "utf8")).goal; } catch { return null; } };
@@ -126,6 +144,22 @@ const logLines = () => { try { return fs.readFileSync(path.join(storeDir, "log.j
 const claudeRuns = () => { try { return fs.readFileSync(path.join(root, "claude-runs.log"), "utf8").trim().split("\n").filter(Boolean); } catch { return []; } };
 const wallPath = path.join(storeDir, "wall.json");
 const keepGoingPath = path.join(storeDir, "keep-going.json");
+// `stop` kills the driver pid recorded on the goal; this sweep makes sure no detached
+// `constance.mjs drive` from THIS run survives anyway. A process matches only when its
+// cmdline is the driver AND its env carries this run's scratch XDG_STATE_HOME, so a real
+// session's driver (or another job's worktree) can never match.
+const killDrivers = (sig = "SIGTERM") => {
+  let pids = [];
+  try { pids = fs.readdirSync("/proc").filter((d) => /^\d+$/.test(d)); } catch { return; }
+  for (const d of pids) {
+    try {
+      const cmd = fs.readFileSync(`/proc/${d}/cmdline`, "utf8");
+      if (!cmd.includes("constance.mjs") || !cmd.includes("drive")) continue;
+      if (!fs.readFileSync(`/proc/${d}/environ`, "utf8").includes(`XDG_STATE_HOME=${state}`)) continue;
+      process.kill(Number(d), sig);
+    } catch {}
+  }
+};
 
 try {
   // ---- Goal 1: her own session limit mid-goal. wall.json gets the stated reset, the goal
@@ -138,7 +172,7 @@ try {
   assert.equal(wall.stated, true, "the reset time was read from Claude's line");
   assert.match(wall.text, /hit your/, "wall.json keeps Claude's own words");
   assert.ok(wall.until > Date.now(), "the wall stands until the stated reset");
-  assert.ok(wall.until - wall.at > 30e3 && wall.until - wall.at < 200e3, `until is about two minutes out, got ${wall.until - wall.at} ms`);
+  assert.ok(wall.until - wall.at > 30e3 && wall.until - wall.at < 200e3, `until is about a minute out, got ${wall.until - wall.at} ms`);
   {
     const g = goal(), st = status();
     assert.match(g.pauseReason, /hit its limit/, "the pause reason names the wall");
@@ -191,9 +225,10 @@ try {
     assert.equal(st.pace.mode, "stop"); assert.equal(st.pace.hard, true);
     assert.match(st.goal.pauseReason, /100%/, "the pause reason is the hard stop, not the wall");
   }
-  // Keep going can't override a window at 100%: over a full driver cycle she stays paused,
-  // pace stays a hard stop and claude is never started.
-  const obsEnd = Date.now() + 75000;
+  // Keep going can't override a window at 100%: over a full driver cycle (its pause
+  // loop sleeps a hardcoded 60 s, so 65 s always spans one) she stays paused, pace
+  // stays a hard stop and claude is never started.
+  const obsEnd = Date.now() + 65000;
   while (Date.now() < obsEnd) {
     const g = goal();
     assert.equal(g?.status, "paused", "still paused at 100% despite Keep going");
@@ -230,6 +265,9 @@ try {
 } finally {
   try { run("stop"); } catch {}
   await sleep(300);
+  killDrivers("SIGTERM");
+  await sleep(200);
+  killDrivers("SIGKILL");
   try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
 }
 console.log("e2e-session-wall: ok");
