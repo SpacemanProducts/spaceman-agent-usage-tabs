@@ -51,6 +51,11 @@ put(path.join(home, ".grok", "auth.json"), "{}\n");     // grok's own login fold
 fs.mkdirSync(proj, { recursive: true });
 execFileSync("git", ["-C", proj, "init", "-q"]);
 const env = { ...process.env, HOME: home, SSH_AUTH_SOCK: "/run/user/1000/ssh-agent.sock" };
+// Inside the self-merge suite box /run is an empty tmpfs, and the worker
+// sandbox ro-binds / then mounts --tmpfs /run/user/<uid>: bwrap can only mount
+// over a path that already exists and can't mkdir under the read-only bind.
+// On a normal host the dir is already there; make it when it isn't.
+try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
 
 // The "agent": a shell that tries everything and reports, one line per attempt.
 // rm -rf succeeds on a path it can't see (when the temp folder is /tmp, the sandbox's own /tmp
