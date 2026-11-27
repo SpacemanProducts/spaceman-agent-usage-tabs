@@ -49,13 +49,10 @@ import { dropWorktree } from "./constance-worktree.mjs";
 import { tokenMeter, matchJobs } from "./constance-tokens.mjs";
 import { parseItems, parseItemArg, checklist } from "./constance-checklist.mjs";
 import { goalRecord } from "./constance-board.mjs";
-import { readGoalQueue, addGoal, removeGoal, editGoal, moveGoal, takeNext, pauseQueue, resumeQueue, queueStops, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
-import { useItOrLoseItOn } from "./constance-spare.mjs";
-import { formatItem } from "./constance-backlog.mjs";
-import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs";
+import { readGoalQueue, addGoal, removeGoal, editGoal, moveGoal, takeNext, resumeQueue, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
 import { bestReturnLesson } from "./constance-leverage.mjs";
-import { keepTokens, leverageView, ratioReportFor, bindStatusDeps } from "./constance-statusview.mjs";
-import { checkStuck, takeOver, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
+import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
+import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
@@ -63,7 +60,7 @@ import { dispatch } from "./constance-commands.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands } from "./constance-selfmerge.mjs";
-import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, readSettings, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, sparePlan } from "./constance-ctx.mjs";
+import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
 // constance-atomic.test.mjs imports this file for writeAtomic/alive.
@@ -507,116 +504,6 @@ function recordHistory(fresh = true) {
 // Quiet desktop notice (no sound: only the reset cha-ching makes noise).
 function tellOwner(title, body) {
   try { spawnSync("notify-send", ["-a", "Constance", "-t", "10000", "-u", "normal", "-i", "dialog-warning", "-h", "boolean:suppress-sound:true", title, body], { env: ENV, timeout: 5000, stdio: "ignore" }); } catch {}
-}
-
-// A goal just ended (done or failed) in the driver. Record it; then either stop the goal queue and
-// tell the owner why, or start the next queued goal. Returns true when a next goal was started.
-function afterGoal() {
-  const s = store.read(), g = s.goal;
-  if (!g || ["running", "paused"].includes(g.status)) return false;
-  // Only `stop` reasons halt the queue; `notes` (a failed goal, unreviewed or
-  // merged jobs, open checklist items) are kept on the goal and logged, then
-  // the queue goes on. queueStops() sees the jobs as they are — merged jobs
-  // included — and counts them as accepted for the checklist itself.
-  const { stop, notes } = queueStops(g, s.jobs, { practice: practiceMode() });
-  if (stop.length || notes.length) {
-    const text = stop.join("; ");
-    store.update((x) => {
-      if (x.goal && x.goal.id === g.id) {
-        if (notes.length) x.goal.endNotes = notes;
-        if (stop.length) x.goal.needsOwner = text.charAt(0).toUpperCase() + text.slice(1) + ".";
-      }
-    });
-  }
-  if (notes.length) store.log({ kind: "note", text: `Goal ended with: ${notes.join("; ")}. The queue goes on.` });
-  recordHistory();
-  try { ratioReportFor(g); } catch (e) { store.log({ kind: "note", text: `Ratio report not written: ${e.message}` }); }
-  const q = readGoalQueue(store.dir);
-  if (stop.length) {
-    const text = stop.join("; ");
-    if (q.goals.length) {
-      pauseQueue(store.dir, text);
-      store.log({ kind: "needs-you", text: `Goal queue stopped: ${text}. ${q.goals.length} goal${q.goals.length === 1 ? "" : "s"} wait for you.` });
-      tellOwner("Constance needs you", `${text}. The goal queue is stopped until you start the next goal.`);
-    } else if (g.fromQueue || g.fromSpare) {
-      // The queue ran dry on a goal that needs the owner: the morning report says so (one notice, not two).
-      store.log({ kind: "needs-you", text: `${text}.` });
-      morningReport();
-    } else {
-      store.log({ kind: "needs-you", text: `${text}.` });
-      tellOwner("Constance needs you", `${text}.`);
-    }
-    return false;
-  }
-  // The owner paused the queue: this goal is done and nothing else starts (no queued goal and
-  // no use-it-or-lose-it goal) until "Resume queue".
-  if (q.ownerPaused) {
-    if (q.goals.length) store.log({ kind: "queue", text: `Queue paused: ${q.goals.length} goal${q.goals.length === 1 ? " waits" : "s wait"} until you press Resume queue.` });
-    else if (g.fromQueue || g.fromSpare) morningReport();
-    return false;
-  }
-  const next = takeNext(store.dir);
-  if (!next) {
-    // The queue is empty. Room an agent would lose at a reset goes to the project's backlog
-    // first (use it or lose it); when there's nothing worth doing, the morning report goes out.
-    if (startSpareGoal(g)) return true;
-    if (g.fromQueue || g.fromSpare) morningReport();
-    return false;
-  }
-  let dir;
-  try { dir = resolveDir(next.dir); }
-  catch (e) {
-    pauseQueue(store.dir, `the next goal's folder can't be used: ${e.message}`);
-    // Put it back first in line so nothing is lost.
-    const back = addGoal(store.dir, next); moveGoal(store.dir, back.id, "top");
-    store.log({ kind: "needs-you", text: `Goal queue stopped: the next goal's folder can't be used (${e.message}).` });
-    tellOwner("Constance needs you", `The next queued goal's folder can't be used: ${e.message}`);
-    return false;
-  }
-  const res = beginGoal(next.text, dir, { fromQueue: next.id, driverPid: process.pid });
-  if (res.busy) return false;
-  store.log({ kind: "note", text: "Started the next goal from the goal queue." });
-  spawnWatcher();
-  return true;
-}
-
-// ---------------------------------------------------------------- use it or lose it, and the morning report
-const spareFile = () => path.join(store.dir, "spare.json");
-function readSpare() { try { const d = JSON.parse(fs.readFileSync(spareFile(), "utf8")); return { used: Array.isArray(d.used) ? d.used : [] }; } catch { return { used: [] }; } }
-
-// When the goal queue is empty and an agent has room it would lose before a reset, start one goal
-// made only of the project's own backlog items (never invented work). Once per reset window, so it
-// can't loop; the setting (constanceUseItOrLoseIt) turns it off.
-function startSpareGoal(g) {
-  if (!g?.dir || !useItOrLoseItOn(readSettings())) return false;
-  let plan;
-  try { plan = sparePlan(g.dir); } catch { return false; }
-  const seen = readSpare().used;
-  const key = (p) => `${p.agent}:${p.window.title}:${p.window.resetsAt}`;
-  const picks = plan.picks.filter((p) => !seen.includes(key(p)));
-  if (!picks.length) return false;
-  const names = Object.fromEntries((readData().agents || []).map((a) => [a.id, a.name || a.id]));
-  const lines = [];
-  for (const p of picks) for (const it of p.items)
-    lines.push(`${lines.length + 1}. ${p.agent === "claude" ? "You (Constance) do this yourself" : `Hand to ${names[p.agent] || p.agent}`}: ${formatItem(it)} (backlog #${it.id})`);
-  const text = [`Use it or lose it: ${plan.reason} Work only on these items from this project's backlog (.constance/backlog.md). If one turns out not to be worth doing, skip it and say why: never make work just to use the room. When an item is finished run \`C backlog done N\` with its backlog number.`, ...lines].join("\n");
-  const res = beginGoal(text, g.dir, { fromSpare: true, driverPid: process.pid });
-  if (res.busy) return false;
-  writeAtomic(spareFile(), JSON.stringify({ used: [...seen, ...picks.map(key)].slice(-200) }) + "\n");
-  store.log({ kind: "note", text: `Use it or lose it: started a backlog goal (${picks.map((p) => `${names[p.agent] || p.agent} ${p.window.title}`).join(", ")}).` });
-  spawnWatcher();
-  return true;
-}
-
-// The morning report: what got done since the last one, tokens, and what needs the owner.
-function morningReport() {
-  try {
-    const rep = buildReport({ records: readHistory(), since: lastReportAt(store.dir) });
-    const file = writeReport(store.dir, rep);
-    store.log({ kind: "morning", text: rep.text.trim(), file });
-    tellOwner(rep.title, rep.body);
-    return rep;
-  } catch (e) { store.log({ kind: "note", text: `Morning report not written: ${e.message}` }); return null; }
 }
 
 // `goals`: the owner's goal queue.
