@@ -75,7 +75,8 @@ function metricPct(metricToday) {
   return "not available";
 }
 
-export function overview({ instances = [], poolMax = 10, metricToday = null } = {}) {
+export function overview(opts = {}) {
+  const { instances = [], poolMax = 10, metricToday = null } = opts && typeof opts === "object" ? opts : {};
   const rows = (Array.isArray(instances) ? instances : []).map(row);
   return {
     rows,
