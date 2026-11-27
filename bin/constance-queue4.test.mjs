@@ -35,9 +35,9 @@ fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePra
 // Fake Constance: which goal is running comes from jobs.json (a wall resume and a
 // failure retry both get the generic "you were interrupted" prompt, not the goal
 // text). alpha and delta just tick their one item and report; beta hits the wall
-// on its first run (a reset ~3 minutes out, like the wall-resume test) and ticks
-// its item on the resumed run; gamma always fails; owner-stop ticks its item and
-// flags the owner.
+// on its first run (a reset about a minute out — still safely future under the
+// stated reset's minute precision) and ticks its item on the resumed run;
+// gamma always fails; owner-stop ticks its item and flags the owner.
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 S="${cdir}/jobs.json"
@@ -50,7 +50,7 @@ case "$gtext" in
   *queue-beta*)
     n=0; [[ -f "${root}/beta-runs" ]] && n=$(cat "${root}/beta-runs"); n=$((n+1)); echo "$n" > "${root}/beta-runs"
     if [[ "$n" == "1" ]]; then
-      echo "You've hit your 5-hour limit · resets $(date -u -d '+3 minutes' '+%-I:%M%p') (UTC)"
+      echo "You've hit your 5-hour limit · resets $(date -u -d '+70 seconds' '+%-I:%M%p') (UTC)"
       exit 1
     fi
     $C check 1 --note "done after the reset" >> "${root}/brain.out" 2>&1
@@ -76,7 +76,21 @@ fs.writeFileSync(path.join(proc, "loadavg"), "0.10 0.50 0.50 1/500 999\n");
 fs.writeFileSync(path.join(proc, "meminfo"), "MemTotal:       33554432 kB\nMemFree:        20971520 kB\nMemAvailable:   20971520 kB\n");
 const worktrees = path.join(root, "worktrees");
 assert.ok(path.isAbsolute(bin), `fake bin dir is not absolute: ${bin}`);
-const env = { ...process.env, CONSTANCE_WORKTREES: worktrees, HOME: fakeHome, SQUAD_PROJECTS: path.join(fakeHome, "Projects"), XDG_STATE_HOME: state, PATH: `${bin}:${process.env.PATH}`, CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", CONSTANCE_NO_NOTIFY: "1", XDG_DATA_HOME: path.join(fakeHome, ".local", "share") };
+// The driver sleeps real minutes between its checks (wall-resume ticks, a
+// failed run's "retrying in a minute"). A tiny preload scales setTimeout and
+// setInterval in every node child ~20x via NODE_OPTIONS, so those waits elapse
+// in seconds; Date.now() is untouched, so wall.json's stated reset and its 60 s
+// resume grace still run on the real clock and every assert still holds.
+const timeScale = path.join(root, "time-scale.cjs");
+fs.writeFileSync(timeScale, `const F = 0.05;
+const st = globalThis.setTimeout, si = globalThis.setInterval;
+const patch = (real) => function (cb, ms, ...a) {
+  return typeof cb === "function" && typeof ms === "number" ? real(cb, ms * F, ...a) : real(cb, ms, ...a);
+};
+globalThis.setTimeout = patch(st);
+globalThis.setInterval = patch(si);
+`);
+const env = { ...process.env, CONSTANCE_WORKTREES: worktrees, HOME: fakeHome, SQUAD_PROJECTS: path.join(fakeHome, "Projects"), XDG_STATE_HOME: state, PATH: `${bin}:${process.env.PATH}`, CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", CONSTANCE_NO_NOTIFY: "1", XDG_DATA_HOME: path.join(fakeHome, ".local", "share"), NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require ${timeScale}`].filter(Boolean).join(" ") };
 const run = (...a) => spawnSync("node", [CLI, ...a], { env, encoding: "utf8" });
 const status = () => JSON.parse(run("status").stdout);
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; while (Date.now() < end) { if (fn()) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
