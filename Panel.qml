@@ -11,6 +11,7 @@ import "tab-order.js" as TabOrder
 import "fixes.js" as Fixes
 import "usage-colors.js" as UsageColors
 import "constance-last-goal.js" as LastGoal
+import "panel/constance"
 
 // Cook Meter (plugin id spaceman.agent-usage-tabs). Display only: bin/collect.mjs writes data.json, this file
 // watches it. Written from scratch; shares no code or state with other plugins.
@@ -4674,94 +4675,12 @@ Panel {
 
           // ---------------- Welcome view: the first-run screen, three tips and a dismiss button.
           // Shows on the first panel open after install until "Got it" writes welcomeDismissed.
-          Column {
-            id: welcomeView
-            visible: root.welcomeOpen
-            width: parent.width
-            spacing: Style.space(14)
-            Column {
-              width: parent.width
-              spacing: Style.space(6)
-              Text {
-                textFormat: Text.PlainText
-                text: "Cook Meter watches your AI coding agents so you know exactly when you can go cook."
-                color: root.foreground
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-                wrapMode: Text.WordWrap
-                width: parent.width
-              }
-              Text {
-                textFormat: Text.PlainText
-                text: "Three things worth knowing:"
-                color: root.dim
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.bodySmall
-              }
-            }
-            Repeater {
-              model: [
-                { n: "1", t: "One glance is enough — the bar number and each tab's chip colors are the session and weekly meters: green under 60%, amber to 85%, red above. A reset plays a cha-ching and flashes the chip." },
-                { n: "2", t: "Click any tab for its limits, models and tokens by day. Drag chips to reorder; the gear holds the switches, and CS / C run Claude Squad and Constance." },
-                { n: "3", t: "Only installed agents get a tab, and only plan limits, usage and resets are shown — never credit balances or spend. Logins are read-only; nothing is sent anywhere but each vendor's own endpoint." }
-              ]
-              delegate: Rectangle {
-                required property var modelData
-                width: parent.width
-                height: welcomeTipText.implicitHeight + Style.space(20)
-                radius: Style.cornerRadius
-                color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.05)
-                Row {
-                  anchors.fill: parent
-                  anchors.margins: Style.space(10)
-                  spacing: Style.space(10)
-                  Rectangle {
-                    width: Style.space(22); height: width; radius: width / 2
-                    color: Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.2)
-                    border.width: 1; border.color: root.soft(Color.accent, 0.6)
-                    Text {
-                      anchors.centerIn: parent
-                      textFormat: Text.PlainText
-                      text: modelData.n
-                      color: Color.accent
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.bodySmall
-                      font.bold: true
-                    }
-                  }
-                  Text {
-                    id: welcomeTipText
-                    width: parent.width - Style.space(52)
-                    textFormat: Text.PlainText
-                    text: modelData.t
-                    color: root.foreground
-                    font.family: root.fontFamily
-                    font.pixelSize: Style.font.bodySmall
-                    wrapMode: Text.WordWrap
-                    anchors.verticalCenter: parent.verticalCenter
-                  }
-                }
-              }
-            }
-            Rectangle {
-              width: parent.width
-              height: welcomeGoLabel.implicitHeight + Style.space(20)
-              radius: Style.cornerRadius
-              color: welcomeGoArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.3) : Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.18)
-              border.width: 1
-              border.color: root.soft(Color.accent, 0.9)
-              Text {
-                id: welcomeGoLabel
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: "Got it"
-                color: Color.accent
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.body
-                font.bold: true
-              }
-              MouseArea { id: welcomeGoArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.dismissWelcome() }
-            }
+          WelcomeView {
+            open: root.welcomeOpen
+            foreground: root.foreground
+            dim: root.dim
+            fontFamily: root.fontFamily
+            onDismissed: root.dismissWelcome()
           }
 
           // ---------------- Settings view: replaces the agent details while open
