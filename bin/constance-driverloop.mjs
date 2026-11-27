@@ -21,7 +21,7 @@ import { checklist } from "./constance-checklist.mjs";
 import { memoryOf, openStep, endStep, beginStep } from "./constance-handoff.mjs";
 import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
 import { queueStops, readGoalQueue, pauseQueue, takeNext, addGoal, moveGoal } from "./constance-goalqueue.mjs";
-import { pendingTasks } from "./constance-queue.mjs";
+import { pendingTasks, readyTasks } from "./constance-queue.mjs";
 import { phase as tidyPhase, isTidyItem } from "./constance-tidyup.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
 import { formatItem } from "./constance-backlog.mjs";
@@ -39,7 +39,7 @@ import { tick as progressTick } from "./constance-progress.mjs";
 import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
 import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
-import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory } from "./constance-ctx.mjs";
+import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots } from "./constance-ctx.mjs";
 
 // The pieces of the driver loop that stayed in constance.mjs: sweep,
 // releaseHeld, fillSlots and renderHandoffNow (the per-tick work and the
@@ -136,10 +136,27 @@ export function decideStep(s) {
   const mem = memoryOf(s.goal);
   const ended = mem.steps.filter((x) => x.endedAt);
   const last = mem.steps.at(-1);
+  const g = s.goal;
+  // With jobs in flight nextStep() plans instead of waiting while a session
+  // slot is free, the ready queue has room and items are open (shouldPlan).
+  // freeSlots: Devin's copy limit minus this project's copy jobs still holding
+  // a session or slot (copySlots — the same count fillSlots and the panel use).
+  // readyTasks: this goal's ready queue, counted the same way the slot
+  // sampler counts it. planning: a brain step is already running.
+  let slots = 0, ready = 0;
+  if (g?.dir) {
+    try { slots = Math.max(0, limitOf("devin") - copySlots(s, "devin", g.dir).length); } catch {}
+    try {
+      const busyFiles = s.jobs.filter((j) => ["held", "waiting", "running"].includes(j.status)).flatMap((j) => j.files || []);
+      ready = readyTasks(g.dir, { busyFiles, goal: g.id }, store.dir).length;
+    } catch {}
+  }
+  const planning = !!(g?.brainPid && alive(g.brainPid, brainCli(g.brainId)));
   return nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
     stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
     lastMark: last && last.endedAt && last.outcome === "ok" && last.mark !== undefined ? last.mark : null, mark: v.mark,
     lastUnclean: !!last && (!last.endedAt || last.outcome !== "ok"),
+    freeSlots: slots, readyTasks: ready, planning,
     ...(ENV.CONSTANCE_REVIEW_WAIT_MS ? { waitMs: Number(ENV.CONSTANCE_REVIEW_WAIT_MS) } : {}) });
 }
 
