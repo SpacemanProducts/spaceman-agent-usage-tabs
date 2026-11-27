@@ -21,6 +21,8 @@ import { checklist } from "./constance-checklist.mjs";
 import { memoryOf, openStep, endStep, beginStep } from "./constance-handoff.mjs";
 import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
 import { queueStops, readGoalQueue, pauseQueue, takeNext, addGoal, moveGoal } from "./constance-goalqueue.mjs";
+import { pendingTasks } from "./constance-queue.mjs";
+import { phase as tidyPhase, isTidyItem } from "./constance-tidyup.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
 import { formatItem } from "./constance-backlog.mjs";
 import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs";
@@ -154,12 +156,38 @@ export function logStepTotals() {
 }
 
 // ---------------------------------------------------------------- goal end and the goal queue
+// A goal that is itself only tidy-up items (queued by the tidy-up check below)
+// never re-queues itself: its first line carries this prefix.
+const TIDY_PREFIX = "Tidy-up left over:";
+const isTidyGoal = (text) => String(text || "").trimStart().startsWith(TIDY_PREFIX);
+
 // A goal just ended (done or failed) in the driver. Record it; then either stop the goal queue and
 // tell the owner why, or start the next queued goal. Returns true when a next goal was started.
 export function afterGoal() {
   const { recordHistory, tellOwner, resolveDir, beginGoal, spawnWatcher } = hooks;
   const s = store.read(), g = s.goal;
   if (!g || ["running", "paused"].includes(g.status)) return false;
+  // Tidy-up (constance-tidyup.mjs): a goal whose only open checklist items are
+  // tidy-up work (final tests, version bump, changelog, docs, the report)
+  // doesn't end with them undone — they are queued as a follow-up goal in the
+  // same folder before the end bookkeeping runs, so takeNext() can start it
+  // like any queued goal. Practice runs and stopped goals queue nothing, and a
+  // goal that is itself only tidy items never chains another one.
+  if (!practiceMode() && g.status !== "stopped" && g.dir && !isTidyGoal(g.text)) {
+    const items = checklist(g, asAccepted(s.jobs)).items.filter((i) => i.state !== "done");
+    if (items.length && items.every((i) => isTidyItem(i.text))) {
+      const jobs = s.jobs.filter((j) => !j.goal || j.goal === g.id);
+      const p = tidyPhase({ items: items.map((i) => ({ text: i.text })), jobs, queue: pendingTasks(g.dir, store.dir, g.id) });
+      if (p === "tidy") {
+        const text = `${TIDY_PREFIX} the open tidy-up items from the goal that just ended.\n` +
+          items.map((i, k) => `${k + 1}. ${i.text}`).join("\n");
+        try {
+          addGoal(store.dir, { text, dir: g.dir });
+          store.log({ kind: "note", text: `Tidy-up: ${items.length} open item${items.length === 1 ? "" : "s"} queued as a follow-up goal.` });
+        } catch (e) { store.log({ kind: "note", text: `Tidy-up goal not queued: ${e.message}` }); }
+      }
+    }
+  }
   // Only `stop` reasons halt the queue; `notes` (a failed goal, unreviewed or
   // merged jobs, open checklist items) are kept on the goal and logged, then
   // the queue goes on. queueStops() sees the jobs as they are — merged jobs
