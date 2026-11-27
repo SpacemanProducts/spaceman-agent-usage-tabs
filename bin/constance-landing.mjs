@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { SELF, ENV, store, arg, out, fail, runDir, readSettings, readData, judged, limitOf, copySlots } from "./constance-ctx.mjs";
-import { safeGit } from "./constance-git.mjs";
+import { safeGit, trackedDirty } from "./constance-git.mjs";
 import { dirtyPaths } from "./constance-guard.mjs";
 import { mergeBranch, dropWorktree, repoBranch } from "./constance-worktree.mjs";
 import { withLock } from "./constance-mergelock.mjs";
@@ -205,6 +205,24 @@ async function landCopy(j, id) {
       const cur = store.read().jobs.find((k) => k.id === id);
       if (!cur || cur.status !== "finished" || cur.selfMerging !== true) return { ok: false, output: "the job was reviewed while the tests ran" };
       return selfMergeBranch(repo, branch);
+    },
+    // Same rebase selfMerge() does under the lock: onto the repo's current
+    // branch, only when the worktree is clean, aborting a started rebase on
+    // conflict. runLanding retests once when the branch moved.
+    rebase: ({ worktree, repo }) => {
+      const base = repoBranch(repo);
+      if (!base) return { ok: true, moved: false };
+      const dirty = trackedDirty(worktree);
+      if (dirty === null || dirty.length) return { ok: false, reason: dirty ? `worktree has uncommitted changes: ${dirty.slice(0, 5).join(", ")}` : "worktree status unreadable" };
+      const head = () => safeGit(worktree, ["rev-parse", "HEAD"]).stdout.trim();
+      const before = head();
+      const rb = safeGit(worktree, ["rebase", base]);
+      if (rb.status !== 0) {
+        const gd = safeGit(worktree, ["rev-parse", "--absolute-git-dir"]).stdout.trim();
+        if (gd && ["rebase-merge", "rebase-apply"].some((d) => fs.existsSync(path.join(gd, d)))) safeGit(worktree, ["rebase", "--abort"]);
+        return { conflict: true, reason: "conflict, rebase failed" };
+      }
+      return { ok: true, moved: head() !== before };
     },
   });
   if (r.landed) return { merged: true, commit: r.commit || "", retried: !!r.retried };
