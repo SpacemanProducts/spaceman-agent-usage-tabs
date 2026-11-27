@@ -103,8 +103,10 @@ function lessonsOf(r, fixes) {
 // The report itself. `goal` may be an id or the goal object; `jobs` need only
 // tokens and (for copiesAvg context) nothing else — times are accepted but not
 // required. perPct is null until at least MIN_SPENT_PCT of her window was
-// spent or when no job reported tokens.
-export function ratioReport({ goal = null, jobs = [], routes = [], samples = [], sessionStartPct = null, sessionEndPct = null, slots = 10, workerTokens, devinTokens } = {}) {
+// spent or when no job reported tokens. sessionSpentPct, when finite, is the
+// real points of her window spent (it survives a mid-goal reset, unlike
+// end - start); start/end are still kept for display.
+export function ratioReport({ goal = null, jobs = [], routes = [], samples = [], sessionStartPct = null, sessionEndPct = null, sessionSpentPct = null, slots = 10, workerTokens, devinTokens } = {}) {
   const goalId = goal && typeof goal === "object" ? goal.id ?? null : goal ?? null;
   const goalName = goal && typeof goal === "object" ? (goal.title || goal.id || "") : "";
 
@@ -128,7 +130,8 @@ export function ratioReport({ goal = null, jobs = [], routes = [], samples = [],
 
   const start = Number.isFinite(sessionStartPct) ? sessionStartPct : null;
   const end = Number.isFinite(sessionEndPct) ? sessionEndPct : null;
-  const spent = start !== null && end !== null ? end - start : null;
+  const spent = Number.isFinite(sessionSpentPct) ? sessionSpentPct
+    : start !== null && end !== null ? end - start : null;
   const perPct = spent !== null && spent >= MIN_SPENT_PCT && devinTokensTotal !== null ? devinTokensTotal / spent : null;
 
   const steps = opusByStep(routes);
@@ -160,6 +163,7 @@ export function ratioReport({ goal = null, jobs = [], routes = [], samples = [],
     `Opus by step — planning ${steps.planning.share === null ? "-" : Math.round(steps.planning.share * 100) + "%"}, specs ${steps.specs.share === null ? "-" : Math.round(steps.specs.share * 100) + "%"}, reviews ${revTxt}, fixes ${steps.fixes.share === null ? "-" : Math.round(steps.fixes.share * 100) + "%"}.`,
     sentBackRate === null ? "No decided jobs yet." : `${sentBack} of ${decided} decided jobs sent back (${Math.round(sentBackRate * 100)}%).`,
   ];
+  lines.push("Her session window also counts other Claude use on this account, so the per-1% figure includes it.");
   if (r.topFixes.length) lines.push(`Fixes: ${r.topFixes.join(" ")}`);
   r.text = lines.join("\n");
   return r;
