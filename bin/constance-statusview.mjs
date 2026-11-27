@@ -218,7 +218,7 @@ export function ratioReportFor(g) {
   const spent = sessionSpent(readSamples(leverageFile(), g.startedAt));
   const start = end !== null ? Math.max(0, end - spent) : null;
   const slots = Object.keys(PUBLISHED_MAX).reduce((n, a) => n + limitOf(a), 0);
-  const report = ratioReport({ goal: g, jobs, routes, samples, sessionStartPct: start, sessionEndPct: end, slots });
+  const report = ratioReport({ goal: g, jobs, routes, samples, sessionStartPct: start, sessionEndPct: end, sessionSpentPct: spent, slots });
   for (const l of saveReport(store.dir, report)) addLesson(l, store.dir);
 }
 
