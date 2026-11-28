@@ -94,7 +94,9 @@ Column {
     InstanceSwitcher {
       id: constanceInstanceSwitcher
       width: parent.width
-      visible: root.constanceOverviewRows().length > 1
+      canAdd: root.constanceNextAddId() !== ""
+      addLabel: "+ " + root.constanceNextAddId()
+      onAddClicked: root.constanceAddInstance()
       ids: root.constanceSwitchIds()
       index: root.constanceSwitchIndex()
       folder: root.constanceSwitchFolder()
