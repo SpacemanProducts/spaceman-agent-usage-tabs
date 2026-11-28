@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { ENV, store, alive, cliOf, claudeOf, killGroup, readData, readSettings, practiceMode, boxProblem, runDir, jobDoneFile, fail, out } from "./constance-ctx.mjs";
 import { limitsFor, assessJob, activitySignature, observe, dueForCheck, CHECK_GAP_MS } from "./constance-stuck.mjs";
 import { OPUS, opusCommand, autoTakeoverOn, takeoverProblem, opusBlocked, lastLines, partialDiff, readTail, takeoverPrompt } from "./constance-takeover.mjs";
@@ -18,6 +18,7 @@ import { readScorecard, scoreRows } from "./constance-scorecard.mjs";
 import { readMilk } from "./constance-milk.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
 import { keepTokens } from "./constance-statusview.mjs";
+import { tellOwner } from "./constance-tellowner.mjs";
 
 // The pieces of this module that stayed in constance.mjs (the sweep the
 // takeover command refreshes state with): bound once by constance.mjs at
@@ -169,11 +170,4 @@ export function takeoverCmd() {
   hooks.sweep();
   try { const r = takeOver(id); out(`Opus took over job ${id} from ${r.from}. Its card shows Opus now; it is reviewed like any other job.`); }
   catch (e) { fail(e.message); }
-}
-
-// Quiet desktop notice (no sound: only the reset cha-ching makes noise).
-// Copied from constance.mjs, which still keeps its own for afterGoal() and
-// friends — the stuck check's call lives here now.
-function tellOwner(title, body) {
-  try { spawnSync("notify-send", ["-a", "Constance", "-t", "10000", "-u", "normal", "-i", "dialog-warning", "-h", "boolean:suppress-sound:true", title, body], { env: ENV, timeout: 5000, stdio: "ignore" }); } catch {}
 }
