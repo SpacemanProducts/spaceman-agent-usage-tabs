@@ -2,6 +2,7 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 import "chip-meters.js" as ChipMeters
+import "panel/widgets"
 
 // The agent tabs row: a Flow of agent chips, each showing session/weekly meter
 // tints, selection ring, default-agent dot, drag reorder and the reset
@@ -10,7 +11,7 @@ Flow {
   id: rootFlow
 
   // The Panel this tabs row belongs to (replaces the `root` id in Panel.qml).
-  property var root
+  required property var root
   // Exposed so the panel can drive the chips (e.g. selectIndex wiring stays on root).
   property alias chipRepeater: chipRepeater
 
