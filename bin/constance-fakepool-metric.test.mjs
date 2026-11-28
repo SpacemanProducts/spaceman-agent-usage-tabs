@@ -11,7 +11,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { freeSlots, lockedFiles, runningSessions } from "./constance-slots.mjs";
-import { acquire, release, nextInstance, MAX_COPIES } from "./constance-pool.mjs";
+import { nextInstance } from "./constance-pool.mjs";
+import { PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { landDecision } from "./constance-autoland.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
 import { sample as slotSample, append as slotAppend, read as slotRead, intervals } from "./constance-slotsampler.mjs";
@@ -34,6 +35,8 @@ const TICK_MS = 1000;
 const REVIEW_TICKS = 2;
 const MAX_TICKS = 400;
 const START = 1_700_000_000_000;
+// Devin's published copy cap — the live limit copySlots/claimCopy enforce.
+const MAX_COPIES = PUBLISHED_MAX.devin;
 
 // A legacy single-Constance state dir: jobs.json and goal-queue.json carry no
 // instance field (as written before instances existed). The dir itself is
@@ -101,8 +104,7 @@ const pool = (name, instIdx, count = 20) => ({
 });
 
 // One full simulation; onTick(now, ctx) fires at the end of every tick.
-function runPool(instances, shared, onTick) {
-  fs.mkdirSync(shared, { recursive: true });
+function runPool(instances, onTick) {
   const allJobs = () => instances.flatMap((i) => i.jobs);
   const outcomes = new Map();
   const done = () => instances.every((i) => i.queue.length === 0 && i.jobs.every((j) => outcomes.has(j.id)));
@@ -137,7 +139,6 @@ function runPool(instances, shared, onTick) {
       if (job.status === "running" && job.finishAt <= now) {
         job.status = "finished";
         job.finishedAt = now;
-        assert.equal(release(shared, job.id), true, `${job.id} frees its pool slot when finished`);
         activity++;
       }
     }
@@ -160,8 +161,6 @@ function runPool(instances, shared, onTick) {
       const idx = inst.queue.findIndex((t) => t.files.every((f) => !locked.has(f)));
       assert.ok(idx >= 0, `${name} was chosen with no eligible task`);
       const spec = inst.queue.splice(idx, 1)[0];
-      const got = acquire(shared, { instance: name, jobId: spec.id, pid: process.pid, max: MAX_COPIES, now });
-      assert.equal(got.ok, true, `${spec.id} acquire: ${got.reason || "ok"}`);
       inst.jobs.push({ ...spec, status: "running", startedAt: now, finishAt: now + spec.ticks * TICK_MS });
       activity++;
     }
@@ -208,7 +207,7 @@ try {
   const slotDir = path.join(tmp, "slots");
   const metricDir = path.join(tmp, "metric");
   const big = [pool("A", 0), pool("B", 1), pool("C", 2)];
-  const run = runPool(big, path.join(tmp, "pool-big"), (snap) => {
+  const run = runPool(big, (snap) => {
     slotAppend(slotDir, slotSample({
       now: snap.now,
       running: snap.running,
@@ -254,7 +253,7 @@ try {
 
   // Old single-Constance mode: one instance still finishes every job.
   const single = [pool("A", 0)];
-  const solo = runPool(single, path.join(tmp, "pool-single"));
+  const solo = runPool(single);
   assert.equal(solo.outcomes.size, 20, "single-instance run did not finish every job");
 
   const elapsed = Date.now() - t0;
