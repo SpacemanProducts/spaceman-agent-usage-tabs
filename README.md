@@ -263,6 +263,8 @@ you give her a goal.
 - **Stop** halts her and every job at once. The screen lists every agent and what it is working on, and the **log** shows each task she
   handed out, to whom, and what came back. Her job file (`constance/jobs.json` in the state folder) lets her pick up where she left off
   after a shell restart.
+- **Goal checklist:** a goal's checklist item is ticked only when she runs `C check N --note "..."` after checking the whole item
+  in the code; a merged job never ticks one, because one job is often just part of it.
 - **Practice mode** (on by default, switch beside the Give button): she still plans the goal, picks the agents and writes every
   handoff prompt — the log shows which agent she'd pick, why, and the full prompt — but she launches nothing and changes no files.
   It is a dry run for trying a goal before trusting it.
