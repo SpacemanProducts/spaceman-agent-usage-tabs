@@ -25,7 +25,7 @@ import { memoryOf, openStep, endStep, beginStep } from "./constance-handoff.mjs"
 import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
 import { queueStops, readGoalQueue, pauseQueue, takeNext, addGoal, moveGoal } from "./constance-goalqueue.mjs";
 import { pendingTasks, readyTasks } from "./constance-queue.mjs";
-import { phase as tidyPhase, isTidyItem } from "./constance-tidyup.mjs";
+import { phase as tidyPhase, isTidyItem, canStartNextGoal } from "./constance-tidyup.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
 import { formatItem } from "./constance-backlog.mjs";
 import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs";
@@ -249,6 +249,14 @@ export function logStepTotals() {
 const TIDY_PREFIX = "Tidy-up left over:";
 const isTidyGoal = (text) => String(text || "").trimStart().startsWith(TIDY_PREFIX);
 
+// Same project folder? Goal dirs and queued-goal dirs both come through
+// resolveDir() (absolute paths); realpath catches symlinked spellings and
+// path.resolve covers a folder that can't be realpathed.
+const sameDir = (a, b) => {
+  if (!a || !b) return false;
+  try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return path.resolve(a) === path.resolve(b); }
+};
+
 // ---------------------------------------------------------------- self-improvement
 // constance-selfimprove.mjs's loop, wired at the goal boundary: when a goal ends
 // its improve job's FIX lines are harvested into improve-<goalId>.json (the
@@ -410,6 +418,20 @@ export function afterGoal() {
     if (q.goals.length) store.log({ kind: "queue", text: `Queue paused: ${q.goals.length} goal${q.goals.length === 1 ? " waits" : "s wait"} until you press Resume queue.` });
     else if (g.fromQueue || g.fromSpare) morningReport();
     return false;
+  }
+  // Tidy-up gate (constance-tidyup.canStartNextGoal): the next queued goal for
+  // the SAME folder may start only once tidy-up needs no more file edits — an
+  // open job still holding files keeps it waiting (it stays queued). Goals for
+  // other folders start exactly as before.
+  const peek = q.goals[0];
+  if (peek && !q.paused && sameDir(peek.dir, g.dir)) {
+    const items = checklist(g, asAccepted(s.jobs)).items.filter((i) => i.state !== "done");
+    const jobs = s.jobs.filter((j) => !j.goal || j.goal === g.id);
+    const p = tidyPhase({ items: items.map((i) => ({ text: i.text })), jobs, queue: pendingTasks(g.dir, store.dir, g.id) });
+    if (!canStartNextGoal({ phase: p, jobs })) {
+      store.log({ kind: "note", text: "Tidy-up: the next queued goal for this folder waits — tidy-up still needs file edits." });
+      return false;
+    }
   }
   const next = takeNext(store.dir);
   if (!next) {
