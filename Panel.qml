@@ -1514,10 +1514,20 @@ Panel {
   }
   Process {
     id: constanceReader
+    // The instance this run started with: the switcher can move while status is
+    // still running, and that run's result belongs to the old instance.
+    property int startedInstance: -1
     command: ["node", root.pluginDir + "/bin/constance.mjs", "status"]
     environment: root.constanceInstanceEnv()
+    onRunningChanged: if (running) startedInstance = root.constanceInstance
+    onExited: if (startedInstance !== root.constanceInstance) root.refreshConstance()
     stdout: StdioCollector {
-      onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && typeof d === "object") root.constance = d } catch (e) {} }
+      onStreamFinished: {
+        try {
+          var d = JSON.parse(String(text || ""))
+          if (d && typeof d === "object" && constanceReader.startedInstance === root.constanceInstance) root.constance = d
+        } catch (e) {}
+      }
     }
   }
   Process {
