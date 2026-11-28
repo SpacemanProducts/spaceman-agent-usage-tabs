@@ -41,7 +41,9 @@ import { randomUUID } from "node:crypto";
 import { kiloPaidVerdict, reviewText } from "./constance-agents.mjs";
 import { readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { reviewQueue, inHand, openStore, stateDir } from "./constance-jobs.mjs";
-import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir } from "./constance-instances.mjs";
+import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
+import { tellOwner } from "./constance-tellowner.mjs";
 import { addLesson } from "./constance-lessons.mjs";
 import { checkRun, restoreRun } from "./constance-guard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
@@ -522,6 +524,17 @@ function resolveDir(dirArg, fresh) {
   return dir;
 }
 
+// This instance's letter for repo claims: A when CONSTANCE_INSTANCE is unset
+// or anything else (the same default constance-driverloop uses).
+const instId = () => (INSTANCES.includes(process.env.CONSTANCE_INSTANCE) ? process.env.CONSTANCE_INSTANCE : "A");
+
+// True while a sibling instance's state dir exists on disk — the same test
+// poolLockNeeded() and the driver loop's claim-release block use. Only then is
+// there a shared claims dir; a lone instance never claims and behaves exactly
+// as before.
+const siblingsExist = () => INSTANCES.map((i) => instStateDir(i, stateDir())).filter((d) => d !== store.dir)
+  .some((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
+
 // Make `text` in `dir` the current goal (refused while one is active). `from` is the queued goal's id.
 function beginGoal(text, dir, extra = {}) {
   const res = store.update((s) => {
@@ -540,10 +553,30 @@ function startGoal() {
   if (!text) fail("Tell Constance a goal first.");
   let dir;
   try { dir = resolveDir(arg("--dir"), arg("--new")); } catch (e) { fail(e.message); }
+  // With a sibling instance's state dir on disk the goal's repo is claimed for
+  // this instance before it starts, so two Constances never work the same
+  // repository at once. A lone instance skips this entirely.
+  const shared = sharedDir(stateDir());
+  let claim = null;
+  if (siblingsExist()) {
+    try { claim = claimForGoal({ instance: instId(), dir, shared }); }
+    catch (e) { fail(e.message); }
+    if (!claim.ok) fail(claim.message);
+  }
   const res = beginGoal(text, dir);
-  if (res.busy) fail(`Constance is already on a goal: "${res.busy.text}". Stop it first, or add this one to her goal queue.`);
+  if (res.busy) {
+    if (claim) releaseForGoal({ instance: instId(), dir, shared });
+    fail(`Constance is already on a goal: "${res.busy.text}". Stop it first, or add this one to her goal queue.`);
+  }
   resumeQueue(store.dir);   // the owner starting a goal by hand is the go-ahead for the queue again
   spawnDriver();
+  // This command exits at once, so the claim is re-made under the driver's
+  // pid (a same-instance re-claim takes it over): a claim recorded under a
+  // dead pid would be take-over-able by a sibling while she still runs.
+  if (claim) {
+    const pid = store.read().goal?.driverPid;
+    if (pid) claimForGoal({ instance: instId(), dir, shared, pid });
+  }
   out(`Constance is on it: ${text}`);
 }
 
@@ -567,11 +600,6 @@ function recordHistory(fresh = true) {
   if (back) addLesson(back, store.dir);
   fs.appendFileSync(historyFile(), JSON.stringify(rec) + "\n");
   return rec;
-}
-
-// Quiet desktop notice (no sound: only the reset cha-ching makes noise).
-function tellOwner(title, body) {
-  try { spawnSync("notify-send", ["-a", "Constance", "-t", "10000", "-u", "normal", "-i", "dialog-warning", "-h", "boolean:suppress-sound:true", title, body], { env: ENV, timeout: 5000, stdio: "ignore" }); } catch {}
 }
 
 // `goals`: the owner's goal queue.
@@ -756,6 +784,14 @@ function stopAll() {
   if (g && alive(g.brainPid, brainCli(g.brainId))) killGroup(g.brainPid);
   if (g && alive(g.driverPid, "constance.mjs")) killGroup(g.driverPid);
   if (isWatcher(watcherPid())) killGroup(watcherPid());
+  // The goal's repo claim (startGoal) is released now that the driver is
+  // gone — tried under the driver's recorded pid and this command's own.
+  // Only while a sibling instance's state dir exists, same as the claim.
+  if (g?.dir && siblingsExist()) {
+    const shared = sharedDir(stateDir());
+    releaseForGoal({ instance: instId(), dir: g.dir, shared, pid: g.driverPid });
+    releaseForGoal({ instance: instId(), dir: g.dir, shared, pid: process.pid });
+  }
   store.log({ kind: "stopped", text: "Stop pressed: Constance and every job halted." });
   try { renderHandoffNow(); } catch {}   // the project keeps a true handoff for the next goal
   try { recordHistory(false); } catch {}   // halted workers' counts were kept above
