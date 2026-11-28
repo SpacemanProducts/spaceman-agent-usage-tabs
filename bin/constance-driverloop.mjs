@@ -435,15 +435,17 @@ export function afterGoal() {
     return false;
   }
   // Tidy-up gate (constance-tidyup.canStartNextGoal): the next queued goal for
-  // the SAME folder may start only once tidy-up needs no more file edits — an
-  // open job still holding files keeps it waiting (it stays queued). Goals for
-  // other folders start exactly as before.
+  // the SAME folder may start only while an open job of this goal still holds
+  // files — tidy-up's file edits keep it waiting (it stays queued). A goal
+  // whose leftovers need no files (a failed goal, a read-only report) never
+  // blocks it, whatever phase tidy-up is in. Goals for other folders start
+  // exactly as before.
   const peek = q.goals[0];
   if (peek && !q.paused && sameDir(peek.dir, g.dir)) {
-    const items = checklist(g, asAccepted(s.jobs)).items.filter((i) => i.state !== "done");
     const jobs = s.jobs.filter((j) => !j.goal || j.goal === g.id);
-    const p = tidyPhase({ items: items.map((i) => ({ text: i.text })), jobs, queue: pendingTasks(g.dir, store.dir, g.id) });
-    if (!canStartNextGoal({ phase: p, jobs })) {
+    // "tidy" keeps canStartNextGoal's file check but drops its phase check:
+    // holding files is the only thing that may hold the next goal.
+    if (!canStartNextGoal({ phase: "tidy", jobs })) {
       store.log({ kind: "note", text: "Tidy-up: the next queued goal for this folder waits — tidy-up still needs file edits." });
       return false;
     }
