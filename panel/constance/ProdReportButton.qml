@@ -15,6 +15,9 @@ Rectangle {
   // Her state dir (Panel.qml's constanceDir); declared for the caller, the
   // command resolves the same dir on its own.
   property string stateDir: ""
+  // Extra environment for the prodreport Process (Panel.qml passes
+  // root.constanceInstanceEnv()); {} keeps the default instance behaviour.
+  property var instanceEnv: ({})
   // Emitted once the report text is on the clipboard.
   signal copyRequested()
 
@@ -59,6 +62,7 @@ Rectangle {
   Process {
     id: prodReport
     command: ["node", root.pluginDir + "/bin/constance.mjs", "prodreport"]
+    environment: root.instanceEnv
     stdout: StdioCollector {
       onStreamFinished: {
         var out = String(text || "")
