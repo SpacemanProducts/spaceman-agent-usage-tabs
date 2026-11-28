@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import { reviewText } from "./constance-agents.mjs";
 import { reviewQueue, inHand, overlaps, stateDir } from "./constance-jobs.mjs";
 import { INSTANCES, stateDir as instStateDir, sharedDir, releaseRepo } from "./constance-instances.mjs";
-import { claimForGoal } from "./constance-goalclaim.mjs";
+import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
 import { planningAllowed, nextInstance, PLANNING_STOP } from "./constance-pool.mjs";
 import { runningSessions } from "./constance-slots.mjs";
 import { checklist } from "./constance-checklist.mjs";
@@ -551,8 +551,26 @@ export function startSpareGoal(g, improveTask = "") {
   for (const p of picks) for (const it of p.items)
     lines.push(`${lines.length + 1}. ${p.agent === "claude" ? "You (Constance) do this yourself" : `Hand to ${names[p.agent] || p.agent}`}: ${formatItem(it)} (backlog #${it.id})`);
   const text = [`Use it or lose it: ${plan.reason} Work only on these items from this project's backlog (.constance/backlog.md). If one turns out not to be worth doing, skip it and say why: never make work just to use the room. When an item is finished run \`C backlog done N\` with its backlog number.`, ...lines].join("\n");
+  // Claim the repo like the queued-goal path does, so a spare goal never
+  // runs beside a sibling's goal in the same repository. Spare goals are
+  // optional: a refused claim just skips this one with a log note — no
+  // owner notice, no queue pause.
+  let claimed = false;
+  if (siblingExists()) {
+    let claim;
+    try { claim = claimForGoal({ instance: instId(), dir: g.dir, shared: sharedDir(stateDir()), pid: process.pid }); claimed = claim.ok; }
+    catch (e) { claim = { ok: false, message: `the repo claim check failed: ${e.message}` }; }
+    if (!claim.ok) {
+      store.log({ kind: "note", text: `Use it or lose it: not started, ${claim.message}` });
+      return false;
+    }
+  }
   const res = beginGoal(text, g.dir, { fromSpare: true, driverPid: process.pid });
-  if (res.busy) return false;
+  if (res.busy) {
+    // The claim was taken but no goal started: give it back.
+    if (claimed) releaseForGoal({ instance: instId(), dir: g.dir, shared: sharedDir(stateDir()), pid: process.pid });
+    return false;
+  }
   writeAtomic(spareFile(), JSON.stringify({ used: [...seen, ...picks.map(key)].slice(-200) }) + "\n");
   store.log({ kind: "note", text: `Use it or lose it: started a backlog goal (${picks.map((p) => `${names[p.agent] || p.agent} ${p.window.title}`).join(", ")}).` });
   handSelfImprove(improveTask);
