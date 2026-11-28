@@ -32,9 +32,9 @@ import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs"
 import { readMilk, milkPrompt } from "./constance-milk.mjs";
 import { readLessons, lessonsBlock, rulesBlock, readProjectRules } from "./constance-lessons.mjs";
 import { nextModel, modelName } from "./constance-model.mjs";
-import { canResume, keptGoing } from "./constance-pace.mjs";
+import { canResume, keptGoing, readKeepGoing, keepGoingFile } from "./constance-pace.mjs";
 import { resumePlan } from "./constance-resume.mjs";
-import { writeWall, clock } from "./constance-wall.mjs";
+import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
@@ -575,6 +575,14 @@ export async function drive() {
     const g = store.read().goal;
     if (!g || !["running", "paused"].includes(g.status)) return;
     const dNow = freshData();
+    // An early limit reset ends the wall, and any Keep going pressed for the old window.
+    const hit = wallJson(), lead = hit && brainOf(dNow);
+    if (hit && wallLifted(hit, lead, lead?.limitsFetchedAt || dNow.generatedAt)) {
+      fs.rmSync(wallFile(store.dir), { force: true });
+      const kg = readKeepGoing(store.dir);
+      if (kg && kg.at <= hit.at) fs.rmSync(keepGoingFile(store.dir), { force: true });
+      store.log({ kind: "note", text: "Your limit was reset early, so the wait for the old reset time is over." });
+    }
     const p = paceNow(dNow);
     // A goal paused by Claude's own limit wall follows wall.json, not the
     // readings: resumePlan waits out the stated reset plus a grace, then
@@ -722,9 +730,10 @@ export async function drive() {
     // Her brain said it hit its limit (Claude's "You've hit your 5-hour limit · resets 5:50pm
     // (America/New_York)", or agy's quota text): a pause until the time it stated, never a
     // failure. pace() reads wall.json and stops her until then.
-    const wall = brainWall(b.id, report, Date.now(), brainOf(freshData()).limits);
+    const hitLimits = brainOf(freshData()).limits || [];
+    const wall = brainWall(b.id, report, Date.now(), hitLimits);
     if (wall && (code !== 0 || report.length < 400)) {
-      writeWall(store.dir, wall);
+      writeWall(store.dir, { ...wall, seen: hitLimits.map((l) => ({ title: l.title, percent: Number(l.percent) })) });
       close("her limit wall");
       // The pause reason must name the wall even when its stated reset already
       // passed (the readings then show "on pace"): resumePlan only follows

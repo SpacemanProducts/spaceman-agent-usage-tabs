@@ -73,7 +73,8 @@ export function wallFile(dir) { return path.join(dir, "wall.json"); }
 export function writeWall(dir, wall, now = Date.now()) {
   fs.mkdirSync(dir, { recursive: true });
   const file = wallFile(dir), tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ until: wall.until, stated: !!wall.stated, text: wall.text || "", at: now }) + "\n");
+  fs.writeFileSync(tmp, JSON.stringify({ until: wall.until, stated: !!wall.stated, text: wall.text || "", at: now,
+    ...(wall.seen ? { seen: wall.seen } : {}) }) + "\n");
   try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
 }
 // The wall still standing at `now`, or null.
@@ -82,6 +83,17 @@ export function readWall(dir, now = Date.now()) {
     const w = JSON.parse(fs.readFileSync(wallFile(dir), "utf8"));
     return w && Number.isFinite(w.until) && now < w.until ? w : null;
   } catch { return null; }
+}
+
+// A reset can come early (the owner used a limit reset), and then the stated time is wrong. The
+// wall is lifted only on proof: a current reading taken after the hit, where a window that was
+// well used at the hit (wall.seen) has dropped far. `readAt` is when that reading was taken.
+const WAS_HIGH = 0.7, DROP = 0.5;
+export function wallLifted(wall, agent, readAt) {
+  if (!wall || !Array.isArray(wall.seen) || !agent || agent.unsure || !(Number(readAt) > wall.at)) return false;
+  const limits = Array.isArray(agent.limits) ? agent.limits : [];
+  return wall.seen.some((s) => s?.percent >= WAS_HIGH &&
+    limits.some((l) => l.title === s.title && Number(l.percent) <= s.percent - DROP));
 }
 
 export const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
