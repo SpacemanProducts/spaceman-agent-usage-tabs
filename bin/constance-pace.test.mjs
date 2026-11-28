@@ -49,7 +49,13 @@ fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Session", resetsAt
 const kept = P(claude(0.95, 3 * H, 0.3, 6 * D));
 assert.equal(kept.mode, "delegate", "Keep going: a far window at 95% stays on delegate pace");
 assert.match(kept.reason, /Keep going/, "and the reason says the owner chose it");
-assert.equal(P(claude(0.2, 4 * H, 0.95, 6 * D)).mode, "stop", "Keep going covers only the window it named");
+// One press holds both windows that were running when it was made; the owner can't name two.
+assert.equal(P(claude(0.91, 3 * H, 0.97, 4 * D)).mode, "delegate", "Session and Weekly both over the line: one press resumes her");
+fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Weekly", resetsAt: now + 4 * D, at: now }));
+assert.equal(P(claude(0.91, 3 * H, 0.97, 4 * D)).mode, "delegate", "naming Weekly covers the running Session too");
+fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Weekly", resetsAt: now + 4 * D, at: now - 6 * H }));
+assert.equal(P(claude(0.91, 3 * H, 0.97, 4 * D)).mode, "stop", "a Session that started after the press is not covered");
+fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Session", resetsAt: now + 3 * H, at: now }));
 assert.equal(P(claude(0.99, 3 * H, 0.3, 6 * D)).mode, "delegate", "even past 97% the owner's Keep going wins");
 fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Session", resetsAt: now + 4 * H, at: now }));
 assert.equal(P(claude(0.95, 3 * H, 0.3, 6 * D)).mode, "stop", "a moved reset time is a different window: no match");

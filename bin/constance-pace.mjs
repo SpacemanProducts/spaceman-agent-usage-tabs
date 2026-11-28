@@ -45,7 +45,9 @@ export function windowPace(limit, now = Date.now()) {
 
 // The owner's "Keep going" button (the panel) drops keep-going.json in her state dir:
 // { title, resetsAt, at }. While it matches a window — same title and same reset time — that
-// window can't pause her; the owner takes the risk. It expires by itself: a reset changes
+// window can't pause her; the owner takes the risk. The file holds one press, so it also covers
+// any other window that was already running at the press, until the named window or that window
+// resets (otherwise two windows over the line undo each other's press). It expires by itself: a reset changes
 // resetsAt so the match can't outlive the window, and a window with no reset time only honors
 // it for one window length from when it was written.
 export function keepGoingFile(dir = stateDir()) { return path.join(dir, "keep-going.json"); }
@@ -57,9 +59,13 @@ export function readKeepGoing(dir = stateDir(), now = Date.now()) {
   } catch { return null; }
 }
 const sameReset = (a, b) => (a === null || b === null ? a === b : Math.abs(a - b) <= SAME_RESET_MS);
-const keepGoingFor = (w, kg, now) =>
-  !!kg && w.title === kg.title && sameReset(w.resetsAt, kg.resetsAt) &&
-  (kg.resetsAt !== null ? now < kg.resetsAt : now - kg.at < (WINDOWS[w.title] || 0));
+const keepGoingFor = (w, kg, now) => {
+  if (!kg) return false;
+  if (kg.resetsAt === null) return w.title === kg.title && w.resetsAt === null && now - kg.at < (WINDOWS[w.title] || 0);
+  if (now >= kg.resetsAt) return false;
+  if (w.title === kg.title) return sameReset(w.resetsAt, kg.resetsAt);
+  return w.resetsAt !== null && kg.at >= w.resetsAt - WINDOWS[w.title] - SAME_RESET_MS;
+};
 
 export function pace(limitsAgent, now = Date.now(), dir = stateDir(), { name = "Claude" } = {}) {
   const ws = (Array.isArray(limitsAgent?.limits) ? limitsAgent.limits : []).map((l) => windowPace(l, now)).filter(Boolean);

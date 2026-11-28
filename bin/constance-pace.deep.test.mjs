@@ -325,18 +325,21 @@ assert.equal(P(claude(noRes, WKL)).mode, "stop", "a non-numeric `at` coerces to 
 fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Session", resetsAt: now + H, at: now }));
 assert.equal(P(claude(lim("Session", 0.98, H), WKL)).mode, "delegate", "Keep going still covers the window inside its time");
 assert.equal(P(claude(lim("Session", 0.98, H), WKL), now + H).mode, "stop", "at the reset instant the Keep going is expired and she stops");
-// Keep going for one title never covers the other, even when both are over
-// their lines: only the named window's stop is held.
-fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Weekly", resetsAt: now + 4 * D, at: now }));
+// One press covers the named window and any other window already running at the
+// press, so two windows over their lines can't undo each other's Keep going.
 {
   const both = claude(lim("Session", 0.95, 3 * H), lim("Weekly", 0.95, 4 * D));
-  const p = P(both);
-  assert.equal(p.mode, "stop");
-  assert.equal(p.title, "Session", "the unnamed window still stops her");
+  fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Weekly", resetsAt: now + 4 * D, at: now }));
+  assert.equal(P(both).mode, "delegate", "naming Weekly covers the running Session too");
   fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Session", resetsAt: now + 3 * H, at: now }));
-  const p2 = P(both);
-  assert.equal(p2.mode, "stop");
-  assert.equal(p2.title, "Weekly", "and vice versa");
+  assert.equal(P(both).mode, "delegate", "and vice versa");
+  // It ends with the named window: a Session press says nothing once that Session resets.
+  assert.equal(P(claude(lim("Session", 0.1, 8 * H), lim("Weekly", 0.95, 4 * D)), now + 3 * H).mode, "stop", "past the named reset the press is dead for every window");
+  // A window that started after the press was never agreed to.
+  fs.writeFileSync(keepGoingFile(dir), JSON.stringify({ title: "Weekly", resetsAt: now + 4 * D, at: now - 3 * H }));
+  const p = P(claude(lim("Session", 0.95, 4 * H), lim("Weekly", 0.95, 4 * D)));
+  assert.equal(p.mode, "stop");
+  assert.equal(p.title, "Session", "a Session begun after the press still stops her");
 }
 // A Keep going naming a real reset can't cover a window whose own resetsAt is
 // null — sameReset(number, null) is no match — and the reverse holds too.
