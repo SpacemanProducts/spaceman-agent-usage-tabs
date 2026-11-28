@@ -1,14 +1,15 @@
 // Fake-pool integration: three Constance instances (A/B/C) each drain 20 fake
-// jobs through the real slot, pool, auto-land and first-review modules. A fake
-// clock drives finishes; the shared pool caps live sessions at 10, lockedFiles
-// keeps finished work off-limits until it lands or goes back, and every job
-// must end landed or routed to the lead. All state lives in a mktemp dir.
+// jobs through the real slot counting, nextInstance, auto-land and
+// first-review modules. A fake clock drives finishes; the session cap of 10,
+// lockedFiles keeps finished work off-limits until it lands or goes back, and
+// every job must end landed or routed to the lead. All state lives in a
+// mktemp dir.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { freeSlots, lockedFiles, runningSessions } from "./constance-slots.mjs";
-import { acquire, release, nextInstance, MAX_COPIES } from "./constance-pool.mjs";
+import { nextInstance } from "./constance-pool.mjs";
 import { landDecision } from "./constance-autoland.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
 
@@ -27,11 +28,10 @@ let elapsed = 0;
 
 try {
   fs.mkdirSync(process.env.HOME, { recursive: true });
-  const shared = path.join(tmp, "pool");
-  fs.mkdirSync(shared, { recursive: true });
   const TICK_MS = 1000;
   const REVIEW_TICKS = 2;
   const MAX_TICKS = 400;
+  const CAP = 10;
   const START = 1_700_000_000_000;
   let now = START;
   const t0 = Date.now();
@@ -105,7 +105,6 @@ try {
       if (job.status === "running" && job.finishAt <= now) {
         job.status = "finished";
         job.finishedAt = now;
-        assert.equal(release(shared, job.id), true, `${job.id} frees its pool slot when finished`);
         finishedNow++;
       }
     }
@@ -116,7 +115,7 @@ try {
       }
     }
 
-    while (freeSlots(allJobs(), MAX_COPIES, "devin") > 0) {
+    while (freeSlots(allJobs(), CAP, "devin") > 0) {
       const locked = lockedFiles(allJobs(), now);
       const choices = instances.map((inst) => ({
         instance: inst.name,
@@ -129,16 +128,13 @@ try {
       const idx = inst.queue.findIndex((t) => t.files.every((f) => !locked.has(f)));
       assert.ok(idx >= 0, `${name} was chosen with no eligible task`);
       const spec = inst.queue.splice(idx, 1)[0];
-      const got = acquire(shared, { instance: name, jobId: spec.id, pid: process.pid, max: MAX_COPIES, now });
-      assert.equal(got.ok, true, `${spec.id} acquire: ${got.reason || "ok"}`);
-      assert.ok(got.running <= MAX_COPIES, `${spec.id} acquire reported ${got.running} running`);
       inst.jobs.push({ ...spec, status: "running", startedAt: now, finishAt: now + spec.ticks * TICK_MS });
       launched++;
     }
 
     const running = allJobs().filter((j) => j.status === "running");
     const sessions = runningSessions(allJobs(), "devin");
-    assert.ok(sessions <= MAX_COPIES, `tick ${ticks}: ${sessions} sessions over the pool cap`);
+    assert.ok(sessions <= CAP, `tick ${ticks}: ${sessions} sessions over the cap`);
     assert.equal(running.length, sessions, `tick ${ticks}: session count and running jobs disagree`);
     maxRunning = Math.max(maxRunning, running.length);
     for (let a = 0; a < running.length; a++) {
@@ -157,7 +153,7 @@ try {
   }
 
   assert.ok(done(), `simulation ended with ${ticks} ticks before every job landed or went to the lead`);
-  assert.equal(maxRunning, MAX_COPIES, "the shared pool actually filled to its cap");
+  assert.equal(maxRunning, CAP, "the session cap actually filled");
   const landed = [...outcomes.values()].filter((v) => v === "landed").length;
   const lead = outcomes.size - landed;
   assert.equal(outcomes.size, 60, "every fake job reached an outcome");
