@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { reviewText } from "./constance-agents.mjs";
 import { reviewQueue, inHand, overlaps, stateDir } from "./constance-jobs.mjs";
-import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir, releaseRepo } from "./constance-instances.mjs";
 import { planningAllowed, nextInstance, PLANNING_STOP } from "./constance-pool.mjs";
 import { runningSessions } from "./constance-slots.mjs";
 import { checklist } from "./constance-checklist.mjs";
@@ -384,6 +384,18 @@ export function afterGoal() {
   }
   if (notes.length) store.log({ kind: "note", text: `Goal ended with: ${notes.join("; ")}. The queue goes on.` });
   recordHistory();
+  // A folder job claimed its repo for this instance at launch (claimRepo in
+  // constance-handouts); the claim is released when the goal ends. Only while
+  // a sibling instance's state dir exists — the same test poolLockNeeded()
+  // uses — is there a shared dir to release from; a lone instance is
+  // unchanged. A failure is one note, never a throw: the queue must advance.
+  try {
+    const siblings = INSTANCES.map((i) => instStateDir(i, stateDir())).filter((d) => d !== store.dir);
+    if (g.dir && siblings.some((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } })) {
+      try { releaseRepo(instId(), g.dir, sharedDir(stateDir())); }
+      catch (e) { if (!/not a git repository|could not resolve/.test(e.message)) store.log({ kind: "note", text: `Repo claim not released: ${e.message}` }); }
+    }
+  } catch (e) { store.log({ kind: "note", text: `Repo claim not released: ${e.message}` }); }
   try { ratioReportFor(g); } catch (e) { store.log({ kind: "note", text: `Ratio report not written: ${e.message}` }); }
   // The ended goal's productivity record (constance-productivity.build): pass
   // what this file has — the rest stays null and lands in missing[]. A failure
