@@ -22,6 +22,8 @@ Column {
   property var constanceStarter
   property var constanceGoalsRunner
   property var constanceStopper
+  required property var folderBrowser
+  required property var nameAsker
   property alias goalArea: goalArea
   property alias constanceInstanceSwitcher: constanceInstanceSwitcher
   property alias milkArea: milkArea
@@ -149,30 +151,35 @@ Column {
           verticalAlignment: Text.AlignVCenter
         }
         MiniChip {
+          root: root
           label: "Claude Code"
           tip: "She thinks with Claude Code (the claude CLI login)"
           on: root.constanceBrain === "claude"
           onClicked: root.writeSetting(["constanceBrain", "claude"])
         }
         MiniChip {
+          root: root
           label: "Antigravity"
           tip: "She thinks with Antigravity (the agy CLI login)"
           on: root.constanceBrain === "antigravity"
           onClicked: root.writeSetting(["constanceBrain", "antigravity"])
         }
         MiniChip {
+          root: root
           label: "Grok"
           tip: "She thinks with Grok (the grok CLI login)"
           on: root.constanceBrain === "grok"
           onClicked: root.writeSetting(["constanceBrain", "grok"])
         }
         MiniChip {
+          root: root
           label: "Codex"
           tip: "She thinks with Codex (the codex CLI login)"
           on: root.constanceBrain === "codex"
           onClicked: root.writeSetting(["constanceBrain", "codex"])
         }
         MiniChip {
+          root: root
           label: "Copilot"
           tip: "She thinks with Copilot (the copilot CLI login)"
           on: root.constanceBrain === "copilot"
@@ -414,7 +421,7 @@ Column {
         }
         TapHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onPressedChanged: if (pressed) goalArea.forceActiveFocus() }
       }
-      FolderPicker { width: parent.width; plainOthers: true }
+      FolderPicker { width: parent.width; plainOthers: true; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
       Row {
         width: parent.width
         spacing: Style.space(10)
@@ -538,6 +545,7 @@ Column {
     }
     MiniChip {
       id: lastGoalChip
+      root: root
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
       label: root.constanceLastOpen ? "Hide" : "Show report"
@@ -656,6 +664,7 @@ Column {
     }
     CopyChip {
       id: lastReportCopy
+      root: root
       anchors.right: parent.right
       anchors.top: parent.top
       tip: "Copy her report"
