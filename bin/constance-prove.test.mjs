@@ -1,10 +1,12 @@
 // Constance PROVE-IT: three instances (A, B, C) each drain 20 fake jobs through
-// the real pool (constance-pool), slot rules (constance-slots), sampler
-// (constance-slotsampler) and Devin metric (constance-devinmetric). Job ids
+// the real copy slots (claimCopy/copySlotsEverywhere in constance-handouts),
+// slot rules (constance-slots), the instance picker (constance-pool's
+// nextInstance), sampler (constance-slotsampler) and Devin metric
+// (constance-devinmetric). Job ids
 // come from the real shared counter (constance-instances.nextJobId) and every
 // job's branch/worktree from the real branchFor/worktreeFor, so uniqueness is
 // proven on the real naming scheme. Asserts: the Devin slot metric is >= 80%,
-// no sample ever shows more than 10 sessions (sim count AND the pool file),
+// no sample ever shows more than 10 sessions (sim count AND the copy slots),
 // no two running jobs ever share a file, a worktree path or a branch, and an
 // old single-Constance state dir (jobs.json/goal-queue.json with no instance
 // field, as written before 1.58) still loads and seeds the counter as A.
@@ -14,7 +16,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { freeSlots, lockedFiles, runningSessions } from "./constance-slots.mjs";
-import { acquire, release, nextInstance, MAX_COPIES, POOL_FILE } from "./constance-pool.mjs";
+import { nextInstance, POOL_FILE } from "./constance-pool.mjs";
+import { copiesFor } from "./constance-ramp.mjs";
 import { landDecision } from "./constance-autoland.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
 import { sample as slotSample, append as slotAppend, read as slotRead, intervals } from "./constance-slotsampler.mjs";
@@ -42,6 +45,16 @@ const START = 1_700_000_000_000;
 const TASKS_PER_INSTANCE = 20;
 
 const WT_ENV = { ...process.env, CONSTANCE_WORKTREES: path.join(tmp, "wts") };
+
+// constance-handouts pulls in constance-ctx, which reads HOME/XDG_STATE_HOME
+// and opens the store at import time — so it loads only after the fake env
+// above is in place.
+const { copySlotsEverywhere, claimCopy } = await import("./constance-handouts.mjs");
+
+// Devin's published copy count is the live cap (constance-ramp's CAPS).
+const CAP = copiesFor("devin");
+// Every fake job works in this one fake project dir so copySlots counts them.
+const PROJECT_DIR = path.join(tmp, "project");
 
 // ---- (4) first: the pre-1.58 single-Constance state dir. jobs.json and
 // goal-queue.json carry no instance field; the dir itself IS instance A's
@@ -104,7 +117,6 @@ const task = (instance, instIdx, j) => {
   };
 };
 
-const poolDir = path.join(tmp, "pool");
 const instances = INSTANCES.map((name, instIdx) => ({
   name,
   queue: Array.from({ length: TASKS_PER_INSTANCE }, (_, j) => task(name, instIdx, j)),
@@ -112,7 +124,6 @@ const instances = INSTANCES.map((name, instIdx) => ({
 }));
 
 function runPool(onTick) {
-  fs.mkdirSync(poolDir, { recursive: true });
   const allJobs = () => instances.flatMap((i) => i.jobs);
   const outcomes = new Map();
   const done = () => instances.every((i) => i.queue.length === 0 && i.jobs.every((j) => outcomes.has(j.id)));
@@ -147,7 +158,6 @@ function runPool(onTick) {
       if (job.status === "running" && job.finishAt <= now) {
         job.status = "finished";
         job.finishedAt = now;
-        assert.equal(release(poolDir, job.id), true, `job ${job.id} frees its pool slot when finished`);
         activity++;
       }
     }
@@ -157,7 +167,7 @@ function runPool(onTick) {
         activity++;
       }
     }
-    while (freeSlots(allJobs(), MAX_COPIES, "devin") > 0) {
+    while (freeSlots(allJobs(), CAP, "devin") > 0) {
       const locked = lockedFiles(allJobs(), now);
       const choices = instances.map((inst) => ({
         instance: inst.name,
@@ -170,20 +180,22 @@ function runPool(onTick) {
       const idx = inst.queue.findIndex((t) => t.files.every((f) => !locked.has(f)));
       assert.ok(idx >= 0, `${name} was chosen with no eligible task`);
       const spec = inst.queue.splice(idx, 1)[0];
-      const got = acquire(poolDir, { instance: name, jobId: spec.id, pid: process.pid, max: MAX_COPIES, now });
-      assert.equal(got.ok, true, `job ${spec.id} acquire: ${got.reason || "ok"}`);
-      inst.jobs.push({ ...spec, status: "running", startedAt: now, finishAt: now + spec.ticks * TICK_MS });
+      const copy = claimCopy({ jobs: allJobs() }, "devin", PROJECT_DIR, CAP);
+      assert.ok(copy > 0, `job ${spec.id} claims a copy slot`);
+      inst.jobs.push({ ...spec, dir: PROJECT_DIR, copy, status: "running", startedAt: now, finishAt: now + spec.ticks * TICK_MS });
       activity++;
     }
 
     const running = allJobs().filter((j) => j.status === "running");
     const sessions = runningSessions(allJobs(), "devin");
-    assert.ok(sessions <= MAX_COPIES, `tick ${ticks}: ${sessions} sessions over the ${MAX_COPIES}-copy cap`);
-    assert.ok(running.length <= MAX_COPIES, `tick ${ticks}: ${running.length} running over the ${MAX_COPIES}-copy cap`);
+    assert.ok(sessions <= CAP, `tick ${ticks}: ${sessions} sessions over the ${CAP}-copy cap`);
+    assert.ok(running.length <= CAP, `tick ${ticks}: ${running.length} running over the ${CAP}-copy cap`);
     maxRunning = Math.max(maxRunning, running.length);
-    // The real pool file itself never holds more than the cap.
-    const held = JSON.parse(fs.readFileSync(path.join(poolDir, POOL_FILE), "utf8")).slots;
-    assert.ok(Object.keys(held).length <= MAX_COPIES, `tick ${ticks}: pool file holds ${Object.keys(held).length} slots`);
+    // The live copy slots themselves never hold more than the cap.
+    const copies = copySlotsEverywhere({ jobs: allJobs() }, "devin", PROJECT_DIR);
+    assert.ok(copies.length <= CAP, `tick ${ticks}: copy slots hold ${copies.length} copies over the ${CAP}-copy cap`);
+    // The retired pool file is never written by the live slot code.
+    assert.ok(!fs.existsSync(path.join(shared, POOL_FILE)), `tick ${ticks}: retired pool file ${POOL_FILE} exists`);
     for (let a = 0; a < running.length; a++) {
       for (let b = a + 1; b < running.length; b++) {
         const x = running[a], y = running[b];
@@ -230,7 +242,7 @@ try {
       running: snap.running,
       readyQueued: snap.readyQueued,
       inReview: snap.inReview,
-      poolMax: MAX_COPIES,
+      poolMax: CAP,
       constanceRunning: snap.constanceRunning,
       idleCauses: snap.idleCauses,
     }));
@@ -238,7 +250,7 @@ try {
 
   const allJobs = instances.flatMap((i) => i.jobs);
   assert.equal(run.outcomes.size, INSTANCES.length * TASKS_PER_INSTANCE, "every fake job reached an outcome");
-  assert.equal(run.maxRunning, MAX_COPIES, "the shared pool actually filled to its cap");
+  assert.equal(run.maxRunning, CAP, "the shared pool actually filled to its cap");
   const wts = allJobs.map((j) => j.worktree);
   const branches = allJobs.map((j) => j.branch);
   assert.equal(new Set(wts).size, wts.length, "two jobs share a worktree path");
@@ -255,7 +267,7 @@ try {
   const records = slotRead(slotDir);
   assert.ok(records.length > 10, `expected many slot samples, got ${records.length}`);
   for (const r of records) {
-    assert.ok(r.running <= MAX_COPIES, `slot sample at ${r.t} shows ${r.running} running over ${MAX_COPIES}`);
+    assert.ok(r.running <= CAP, `slot sample at ${r.t} shows ${r.running} running over ${CAP}`);
   }
 
   const spans = intervals(records);
