@@ -318,188 +318,50 @@ Panel {
     onLoaded: root.currentDefault = String(text() || "").trim()
     onLoadFailed: root.currentDefault = ""
   }
-  property string selectedId: ""
-  property bool daysOpen: false
-  property double nowMs: Date.now()
-  // A chip flashes green for 10 s after the collector records a reset for it.
-  readonly property int flashMs: 10000
-  property double flashNow: Date.now()
-  // A test celebration (the gear's button) is local to the panel: it never
-  // touches the collector's data.
-  property var testResets: ({})
-  function resetTimeOf(a) { return a ? Math.max(Number(a.resetAt || 0), Number(testResets[a.id] || 0)) : 0 }
-  function isFlashing(a) { return !!a && resetTimeOf(a) > 0 && flashNow - resetTimeOf(a) < flashMs }
-  // A test can fire either kind: "scheduled" (the normal 5-hour/weekly reset) or
-  // "surprise" (an unscheduled early reset). Each has its own look, sound and text.
-  property var testKinds: ({})
-  function resetKindOf(a) {
-    if (!a) return "scheduled"
-    var t = testKinds[a.id]
-    if (t && t.at >= Number(a.resetAt || 0)) return t.kind
-    return a.resetKind || "scheduled"
-  }
-  // Fires the whole celebration on one agent's chip: confetti and the flash
-  // (animation switch), the sound (sound switch), and a notification.
-  // How big a window's celebration is: a session (or daily) reset is the baseline, a
-  // weekly one a bit bigger, a monthly one bigger still (the bigger the window, the bigger the win).
-  function magnitudeForWindow(win) { return win === "monthly" ? 1.5 : win === "weekly" ? 1.25 : 1 }
-  function magnitudeOf(a) {
-    if (!a) return 1
-    var t = testKinds[a.id]
-    if (t && t.at >= Number(a.resetAt || 0)) return t.magnitude
-    return Number(a.resetMagnitude || 1)
-  }
-  function checkAntigravitySurprise() {
-    var s = antigravitySurpriseState
-    if (!s || Number(s.at) <= 0 || Number(s.playedAt) === Number(s.at)) return
-    if (Number(s.clickedAt) === Number(s.at)) {
-      playAntigravitySurprise(Number(s.at), true)
-      return
-    }
-    if (detectedSurpriseAt === Number(s.at) && detectedSurpriseWhileOpen)
-      playAntigravitySurprise(Number(s.at), false)
-  }
-  function playAntigravitySurprise(at, fromClick) {
-    var s = antigravitySurpriseState
-    if (!s || Number(s.at) !== at || Number(s.playedAt) === at) return
-    if (!fromClick && (!opened || detectedSurpriseAt !== at || !detectedSurpriseWhileOpen)) return
-    selectedId = "antigravity"
-    daysOpen = false; modelsExpanded = false; settingsOpen = false; welcomeOpen = false; weeklyOpen = false
-    if (fromClick && !opened) {
-      autoOpened = true
-      open()
-      autoCloseTimer.restart()
-    }
-    var agent = null
-    for (var i = 0; i < rawAgents.length; i++) if (rawAgents[i].id === "antigravity") agent = rawAgents[i]
-    var now = Date.now()
-    flashNow = now
-    var times = Object.assign({}, testResets); times.antigravity = now; testResets = times
-    var kinds = Object.assign({}, testKinds)
-    kinds.antigravity = { at: now, kind: "surprise", magnitude: Number(agent && agent.resetMagnitude) || 1 }
-    testKinds = kinds
-    var updated = Object.assign({}, s); updated.playedAt = at; antigravitySurpriseState = updated
-    surpriseStateWriter.command = ["node", pluginDir + "/bin/antigravity-surprise.mjs", "played", String(at)]
-    surpriseStateWriter.running = true
-    if (resetSound) playTest("jackpot.wav")
-  }
-  // A Test reset button: back to the main view first (the celebration plays on the chips), then
-  // fire it on the next frame so the whole animation is visible.
-  readonly property var testButtons: [
-    { text: "\u25b6  Test session reset", id: "claude", kind: "scheduled", win: "session" },
-    { text: "\u25b6  Test weekly reset", id: "claude", kind: "scheduled", win: "weekly" },
-    { text: "\u26a1  Test surprise reset", id: "antigravity", kind: "surprise", win: "weekly" }
-  ]
-  function pressTest(t) {
-    leaveSubView()
-    Qt.callLater(function() { root.fireTest(t.id, t.kind, t.win) })
-  }
-  function fireTest(id, kind, win) {
-    var surprise = kind === "surprise"
-    var window = win || "session"
-    var target = id
-    var found = false
-    for (var i = 0; i < agents.length; i++) if (agents[i].id === id) found = true
-    if (!found && agent) target = agent.id           // that tab isn't shown: use the selected tab
-    var name = "Agent"
-    for (var j = 0; j < rawAgents.length; j++) if (rawAgents[j].id === target) name = rawAgents[j].name
-    var now = Date.now()
-    var next = Object.assign({}, testResets); next[target] = now
-    var kinds = Object.assign({}, testKinds); kinds[target] = { at: now, kind: surprise ? "surprise" : "scheduled", magnitude: magnitudeForWindow(window) }
-    flashNow = now
-    testKinds = kinds
-    testResets = next
-    if (resetSound) playTest(surprise ? "jackpot.wav" : "")
-    testNotifier.command = ["notify-send", "-a", "Cook Meter", "-t", "8000", "-u", "normal", "-i", "emblem-ok-symbolic",
-      "-h", "boolean:suppress-sound:true", "-h", "string:category:presence",
-      "-h", "string:image-path:" + root.pluginDir + (surprise ? "/notify/surprise-burst.svg" : "/notify/cash-burst.svg"),
-      surprise ? "Antigravity " + window + " reset came early, go cook." : name + " " + window + " reset, go cook.",
-      surprise ? "\u26A1 Test: a meter reset before it was due. No announcement found." : "\u{1F4B8} Test celebration"]
-    testNotifier.running = true
-  }
-  readonly property bool anyFlashing: {
-    for (var i = 0; i < rawAgents.length; i++) if (isFlashing(rawAgents[i])) return true
-    return false
-  }
-  readonly property int selectedIndex: {
-    for (var i = 0; i < agents.length; i++) if (agents[i].id === selectedId) return i
-    return 0
-  }
-  readonly property var agent: agents.length > 0 ? agents[selectedIndex] : null
-
-  // Models section rows. The collector builds the full list (live data first,
-  // then models.json): state is "used", "zero" (usable, unused) or
-  // "unavailable" (the plan can't use it). `showUnusedModels` (alias
-  // `showAllClaudeModels`) turns the dimmed rows off, leaving only used ones.
-  readonly property bool showUnusedModels: userSettings.showUnusedModels !== undefined
-    ? userSettings.showUnusedModels !== false
-    : root.setting("showUnusedModels", root.setting("showAllClaudeModels", true)) !== false
-  property bool modelsExpanded: false
-  readonly property int modelsCollapsedCount: 8
-  function allModelRows(a) {
-    var rows = (a && a.models) || []
-    return showUnusedModels ? rows : rows.filter(function(m) { return m.state === "used" })
-  }
-  function modelRowsFor(a) {
-    var rows = allModelRows(a)
-    return modelsExpanded ? rows : rows.slice(0, modelsCollapsedCount)
-  }
-  // "removing Dec 14" for a dated notice. Once that date has gone by while the model is still listed, nothing is shown.
-  function removingText(r) {
-    var v = String((r && r.removing) || "")
-    if (v === "") return ""
-    var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
-    var full = v.match(/^(\d{4})-(\d{2})-(\d{2})$/), month = v.match(/^(\d{4})-(\d{2})$/)
-    if (full) {
-      // A date that has passed while the model is still in the agent's live list means the date was wrong (removals keep being
-      // extended), so no warning is shown: the live list decides, not a date written down in advance.
-      var d = new Date(Number(full[1]), Number(full[2]) - 1, Number(full[3]) + 1)
-      return d.getTime() < Date.now() ? "" : "removing " + months[Number(full[2]) - 1] + " " + Number(full[3])
-    }
-    if (month) return "removing " + months[Number(month[2]) - 1]
-    return "removing"
+  // Resets/celebration, selection and models-row logic, moved verbatim into
+  // PanelResetsLogic.qml (split out of this file). `root` is this panel; every
+  // name the block owned is re-declared here so the rest of the panel keeps
+  // working unchanged.
+  PanelResetsLogic {
+    id: resetsLogic
+    root: root
   }
 
-  // Why a tab is gray (it has no meter at all): not installed, not signed in, or no usage source.
-  // An agent's own status line, when it has one, already says more and wins.
-  // Every gray tab gets exactly one short line saying why: these cover every case the lines above don't.
-  function grayReason(a) {
-    if (!a || ChipMeters.chipMeters(a).session >= 0) return ""
-    if (String(a.status || "") !== "" || String(a.cantRead || "") !== "") return ""
-    if (a.usageType && String(a.planNote || "") !== "") return ""   // a catalog agent: its tab note already says how it reports usage
-    if (a.installed === false) return "Not installed."
-    if (a.signedIn === false) return "Not signed in. Sign in with " + (a.cli || a.name) + " to see limits."
-    if (a.id === "claude") return "Claude Code didn't report limits this time; retrying on the next refresh."
-    if (a.usageType) return a.name + " doesn't report plan limits."
-    return "No usage source: " + a.name + " doesn't report limits here."
-  }
+  // --- the block's state, re-exposed so root.X keeps working ---------------
+  property alias selectedId: resetsLogic.selectedId
+  property alias daysOpen: resetsLogic.daysOpen
+  property alias nowMs: resetsLogic.nowMs
+  readonly property int flashMs: resetsLogic.flashMs
+  property alias flashNow: resetsLogic.flashNow
+  property alias testResets: resetsLogic.testResets
+  property alias testKinds: resetsLogic.testKinds
+  readonly property var testButtons: resetsLogic.testButtons
+  readonly property bool anyFlashing: resetsLogic.anyFlashing
+  readonly property int selectedIndex: resetsLogic.selectedIndex
+  readonly property var agent: resetsLogic.agent
+  readonly property bool showUnusedModels: resetsLogic.showUnusedModels
+  property alias modelsExpanded: resetsLogic.modelsExpanded
+  readonly property int modelsCollapsedCount: resetsLogic.modelsCollapsedCount
 
-  // The one-click fix under a gray tab's reason line (Install / Sign in / Add key), or null. See fixes.js.
-  function grayFix(a) { return a ? Fixes.fixFor(a, ChipMeters.chipMeters(a).session < 0) : null }
-  function runFix(f) {
-    if (!f) return
-    if (f.url) Qt.openUrlExternally(f.url)
-    else if (root.bar && f.cmd) root.bar.run(Fixes.terminalCommand(f.cmd))
-    close()
-  }
-
-  // Highest percent across all of an agent's limit meters; -1 when it has none.
-  function fullestMeter(a) {
-    var top = -1
-    var ls = (a && a.limits) || []
-    for (var i = 0; i < ls.length; i++) if (ls[i].percent > top) top = ls[i].percent
-    return top
-  }
-  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)) }
-  function selectIndex(i) {
-    if (agents.length === 0) return
-    selectedId = agents[((i % agents.length) + agents.length) % agents.length].id
-    daysOpen = false
-    modelsExpanded = false
-    settingsOpen = false
-    welcomeOpen = false
-    weeklyOpen = false
-  }
+  // --- the block's functions ------------------------------------------------
+  function resetTimeOf(a) { return resetsLogic.resetTimeOf(a) }
+  function isFlashing(a) { return resetsLogic.isFlashing(a) }
+  function resetKindOf(a) { return resetsLogic.resetKindOf(a) }
+  function magnitudeForWindow(win) { return resetsLogic.magnitudeForWindow(win) }
+  function magnitudeOf(a) { return resetsLogic.magnitudeOf(a) }
+  function checkAntigravitySurprise() { resetsLogic.checkAntigravitySurprise() }
+  function playAntigravitySurprise(at, fromClick) { resetsLogic.playAntigravitySurprise(at, fromClick) }
+  function pressTest(t) { resetsLogic.pressTest(t) }
+  function fireTest(id, kind, win) { resetsLogic.fireTest(id, kind, win) }
+  function allModelRows(a) { return resetsLogic.allModelRows(a) }
+  function modelRowsFor(a) { return resetsLogic.modelRowsFor(a) }
+  function removingText(r) { return resetsLogic.removingText(r) }
+  function grayReason(a) { return resetsLogic.grayReason(a) }
+  function grayFix(a) { return resetsLogic.grayFix(a) }
+  function runFix(f) { resetsLogic.runFix(f) }
+  function fullestMeter(a) { return resetsLogic.fullestMeter(a) }
+  function clamp(v, lo, hi) { return resetsLogic.clamp(v, lo, hi) }
+  function selectIndex(i) { resetsLogic.selectIndex(i) }
 
   // Header buttons, as in the stock panel's hero corner.
   // +  Omarchy's add-subscription flow in a terminal (for the selected tab's provider when it has one).
