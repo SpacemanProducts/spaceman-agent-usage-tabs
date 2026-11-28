@@ -131,23 +131,25 @@ const cached = spawnSync("python3", [script], { encoding: "utf8", env });
 assert.equal(cached.status, 0, cached.stderr);
 assert.equal(fs.statSync(path.join(state, "folder-usage.json")).mtimeMs, snapshotMtime, "fresh snapshots avoid rescanning");
 
-// Panel.qml is being split into component files; `qml` is every .qml file in
-// the plugin combined (recursive, sorted by path, skipping .git, node_modules,
-// .constance, .tmp-test, docs), so these assertions keep working as code moves
-// out of Panel.qml into Panel*.qml, panel/constance/*.qml and panel/widgets/*.qml.
+// Panel.qml is being split into component files; `qml` is Panel.qml plus
+// every other .qml file in the plugin (recursive, sorted by path, skipping
+// .git, node_modules, .constance, .tmp-test), the same way
+// bin/agent-here.test.mjs reads it, so these assertions keep working as code
+// moves out of Panel.qml into Panel*.qml, panel/constance/*.qml and
+// panel/widgets/*.qml.
 const pluginRoot = path.join(here, "..");
-const qmlFiles = [];
-const collectQml = (dir) => {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if ([".git", "node_modules", ".constance", ".tmp-test", "docs"].includes(entry.name)) continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) collectQml(full);
-    else if (entry.name.endsWith(".qml")) qmlFiles.push(full);
-  }
-};
-collectQml(pluginRoot);
-qmlFiles.sort();
-const qml = qmlFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+const qml = [path.join(pluginRoot, "Panel.qml"), ...(() => {
+  const files = [];
+  const collectQml = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { if (![".git", "node_modules", ".constance", ".tmp-test"].includes(entry.name)) collectQml(full); }
+      else if (entry.name.endsWith(".qml")) files.push(full);
+    }
+  };
+  collectQml(pluginRoot);
+  return files.filter((f) => f !== path.join(pluginRoot, "Panel.qml")).sort();
+})()].map((file) => fs.readFileSync(file, "utf8")).join("\n");
 assert.match(qml, /function folderUsageEntries\(folder\)/);
 assert.match(qml, /if \(a === first\) return -1/, "the agent being started is listed first");
 assert.match(qml, /if \(a === "copilot"\) return -1\n\s*if \(b === "copilot"\) return 1/, "Copilot is next so its usage remains visible");
