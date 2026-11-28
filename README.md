@@ -274,8 +274,9 @@ you give her a goal.
   the tests its diff can reach pass, instead of waiting on a review of every job. This is the real landing path now: `runSelfMerge`
   in `bin/constance-landing.mjs` calls `runLanding` in `bin/constance-autolandrun.mjs` — the guard and file-list checks gate it, the
   affected tests run sandboxed outside the merge lock, then the branch rebases and merges `--no-ff` under it. On by default; set
-  `"constanceAutoLand": false` in `settings.json` to keep the old whole-suite self-merge. The watchdog that runs the full suite every
-  10 landings and reverts the merge that broke it is built but nothing calls it yet. *Groundwork, not yet live.*
+  `"constanceAutoLand": false` in `settings.json` to keep the old whole-suite self-merge. A background watchdog runs the project's
+  whole suite every 10 landings (`constance.mjs fullsuite`, spawned detached from the sweep and never under the merge lock) and
+  reverts the merge that broke it.
 - **Parallel Constances:** up to three Constances — A, B and C — can run side by side on one install. Each is launched with
   `CONSTANCE_INSTANCE=A|B|C` and keeps its own history in its own state folder (`constance-ctx.mjs`). B and C mint job numbers,
   branches and worktrees through one shared counter with an instance prefix, so they never collide with A or each other
@@ -284,16 +285,25 @@ you give her a goal.
   a sibling state folder exists the count-and-launch decision runs under a shared lock (`copySlotsEverywhere`/`withPoolLock` in
   `constance-handouts.mjs`). Near the shared Claude Session limit, B and C stop planning earlier than A (75% and 80% vs 90%),
   and a plan step waits when the next free Devin slot belongs to a sibling (`poolPlanGate` in `constance-driverloop.mjs`).
-  *Groundwork, not yet live:* nothing claims a whole repository for one instance, the pool's own session acquire/release and
-  memory gate have no callers, there is no launcher beyond the env var, and the per-instance overview rows are computed but no
-  panel shows them.
+  Two instances never work one repo folder at once — a project-folder job claims its repo first (`claimRepo` in
+  `constance-handouts.mjs`). The panel's overview lists one row per instance above the goal box and its switcher arrows between
+  them; every Constance command the panel runs carries `CONSTANCE_INSTANCE`. Still groundwork: the pool's own session
+  acquire/release and memory gate have no callers, and there is no launcher beyond the env var.
 - **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
   agent — Devin's ceiling is 10, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
-  All Constance instances share Devin's 10 running sessions (job 535).
+  All Constance instances share Devin's 10 running sessions (job 535). Each status beat writes one sample to `metric.jsonl` —
+  the slots-filled % and the idle causes — so the day's metric is there to read.
 - **Ready queue:** a queued task that doesn't name an agent goes to the first copy agent with a free slot, so it doesn't wait
   for a particular agent to finish. A task that has to wait — its files are busy, or its agent has no free slot — says why in
   her log, once per reason, not on every sweep.
+- **Stuck warnings:** a running job is flagged only when it is both quiet and slower than that agent's own usual time — the
+  limits come from its job history (p90 durations and quiet gaps, Devin's quiet floor is 45 minutes) — or its process is gone
+  with no done file. A job flagged stuck that finishes by itself anyway is recorded as a false alarm, and the count lands in
+  the goal's productivity record.
+- **Productivity log:** each finished goal writes `productivity-<goal>.json` in her state dir — jobs, duration, tokens, Devin
+  slots-filled %, stuck flags and false alarms, every number real or "not available". The **Copy productivity report** button
+  turns a goal into one plain-text page (that goal against the last five) you can paste to Claude.
 
 Dark and light:
 
