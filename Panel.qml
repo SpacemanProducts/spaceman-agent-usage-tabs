@@ -1011,6 +1011,25 @@ Panel {
     constanceInstance = j
     refreshConstance()
   }
+  // The switcher's "+" adds the next missing instance: the first of B/C with no
+  // overview row (a row exists only once its state dir does), or "" when both
+  // exist and there is nothing to add.
+  function constanceNextAddId() {
+    var have = {}
+    var rows = constanceOverviewRows()
+    for (var i = 0; i < rows.length; i++) have[String(rows[i].id || "")] = true
+    if (!have["B"]) return "B"
+    if (!have["C"]) return "C"
+    return ""
+  }
+  // `add-instance` is instance-free — it makes the next missing B/C state dir —
+  // so, unlike the other constance.mjs Processes, it binds no CONSTANCE_INSTANCE.
+  function constanceAddInstance() {
+    if (constanceAdder.running) return
+    var script = pluginDir + "/bin/constance.mjs"
+    constanceAdder.command = ["node", script, "add-instance"]
+    constanceAdder.running = true
+  }
   // Practice mode (on by default for now): she plans and logs every handoff prompt but launches nothing.
   readonly property bool constancePractice: userSettings.constancePractice !== undefined
     ? userSettings.constancePractice !== false : root.setting("constancePractice", true) !== false
@@ -1548,6 +1567,11 @@ Panel {
     id: constanceStopper
     command: ["node", root.pluginDir + "/bin/constance.mjs", "stop"]
     environment: root.constanceInstanceEnv()
+    running: false
+    onExited: root.refreshConstance()
+  }
+  Process {
+    id: constanceAdder
     running: false
     onExited: root.refreshConstance()
   }
@@ -2562,7 +2586,8 @@ Panel {
             // ‹ Constance A › picks whose goal, jobs and log the panel shows (Left/Right do the
             // same while the goal TextArea doesn't have the keys); the overview is one line per
             // instance plus the shared Devin pool, straight from status's `overview`. The
-            // switcher only appears when more than one instance has a state dir.
+            // switcher is always shown; while an instance is missing, its trailing "+ B"/"+ C"
+            // button runs `constance.mjs add-instance` to create that state dir.
             Column {
               id: constanceInstanceBox
               width: parent.width
@@ -2570,10 +2595,12 @@ Panel {
               InstanceSwitcher {
                 id: constanceInstanceSwitcher
                 width: parent.width
-                visible: root.constanceOverviewRows().length > 1
                 ids: root.constanceSwitchIds()
                 index: root.constanceSwitchIndex()
                 folder: root.constanceSwitchFolder()
+                canAdd: root.constanceNextAddId() !== ""
+                addLabel: "+ " + root.constanceNextAddId()
+                onAddClicked: root.constanceAddInstance()
                 foreground: root.foreground
                 dim: root.dim
                 fontFamily: root.fontFamily
