@@ -15,25 +15,20 @@ import qs.Commons
 // (refreshNow, expireResets, fmtTokens, countdown, resetClock, dayLabel). `root`
 // is the Panel; every Panel member this block does not own is reached as root.*.
 //
-// The caller must pass `root` (required) plus the Panel's component-local ids
-// this block still names — constancePanel (the goal box's PanelConstance),
-// keyCatcher and button (the bar button the panel sizes itself by). Ids are not
-// reachable as root.*, so they come in as properties, the same way
+// The caller must pass `root` (required) plus the Panel's component-local id
+// this block still names — constancePanel (the goal box's PanelConstance). Ids
+// are not reachable as root.*, so it comes in as a property, the same way
 // PanelConstance.qml takes keyCatcher/folderBrowser.
 //
-// The block's panel-level members (visible, implicitWidth, implicitHeight and
-// the onOpenedChanged handler) were declarations on the Panel itself; they are
-// re-applied to root here through Binding/Connections so the panel keeps them
-// once the block leaves Panel.qml.
+// The panel-level members (visible, implicitWidth, implicitHeight, the
+// onOpenedChanged handler and autoCloseTimer) stay in Panel.qml.
 Item {
   id: constanceRunners
 
   required property var root
 
-  // Panel.qml's component-local ids this block still uses (see header).
+  // Panel.qml's component-local id this block still uses (see header).
   property var constancePanel: null
-  property var keyCatcher: null
-  property var button: null
 
   Timer { interval: 1000; running: root.constanceOpen && root.opened; repeat: true; triggeredOnStart: true; onTriggered: root.constanceNow = Date.now() }
   function constanceTook(ms) {
@@ -344,35 +339,4 @@ Item {
     return isNaN(p.getTime()) ? date : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][p.getDay()]
   }
 
-  // Hidden on a machine with nothing to show; stays when tabs were hidden by the
-  // user so the gear is still reachable to bring them back. These were the
-  // Panel's own bindings in Panel.qml; re-applied to root so the panel keeps
-  // them once the block leaves Panel.qml (`button` is passed in — an id can't
-  // be reached as root.*).
-  Binding { target: root; property: "visible"; value: root.agents.length > 0 || root.hiddenAgents.length > 0 || root.settingsOpen }
-  Binding { target: root; property: "implicitWidth"; value: button ? button.implicitWidth : 0 }
-  Binding { target: root; property: "implicitHeight"; value: button ? button.implicitHeight : 0 }
-
-  Timer {
-    id: autoCloseTimer
-    interval: 5000
-    repeat: false
-    onTriggered: if (root.autoOpened && root.opened) root.close()
-  }
-
-  Connections {
-    target: root
-    function onOpenedChanged() {
-      if (!root.opened) { root.autoOpened = false; autoCloseTimer.stop(); root.squadOpen = false; root.addOpen = false; root.agentHereOpen = false; root.constanceOpen = false; root.welcomeOpen = false; root.weeklyOpen = false; root.settingsLoaded = false; constancePanel.goalArea.focus = false; root.constanceTyping = false } else {
-        root.daysOpen = false
-        root.modelsExpanded = false
-        root.settingsOpen = false
-        root.weeklyOpen = false
-        root.nowMs = Date.now()
-        refreshNow()
-        Qt.callLater(function() { if (!root.autoOpened) keyCatcher.forceActiveFocus() })
-        Qt.callLater(root.maybeShowWelcome)
-      }
-    }
-  }
 }
