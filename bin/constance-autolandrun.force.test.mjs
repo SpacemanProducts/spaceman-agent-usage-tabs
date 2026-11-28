@@ -11,6 +11,7 @@ import path from "node:path";
 
 const tmpBase = (() => {
   for (const base of ["/var/tmp", path.join(os.homedir(), ".cache"), os.tmpdir()]) {
+    if (!path.isAbsolute(base)) continue;
     try { fs.accessSync(base, fs.constants.W_OK); return base; } catch {}
   }
   return os.tmpdir();
