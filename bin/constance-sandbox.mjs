@@ -38,14 +38,14 @@ export const PROFILES = {
   antigravity: { rw: [".gemini", ".config/antigravity"], ro: [".gemini/settings.json"], keyring: true },
   grok: { rw: [".grok"] },
   copilot: { rw: [".copilot", ".cache/copilot"], ro: [".copilot/mcp-config.json"], keyring: true },
-  devin: { rw: [".config/devin", ".local/share/devin", ".cache/devin"], ro: [".config/devin/config.json", ".local/share/devin/cli/_versions"] },
+  devin: { rw: [".config/devin", ".local/share/devin", ".cache/devin"], ro: [".config/devin/config.json", ".config/devin/herdr-agent-state.sh", ".local/share/devin/cli/_versions", ".local/share/devin/cli/plugins_cache"] },
   codex: { rw: [".codex", ".local/state/codex"], ro: [".codex/config.toml"] },
-  cursor: { rw: [".cursor", ".config/cursor", ".local/share/cursor-agent", ".local/state/cursor", ".cache/cursor-compile-cache"], ro: [".cursor/mcp.json", ".cursor/hooks.json"], keyring: true, env: { DISPLAY: ":99" } },
+  cursor: { rw: [".cursor", ".config/cursor", ".local/share/cursor-agent", ".local/state/cursor", ".cache/cursor-compile-cache"], ro: [".cursor/mcp.json", ".cursor/hooks.json", ".local/share/cursor-agent/versions"], keyring: true, env: { DISPLAY: ":99" } },
   freebuff: { rw: [".config/manicode", ".freebuff"] },
   kilo: { rw: [".config/kilo", ".local/share/kilo", ".cache/kilo"], ro: [".config/kilo/kilo.jsonc"] },
   // Opus as a worker ("Give it to Opus", bin/constance-takeover.mjs): Claude Code's own
   // config/login folder, and its settings file, bound only when it already exists.
-  claude: { rw: [".claude"], files: [".claude.json"], ro: [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks"] },
+  claude: { rw: [".claude"], files: [".claude.json"], ro: [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/skills", ".claude/plugins", ".claude/agents", ".claude/commands"] },
 };
 
 // Read-only toolchain and git identity, brought back into the empty home.
