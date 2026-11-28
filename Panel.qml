@@ -4300,10 +4300,10 @@ Panel {
             // The raw log, folded away by default; filters by job, worker and kind. Newest entry on top.
             Item {
               width: parent.width
-              height: Math.max(logHeader.implicitHeight, copyAllChip.height, copySummaryChip.height)
+              height: Math.max(logHeader.implicitHeight, copyAllChip.height, copySummaryChip.height, prodReportButton.height)
               PanelSectionHeader {
                 id: logHeader
-                anchors.left: parent.left; anchors.right: copySummaryChip.left; anchors.rightMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left; anchors.right: prodReportButton.left; anchors.rightMargin: Style.space(8); anchors.verticalCenter: parent.verticalCenter
                 text: (root.constanceLogOpen ? "▾ " : "▸ ") + "LOG" + ((root.constance.log || []).length ? " (" + (root.constance.log || []).length + ")" : "")
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.constanceLogOpen = !root.constanceLogOpen }
               }
@@ -4316,6 +4316,16 @@ Panel {
                 label: "Copy summary"
                 tip: "Copy a short report: goals, checklist, failed jobs, leverage and the last 30 log lines"
                 onCopy: root.copyConstanceSummary()
+              }
+              ProdReportButton {
+                id: prodReportButton
+                anchors.right: copySummaryChip.left
+                anchors.rightMargin: Style.space(8)
+                anchors.verticalCenter: parent.verticalCenter
+                stateDir: root.constanceDir
+                foreground: root.foreground
+                dim: root.dim
+                fontFamily: root.fontFamily
               }
               CopyChip {
                 id: copyAllChip
