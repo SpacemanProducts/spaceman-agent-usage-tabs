@@ -27,6 +27,7 @@ import { routeModel } from "./constance-route.mjs";
 import { readMilk } from "./constance-milk.mjs";
 import { buildSummary } from "./constance-summary.mjs";
 import { reportFor } from "./constance-prodreport.mjs";
+import { addInstance } from "./constance-addinstance.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
 import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings } from "./constance-ctx.mjs";
@@ -215,6 +216,19 @@ function lessonCmd() {
   out("lesson added");
 }
 
+// `add-instance`: create the next missing Constance state dir (B, then C) —
+// the panel's "add Constance" button. addInstance() picks the first id whose
+// dir doesn't exist and makes it; prints exactly one JSON line: {"id":"B"},
+// {"full":true} when A/B/C all exist, or {"error":...} with exit 1.
+function addInstanceCmd() {
+  try {
+    process.stdout.write(JSON.stringify(addInstance()) + "\n");
+  } catch (e) {
+    process.stdout.write(JSON.stringify({ error: String(e?.message || e) }) + "\n");
+    process.exit(1);
+  }
+}
+
 function needsOwnerCmd() {
   const text = process.argv.slice(3).join(" ").trim();
   if (!text) fail("Usage: needs-owner TEXT");
@@ -230,7 +244,7 @@ function routeCmd() {
   out(routeModel(step, { milk: readMilk(readSettings()) }));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|stop|recover";
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -272,6 +286,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "check") checkCmd();
   else if (cmd === "job") jobCmd();
   else if (cmd === "report") reportCmd();
+  else if (cmd === "add-instance") addInstanceCmd();
   else if (cmd === "needs-owner") needsOwnerCmd();
   else if (cmd === "route") routeCmd();
   else if (cmd === "handoff") h("handoff")();
