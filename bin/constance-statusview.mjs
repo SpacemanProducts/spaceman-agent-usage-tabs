@@ -119,7 +119,7 @@ function boardView(s, d, records) {
   return {
     ...meters({ goal: s.goal, items: cl.items, jobs: s.jobs, steps: memoryOf(s.goal).steps.length,
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
-      perPct: leverageView(s, workerTokens).perPct, workerTokens, leadTokens }),
+      perPct: leverageView(s, workerTokens).perPct, workerTokens, leadTokens, log }),
     checklist: cl,
     week: weekBoard(s, d),
     cards: cards({ jobs: s.jobs, goal: s.goal, queue: s.goal && ["running", "paused"].includes(s.goal.status) ? queueView(s.goal.dir, store.dir, s.goal.id) : [], live, names: name }),
