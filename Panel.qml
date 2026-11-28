@@ -529,27 +529,8 @@ Panel {
     root: root
   }
 
-  // repoLister and zenityCheck aren't aliased by PanelPickersLogic.qml, so from
-  // here they're found through its data list by their command — the only handle
-  // on them from outside that file.
-  function pickersProcess(fragment) {
-    var d = pickersLogic ? pickersLogic.data : []
-    for (var i = 0; i < d.length; i++) {
-      var o = d[i]
-      var cmd = o && o.command ? (o.command.join ? o.command.join(" ") : String(o.command)) : ""
-      if (cmd.indexOf(fragment) >= 0) return o
-    }
-    return null
-  }
-  // What toggleSquad/toggleConstance used to do with the repoLister and
-  // zenityCheck ids: make sure the repo list and the zenity check have run.
-  // Looked up fresh each call — a cached binding could read data before the
-  // Processes exist.
-  function ensurePickerProcesses() {
-    var rl = pickersProcess("bin/squad.sh"), zc = pickersProcess("command -v zenity")
-    if (rl && !rl.running) rl.running = true
-    if (zc && !zc.running) zc.running = true
-  }
+  // repoLister and zenityCheck are aliased by PanelPickersLogic.qml; the
+  // toggle functions below start them if they haven't run yet.
 
   // --- the block's state, re-exposed so root.X keeps working ---------------
   property alias agentHereOpen: pickersLogic.agentHereOpen
@@ -632,7 +613,8 @@ Panel {
     if (squadOpen) { addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
     if (squadOpen) {
       squadRepo = ""; squadNewName = ""
-      ensurePickerProcesses()
+      if (!pickersLogic.repoLister.running) pickersLogic.repoLister.running = true
+      if (!pickersLogic.zenityCheck.running) pickersLogic.zenityCheck.running = true
       var first = {}
       if (agent && agent.cli) first[agent.id] = true
       squadPicked = first
@@ -796,7 +778,8 @@ Panel {
       squadOpen = false; addOpen = false; settingsOpen = false; agentHereOpen = false; welcomeOpen = false; weeklyOpen = false
       constanceError = ""
       constanceLastOpen = false
-      ensurePickerProcesses()
+      if (!pickersLogic.repoLister.running) pickersLogic.repoLister.running = true
+      if (!pickersLogic.zenityCheck.running) pickersLogic.zenityCheck.running = true
       refreshConstance()
     }
   }
