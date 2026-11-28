@@ -9,8 +9,9 @@
 //     born "stopped" with a "not launched" summary, no log file, nothing spawns;
 //   - with the claim released the same handout proceeds and the claim file now
 //     names instance A;
-//   - a copy job (own worktree) is unaffected: it launches even while B holds
-//     the claim, because copies never claim the shared repo.
+//   - a copy job (own worktree) shares the project's repo, so since job 811 it
+//     is refused while ANOTHER live instance holds the claim, launches when
+//     this instance holds it, and launches over a dead holder's stale claim.
 // Everything lives in mktemp dirs with a fake HOME/XDG_STATE_HOME under
 // /var/tmp; a fake /proc reports a calm machine so the copy isn't held, and a
 // fake `devin` in the fake home's .local/bin (read-only bound into every
@@ -20,7 +21,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 
 // Scratch under /var/tmp (the worktree area), else /run, else the tmp dir.
 let root = "";
@@ -124,17 +125,54 @@ try {
   assert.equal(job.worktree, undefined, "a non-copy job has no worktree — it runs in the repo itself");
   assert.equal(claimInstance(), "A", "launchJob recorded this instance's claim on the repo");
 
-  // ---- a copy job is unaffected: B re-claims, the copy still launches -----
+  // ---- copy jobs and the repo claim (job 811): a copy works in its own
+  // worktree but still shares the project's repo, so launchJob() refuses it
+  // while another LIVE instance holds the claim. B re-claims first. --------
   I.releaseRepo("A", proj, shared);
   const claimB2 = I.claimRepo("B", proj, shared);
   assert.equal(claimInstance(), "B");
-  const c = H.handOut({ agent: "devin", task: "edit a copy file", files: ["copy.txt"] });
+
+  // (a) refused while B holds the claim live: handOut throws, the job is
+  // born stopped naming the holder, and no worktree is ever created.
+  assert.throws(
+    () => H.handOut({ agent: "devin", task: "edit a copy file", files: ["copy-a.txt"] }),
+    /repo is claimed by instance B/);
+  {
+    const j = store.read().jobs.find((x) => (x.files || []).includes("copy-a.txt"));
+    assert.ok(j, "the refused copy job is on record");
+    assert.equal(j.status, "stopped");
+    assert.match(j.summary, /not launched: repo is claimed by instance B/);
+    assert.ok(j.worktree, "the refused copy still names its would-be worktree");
+    assert.equal(fs.existsSync(j.worktree), false, "the refusal happened before the worktree step");
+    assert.equal(claimInstance(), "B", "the refused copy did not steal the claim");
+  }
+  claimB2.release();
+
+  // (b) this instance holds the claim itself: the copy launches — the goal's
+  // own claim is never a reason to refuse its own copies.
+  const claimA = I.claimRepo("A", proj, shared);
+  assert.equal(claimInstance(), "A");
+  const c = H.handOut({ agent: "devin", task: "edit a copy file", files: ["copy-b.txt"] });
   const cjob = store.read().jobs.find((j) => j.id === c.job.id);
-  assert.equal(cjob.status, "running", "the copy job launched while B held the repo claim");
+  assert.equal(cjob.status, "running", "the copy job launched while this instance held the repo claim");
   assert.equal(cjob.copy, 1);
   assert.ok(cjob.worktree && cjob.worktree.startsWith(wts), "the copy works in its own worktree");
-  assert.equal(claimInstance(), "B", "a copy job never touches the repo claim");
-  claimB2.release();
+  assert.equal(claimInstance(), "A", "a copy job never touches the repo claim");
+  claimA.release();
+
+  // (c) a dead holder's claim is stale: repoHolder reports nothing live, so
+  // the copy launches over it. The claim's recorded pid is a real pid that
+  // has already exited (spawnSync reaps it before returning).
+  const deadPid = spawnSync("true").pid;
+  assert.ok(deadPid > 0, "got a pid for the dead holder");
+  const claimDead = I.claimRepo("B", proj, shared, { pid: deadPid });
+  assert.equal(claimInstance(), "B", "the dead holder's claim file is on disk");
+  const d = H.handOut({ agent: "devin", task: "edit a copy file", files: ["copy-c.txt"] });
+  const djob = store.read().jobs.find((j) => j.id === d.job.id);
+  assert.equal(djob.status, "running", "the copy job launched over a dead holder's claim");
+  assert.ok(djob.copy > 0, "the dead-holder copy is a real numbered copy");
+  assert.ok(djob.worktree && djob.worktree.startsWith(wts), "the copy works in its own worktree");
+  claimDead.release();
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
