@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons
 import qs.Ui
+import "panel/widgets"
 
 // Settings view: the gear panel's switches, tab visibility, order reset and CSV export.
 // Extracted verbatim from Panel.qml so it can be reviewed and reused on its own.
