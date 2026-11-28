@@ -271,8 +271,10 @@ async function fullSuiteRun() {
     };
     let r = null;
     try {
+      const force = process.argv.includes("--force") || process.env.CONSTANCE_FULLSUITE_FORCE === "1";
       r = await runFullSuiteDue({
         stateDir: store.dir,
+        force,
         landedSinceLastRun: fresh.length,
         runFullSuite: () => runSuite(repo, { commands, env: ENV }),
         landings: pending.map(({ jobId, mergeCommit }) => ({ jobId, mergeCommit })),
