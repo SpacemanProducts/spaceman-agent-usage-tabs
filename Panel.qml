@@ -1062,8 +1062,10 @@ Panel {
   }
   function stopConstance() { constanceStopper.running = true }
   // Her state dir (same one constance.mjs uses): the Keep going button drops keep-going.json here,
-  // naming the window that paused her; pace() honors it until that window resets.
-  readonly property string constanceDir: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/omarchy/agent-usage-tabs/constance"
+  // naming the window that paused her; pace() honors it until that window resets. A is the base dir,
+  // B and C the -b/-c siblings (bin/constance-instances.mjs stateDir), so it follows the shown instance.
+  readonly property string constanceStateBase: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/omarchy/agent-usage-tabs/constance"
+  readonly property string constanceDir: constanceInstanceId() === "" ? constanceStateBase : constanceStateBase + "-" + constanceInstanceId().toLowerCase()
   function keepConstanceGoing() {
     var p = constance.pace
     if (!p || p.mode !== "stop" || !p.title) return
@@ -1549,7 +1551,15 @@ Panel {
     onExited: root.refreshConstance()
   }
   // At load (a shell restart): if she was on a goal and her driver isn't running, pick it back up.
-  Process { id: constanceRecover; command: ["node", root.pluginDir + "/bin/constance.mjs", "recover"]; environment: root.constanceInstanceEnv(); running: true }
+  // Every instance gets its own recover with its own CONSTANCE_INSTANCE: A always (as before, its
+  // run creates the state dir), B and C only when their -b/-c state dir already exists — running
+  // recover for a missing dir would create it and conjure an idle instance that was never used.
+  Process {
+    id: constanceRecover
+    command: ["bash", "-c", 'base="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-usage-tabs/constance"; env -u CONSTANCE_INSTANCE node "$1" recover; for id in B C; do d="$base-$(printf "%s" "$id" | tr "[:upper:]" "[:lower:]")"; [ -d "$d" ] && env CONSTANCE_INSTANCE="$id" node "$1" recover; done', "constance-recover", pluginDir + "/bin/constance.mjs"]
+    environment: root.constanceInstanceEnv()
+    running: true
+  }
   Timer { interval: 3000; running: root.constanceOpen && root.opened; repeat: true; triggeredOnStart: true; onTriggered: root.refreshConstance() }
 
   function refreshNow() { if (!collector.running) collector.running = true }
@@ -4333,6 +4343,7 @@ Panel {
                 anchors.rightMargin: Style.space(8)
                 anchors.verticalCenter: parent.verticalCenter
                 stateDir: root.constanceDir
+                instanceEnv: root.constanceInstanceEnv()
                 foreground: root.foreground
                 dim: root.dim
                 fontFamily: root.fontFamily
