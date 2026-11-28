@@ -1392,143 +1392,26 @@ Panel {
   }
 
   // ------------------------------------------------------------------ data
-  FileView {
-    path: root.dataPath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      try {
-        var d = JSON.parse(String(text() || ""))
-        root.flashNow = Date.now()
-        root.pluginVersion = d && d.version ? String(d.version) : ""
-        root.rawAgents = d && Array.isArray(d.agents) ? d.agents : []
-        root.weekly = d && d.weekly && typeof d.weekly === "object" ? d.weekly : ({})
-        root.dataGeneratedAt = d && Number(d.generatedAt) > 0 ? Number(d.generatedAt) : 0
-        root.expireResets()
-        // A reset the collector flagged since the last load -> celebrate. The first
-        // load only records what is already there (no pop-up when the shell starts).
-        var seen = root.lastResetSeen, fresh = []
-        var firstOrdinaryReset = ""
-        root.rawAgents.forEach(function(a) {
-          var t = Number(a.resetAt || 0)
-          if (root.resetsPrimed && t > Number(seen[a.id] || 0) && Date.now() - t < 8000) {
-            fresh.push(a.id)
-            if (a.id === "antigravity" && a.resetKind === "surprise") {
-              root.detectedSurpriseAt = t
-              root.detectedSurpriseWhileOpen = root.opened
-            } else if (firstOrdinaryReset === "") firstOrdinaryReset = a.id
-          }
-          if (t > Number(seen[a.id] || 0)) seen[a.id] = t
-        })
-        root.resetsPrimed = true
-        if (root.detectedSurpriseAt > 0 && root.detectedSurpriseWhileOpen) Qt.callLater(root.checkAntigravitySurprise)
-        if (firstOrdinaryReset !== "") Qt.callLater(function() { root.autoCelebrate(firstOrdinaryReset) })
-      } catch (e) { root.rawAgents = []; root.weekly = ({}) }
-    }
-    onLoadFailed: { root.rawAgents = []; root.weekly = ({}) }
+  // The data IO (the data.json/antigravity-surprise/settings.json FileViews,
+  // the Processes behind settingsWriter, csvExporter, surpriseStateWriter,
+  // testNotifier and the collector, playTest, and the refresh/flash/reset
+  // Timers) lives in PanelDataIO.qml (split out of this file). `root` is this
+  // panel; the ids it re-exposes are aliased below so the rest of the panel
+  // keeps working unchanged.
+  PanelDataIO {
+    id: dataIO
+    root: root
   }
 
-  FileView {
-    path: root.antigravitySurprisePath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      try { root.antigravitySurpriseState = JSON.parse(String(text() || "")) }
-      catch (e) { root.antigravitySurpriseState = null }
-      Qt.callLater(root.checkAntigravitySurprise)
-    }
-    onLoadFailed: root.antigravitySurpriseState = null
-  }
+  // --- the block's ids, re-exposed so root.X keeps working -----------------
+  property alias settingsWriter: dataIO.settingsWriter
+  property alias csvExporter: dataIO.csvExporter
+  property alias surpriseStateWriter: dataIO.surpriseStateWriter
+  property alias testNotifier: dataIO.testNotifier
+  property alias collector: dataIO.collector
 
-  FileView {
-    path: (Quickshell.env("XDG_STATE_HOME") || root.home + "/.local/state") + "/omarchy/agent-usage-tabs/settings.json"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      try { var d = JSON.parse(String(text() || "")); root.userSettings = d && typeof d === "object" && !Array.isArray(d) ? d : ({}); root.pendingOrder = null }
-      catch (e) { root.userSettings = ({}) }
-      root.settingsLoaded = true
-      Qt.callLater(root.maybeShowWelcome)
-    }
-    onLoadFailed: { root.userSettings = ({}); root.settingsLoaded = true; Qt.callLater(root.maybeShowWelcome) }
-  }
-
-  Process {
-    id: settingsWriter
-    running: false
-  }
-
-  Process {
-    id: csvExporter
-    running: false
-    stdout: StdioCollector { id: csvExporterOut }
-    stderr: StdioCollector { id: csvExporterErr }
-    onExited: function(code) {
-      var line = code === 0 ? String(csvExporterOut.text || "").trim() : String(csvExporterErr.text || "").trim()
-      root.csvExportStatus = line !== "" ? line : (code === 0 ? "Exported." : "Export failed.")
-    }
-  }
-
-  // Plays the cha-ching once at the chosen volume (the gear's play button).
-  Process {
-    id: soundTester
-    running: false
-  }
-  Process {
-    id: surpriseStateWriter
-    running: false
-    onExited: function(code) { if (code !== 0) console.warn("usage-tabs: couldn't mark Antigravity's surprise celebration as played") }
-  }
-  Process {
-    id: testNotifier
-    running: false
-  }
-  function playTest(clip) {
-    var cmd = ["node", root.pluginDir + "/bin/play-sound.mjs", String(root.resetVolume)]
-    if (clip) cmd.push(root.pluginDir + "/sounds/" + clip)
-    soundTester.command = cmd
-    soundTester.running = true
-  }
-
-  Process {
-    id: collector
-    running: false
-    command: ["node", root.pluginDir + "/bin/collect.mjs", "--notify", String(root.setting("notifyThreshold", 95)), "--volume", String(root.resetSound ? root.resetVolume : 0)]
-  }
-
-  Timer {
-    interval: Math.max(60, Number(root.setting("refreshIntervalSec", 300))) * 1000
-    running: true
-    repeat: true
-    triggeredOnStart: true
-    onTriggered: root.refreshNow()
-  }
-
-  // Ticks only while some chip is flashing, so it costs nothing otherwise.
-  Timer {
-    interval: 500
-    running: root.anyFlashing
-    repeat: true
-    onTriggered: root.flashNow = Date.now()
-  }
-
-  Timer {
-    interval: 30000
-    running: root.opened
-    repeat: true
-    onTriggered: { root.nowMs = Date.now(); root.expireResets() }
-  }
-
-  // The bar number and chips clear right at a reset even while the panel is closed.
-  Timer {
-    interval: 30000
-    running: true
-    repeat: true
-    onTriggered: root.expireResets()
-  }
+  // --- the block's functions ------------------------------------------------
+  function playTest(clip) { dataIO.playTest(clip) }
 
   IpcHandler {
     target: root.ipcTarget
