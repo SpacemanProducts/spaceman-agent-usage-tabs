@@ -40,7 +40,8 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { kiloPaidVerdict, reviewText } from "./constance-agents.mjs";
 import { readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
-import { reviewQueue, inHand } from "./constance-jobs.mjs";
+import { reviewQueue, inHand, openStore, stateDir } from "./constance-jobs.mjs";
+import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
 import { addLesson } from "./constance-lessons.mjs";
 import { checkRun, restoreRun } from "./constance-guard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
@@ -640,6 +641,18 @@ function spawnDriver() {
   spawnWatcher();
 }
 
+// The same driver+watcher pair for another instance's state dir (recover()
+// after a restart): the child gets that instance's CONSTANCE_INSTANCE so it
+// opens its own jobs.json, and its pid is recorded there.
+function spawnDriverFor(id, dir) {
+  const env = { ...ENV, CONSTANCE_INSTANCE: id };
+  const child = spawn("node", [SELF, "drive"], { detached: true, stdio: "ignore", env });
+  child.unref();
+  const s = dir === store.dir ? store : openStore(dir);
+  s.update((st) => { if (st.goal) st.goal.driverPid = child.pid; });
+  spawnWatcherFor(dir, env);
+}
+
 // True only for our own `node constance.mjs watch` process.
 function isWatcher(pid) {
   if (!(pid > 0)) return false;
@@ -650,14 +663,22 @@ function isWatcher(pid) {
 }
 
 function watcherPid() {
-  try { return Number(fs.readFileSync(path.join(store.dir, "watcher.pid"), "utf8")); } catch { return 0; }
+  return watcherPidIn(store.dir);
+}
+
+function watcherPidIn(dir) {
+  try { return Number(fs.readFileSync(path.join(dir, "watcher.pid"), "utf8")); } catch { return 0; }
 }
 
 // The notification watcher is a separate read-only process on the session bus.
 // It dedupes itself through watcher.pid, so spawning it per driver is safe.
 function spawnWatcher() {
-  if (isWatcher(watcherPid())) return;
-  const w = spawn("node", [SELF, "watch"], { detached: true, stdio: "ignore", env: ENV });
+  spawnWatcherFor(store.dir, ENV);
+}
+
+function spawnWatcherFor(dir, env) {
+  if (isWatcher(watcherPidIn(dir))) return;
+  const w = spawn("node", [SELF, "watch"], { detached: true, stdio: "ignore", env });
   w.unref();
 }
 
@@ -739,14 +760,23 @@ function stopAll() {
   out("Stopped.");
 }
 
+// Panel load after a restart: every instance with a state dir gets the same
+// check — a running/paused goal whose driver is gone gets a fresh driver and
+// watcher under its own CONSTANCE_INSTANCE. An instance with no state dir, or
+// no active goal, is never touched.
 function recover() {
-  const g = store.read().goal;
-  if (g && ["running", "paused"].includes(g.status) && !alive(g.driverPid, "constance.mjs")) {
-    store.log({ kind: "note", text: "Picked up again after a restart." });
-    spawnDriver();
-    return out("restarted");
+  const base = stateDir(), restarted = [];
+  for (const id of INSTANCES) {
+    const dir = instStateDir(id, base);
+    if (!fs.existsSync(dir)) continue;
+    const s = dir === store.dir ? store : openStore(dir);
+    const g = s.read().goal;
+    if (!g || !["running", "paused"].includes(g.status) || alive(g.driverPid, "constance.mjs")) continue;
+    s.log({ kind: "note", text: "Picked up again after a restart." });
+    spawnDriverFor(id, dir);
+    restarted.push(id);
   }
-  out("ok");
+  out(restarted.length ? "restarted" : "ok");
 }
 
 // remote-status.txt path the driver heartbeat writes (bound into constance-driverloop).
