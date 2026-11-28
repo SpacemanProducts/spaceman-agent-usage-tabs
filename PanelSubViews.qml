@@ -7,13 +7,16 @@ import "panel/widgets"
 // The panel's sub-views: the header row (title + add/default/Constance/Week/Settings
 // buttons), the handoff-note card, the add-account picker, the agent-here view and
 // the Claude Squad view. Extracted verbatim from Panel.qml; `root` is the Panel,
-// passed in by the wiring (every root.* reference below reaches it). FolderPicker
-// comes from panel/widgets.
+// passed in by the wiring (every root.* reference below reaches it). folderBrowser
+// and nameAsker are Panel.qml's zenity Process ids, passed through for FolderPicker
+// (panel/widgets), which can't see Panel.qml's ids from its own file.
 Column {
   spacing: Style.space(12)
   width: parent.width
 
   property var root
+  property var folderBrowser
+  property var nameAsker
 
   component HeaderButton: Rectangle {
     id: hb
@@ -48,6 +51,8 @@ Column {
     PanelToolTip { visible: hbArea.containsMouse; text: hb.tip; fontFamily: root.fontFamily }
   }
 
+  // ---------------- Panel header, above the tabs: the title on the left and the
+  // add-subscription, default-agent and settings buttons on the right (like the stock hero corner).
   Item {
     id: topHeader
     width: parent.width
@@ -237,7 +242,7 @@ Column {
     visible: root.agentHereOpen
     width: parent.width
     spacing: Style.space(14)
-    FolderPicker { width: parent.width; forSquad: false }
+    FolderPicker { width: parent.width; forSquad: false; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
     Rectangle {
       id: startTile
       readonly property bool ready: root.agentHereReady
@@ -363,7 +368,7 @@ Row {
       }
     }
 
-      FolderPicker { width: parent.width }
+      FolderPicker { width: parent.width; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
 
     Rectangle {
       id: runTile
