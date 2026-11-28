@@ -30,6 +30,17 @@ Item {
   // Panel.qml's component-local id this block still uses (see header).
   property var constancePanel: null
 
+  // Re-export the Process objects: ids are not reachable across a component
+  // boundary, and Panel.qml / PanelConstanceState.qml / PanelConstance.qml use them.
+  property alias constanceJobReader: constanceJobReader
+  property alias constanceTakeoverRunner: constanceTakeoverRunner
+  property alias constanceGoalsRunner: constanceGoalsRunner
+  property alias constanceReader: constanceReader
+  property alias constanceStarter: constanceStarter
+  property alias constanceStopper: constanceStopper
+  property alias constanceAdder: constanceAdder
+  property alias constanceRecover: constanceRecover
+
   Timer { interval: 1000; running: root.constanceOpen && root.opened; repeat: true; triggeredOnStart: true; onTriggered: root.constanceNow = Date.now() }
   function constanceTook(ms) {
     if (typeof ms !== "number" || !(ms >= 0)) return ""
