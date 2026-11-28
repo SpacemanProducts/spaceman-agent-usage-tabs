@@ -67,7 +67,7 @@ assert.ok(qml.indexOf('label: "Claude Code"') < qml.indexOf("id: milkTitle"), "p
 // The picked value: userSettings first, then the setting, default "claude" — like constanceMilk.
 assert.match(
   qml,
-  /readonly property string constanceBrain: userSettings\.constanceBrain !== undefined\s*\? String\(userSettings\.constanceBrain\) : String\(root\.setting\("constanceBrain", "claude"\)\)/,
+  /readonly property string constanceBrain: (?:root\.)?userSettings\.constanceBrain !== undefined\s*\? String\((?:root\.)?userSettings\.constanceBrain\) : String\(root\.setting\("constanceBrain", "claude"\)\)/,
   "constanceBrain reads userSettings.constanceBrain with a claude default",
 );
 

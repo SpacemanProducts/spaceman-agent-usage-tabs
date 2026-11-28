@@ -122,7 +122,12 @@ console.log("InstanceSwitcher add-button bindings: " + switchers.length + " swit
 // add-instance` through the constanceAdder Process (no CONSTANCE_INSTANCE — the
 // command picks the next missing instance itself).
 {
-  const at = code.indexOf("function constanceAddInstance");
+  // Skip Panel.qml's one-line forwarder ("{ return constanceState.constanceAddInstance() }").
+  let at = -1;
+  for (const m of code.matchAll(/function constanceAddInstance\b/g)) {
+    const o = code.indexOf("{", m.index);
+    if (!/^\{\s*return\s+constance(State|Runners)\./.test(code.slice(o, o + 80))) { at = m.index; break; }
+  }
   assert.ok(at >= 0, "function constanceAddInstance exists");
   const open = code.indexOf("{", at);
   const close = blockEnd(code, open);

@@ -518,122 +518,132 @@ Panel {
   // (Opus) on his paid plan, hands routine pieces to free agents under their limits, reviews what comes back and
   // reports. This screen shows the goal box, every agent and what it is working on, her pace, Stop, and the log.
   // She keeps working with the panel closed; the job file lets her pick up after a shell restart (recover, at load).
-  property bool constanceOpen: false
-  property bool constanceTyping: false
-  // The pointer is over the log: mouse drags select text there instead of scrolling the panel.
-  property bool constanceLogPointing: false
-  // Copy to the clipboard with wl-copy (the text is one argument, so nothing is run through a shell).
-  function copyText(t) { Quickshell.execDetached(["wl-copy", "--", String(t)]) }
-  // Copy all: the whole log.jsonl, not just the entries shown, with practice prompts in full.
-  function copyConstanceLog() {
-    Quickshell.execDetached(root.constanceInstanceArgv().concat(["bash", "-c", 'node "$1" log | wl-copy', "copy-log", pluginDir + "/bin/constance.mjs"]))
-  }
-  // Copy summary: a short report (goals, checklist, failed jobs, leverage, last log lines), not the raw log.
-  function copyConstanceSummary() {
-    Quickshell.execDetached(root.constanceInstanceArgv().concat(["bash", "-c", 'node "$1" summary | wl-copy', "copy-summary", pluginDir + "/bin/constance.mjs"]))
-  }
-  onConstanceOpenChanged: if (!constanceOpen) { constancePanel.goalArea.focus = false; constanceTyping = false }
-  property var constance: ({ goal: null, jobs: [], agents: [], pace: null, log: [], practice: true, queue: [], signals: [] })
-  property string constanceError: ""
-  // The Constance instances A/B/C (panel/constance/InstanceSwitcher.qml): the switcher picks which
-  // instance's goal, jobs, queue and log the panel shows; the overview lists them all. A is the
-  // default and sets no env; B and C run constance.mjs with CONSTANCE_INSTANCE=<id> (bin/constance-ctx.mjs).
-  property int constanceInstance: 0
-  readonly property var constanceInstanceIds: ["A", "B", "C"]
-  function constanceInstanceId() {
-    var id = constanceInstanceIds[constanceInstance]
-    return id === "A" ? "" : String(id || "")
-  }
-  // Extra environment for a constance.mjs Process: {} for A (the default), {CONSTANCE_INSTANCE: "B"|"C"} otherwise.
-  function constanceInstanceEnv() {
-    var id = constanceInstanceId()
-    return id === "" ? ({}) : ({ "CONSTANCE_INSTANCE": id })
-  }
-  // argv prefix for execDetached copies of constance.mjs: ["env", "CONSTANCE_INSTANCE=B"] or [] for A.
-  function constanceInstanceArgv() {
-    var id = constanceInstanceId()
-    return id === "" ? [] : ["env", "CONSTANCE_INSTANCE=" + id]
-  }
-  // The switcher's rows are the status overview's instance rows (bin/constance-overview.mjs):
-  // only instances whose state dir exists get a row, in A/B/C order. constanceInstance still
-  // indexes constanceInstanceIds for the CONSTANCE_INSTANCE env; the switcher index is the
-  // selected instance's position inside the (possibly shorter) row list.
-  function constanceOverviewRows() {
-    var o = constance.overview
-    return o && Array.isArray(o.rows) ? o.rows : []
-  }
-  function constanceSwitchIds() {
-    return constanceOverviewRows().map(function(r) { return String(r.id || "") })
-  }
-  function constanceSwitchIndex() {
-    var cur = constanceInstanceIds[constanceInstance]
-    var ids = constanceSwitchIds()
-    for (var i = 0; i < ids.length; i++) if (ids[i] === cur) return i
-    return 0
-  }
-  // row.folder is "name (full/path)"; the switcher wants a path it can basename.
-  function constanceSwitchFolder() {
-    var rows = constanceOverviewRows()
-    var row = rows[constanceSwitchIndex()]
-    var f = row ? String(row.folder || "") : ""
-    var m = f.match(/\((.*)\)\s*$/)
-    return m ? m[1] : f
-  }
-  function constanceSwitchMoved(i) {
-    var j = constanceInstanceIds.indexOf(constanceSwitchIds()[i])
-    if (j < 0) return
-    constanceInstance = j
-    refreshConstance()
-  }
-  // The switcher's "+" adds the next missing instance: the first of B/C with no
-  // overview row (a row exists only once its state dir does), or "" when both
-  // exist and there is nothing to add.
-  function constanceNextAddId() {
-    var have = {}
-    var rows = constanceOverviewRows()
-    for (var i = 0; i < rows.length; i++) have[String(rows[i].id || "")] = true
-    if (!have["B"]) return "B"
-    if (!have["C"]) return "C"
-    return ""
-  }
-  // `add-instance` is instance-free — it makes the next missing B/C state dir —
-  // so, unlike the other constance.mjs Processes, it binds no CONSTANCE_INSTANCE.
-  function constanceAddInstance() {
-    if (constanceAdder.running) return
-    var script = pluginDir + "/bin/constance.mjs"
-    constanceAdder.command = ["node", script, "add-instance"]
-    constanceAdder.running = true
-  }
-  // Practice mode (on by default for now): she plans and logs every handoff prompt but launches nothing.
-  readonly property bool constancePractice: userSettings.constancePractice !== undefined
-    ? userSettings.constancePractice !== false : root.setting("constancePractice", true) !== false
-  // The model she is actually running on (Opus unless the plan made her drop to a fallback).
-  readonly property string constanceModel: {
-    var m = root.constance.goal && root.constance.goal.model ? String(root.constance.goal.model) : "opus"
-    return m.charAt(0).toUpperCase() + m.slice(1)
-  }
-  readonly property bool constanceActive: !!constance.goal && (constance.goal.status === "running" || constance.goal.status === "paused")
-  // A goal that ended folds into one "Last goal" line, so an idle panel opens with the
-  // new-goal box up front; the line's Show report chip unfolds the full goal, its report,
-  // checklist and jobs. Folded again every time her panel opens.
-  readonly property bool constanceFinished: LastGoal.finished(constance.goal)
-  property bool constanceLastOpen: false
-  // The full report, fetched on Show report (`C report`): the goal record keeps only
-  // its last 4000 characters. Shown only for the goal it was fetched for.
-  property string constanceLastReport: ""
-  property string constanceLastReportId: ""
-  function toggleLastGoal() {
-    constanceLastOpen = !constanceLastOpen
-    if (constanceLastOpen && !constanceLastReader.running) constanceLastReader.running = true
-  }
-  Process {
-    id: constanceLastReader
-    command: ["node", root.pluginDir + "/bin/constance.mjs", "report"]
-    environment: root.constanceInstanceEnv()
-    stdout: StdioCollector {
-      onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && d.id) { root.constanceLastReport = String(d.report || ""); root.constanceLastReportId = String(d.id) } } catch (e) {} }
-    }
-  }
+  // Constance's state and runners live in PanelConstanceState.qml and PanelConstanceRunners.qml;
+  // the aliases and one-line forwarders below keep every root.X / bare X working.
+  PanelConstanceState { id: constanceState; root: root; constancePanel: constancePanel }
+  PanelConstanceRunners { id: constanceRunners; root: root; constancePanel: constancePanel }
+  property alias constanceOpen: constanceState.constanceOpen
+  property alias constanceTyping: constanceState.constanceTyping
+  property alias constanceLogPointing: constanceState.constanceLogPointing
+  function copyText(t) { return constanceState.copyText(t) }
+  function copyConstanceLog() { return constanceState.copyConstanceLog() }
+  function copyConstanceSummary() { return constanceState.copyConstanceSummary() }
+  property alias constance: constanceState.constance
+  property alias constanceError: constanceState.constanceError
+  property alias constanceInstance: constanceState.constanceInstance
+  property alias constanceInstanceIds: constanceState.constanceInstanceIds
+  function constanceInstanceId() { return constanceState.constanceInstanceId() }
+  function constanceInstanceEnv() { return constanceState.constanceInstanceEnv() }
+  function constanceInstanceArgv() { return constanceState.constanceInstanceArgv() }
+  function constanceOverviewRows() { return constanceState.constanceOverviewRows() }
+  function constanceSwitchIds() { return constanceState.constanceSwitchIds() }
+  function constanceSwitchIndex() { return constanceState.constanceSwitchIndex() }
+  function constanceSwitchFolder() { return constanceState.constanceSwitchFolder() }
+  function constanceSwitchMoved(i) { return constanceState.constanceSwitchMoved(i) }
+  function constanceNextAddId() { return constanceState.constanceNextAddId() }
+  function constanceAddInstance() { return constanceState.constanceAddInstance() }
+  property alias constancePractice: constanceState.constancePractice
+  property alias constanceModel: constanceState.constanceModel
+  property alias constanceActive: constanceState.constanceActive
+  property alias constanceFinished: constanceState.constanceFinished
+  property alias constanceLastOpen: constanceState.constanceLastOpen
+  property alias constanceLastReport: constanceState.constanceLastReport
+  property alias constanceLastReportId: constanceState.constanceLastReportId
+  function toggleLastGoal() { return constanceState.toggleLastGoal() }
+  function refreshConstance() { return constanceState.refreshConstance() }
+  function startConstance(goal) { return constanceState.startConstance(goal) }
+  function stopConstance() { return constanceState.stopConstance() }
+  property alias constanceStateBase: constanceState.constanceStateBase
+  property alias constanceDir: constanceState.constanceDir
+  function keepConstanceGoing() { return constanceState.keepConstanceGoing() }
+  function constanceAgentName(id) { return constanceState.constanceAgentName(id) }
+  function constanceJobOf(id) { return constanceState.constanceJobOf(id) }
+  function constanceCopyRows(a) { return constanceState.constanceCopyRows(a) }
+  function constanceCopiesLine(c) { return constanceState.constanceCopiesLine(c) }
+  function constanceGoalLine() { return constanceState.constanceGoalLine() }
+  function constanceLogLine(e) { return constanceState.constanceLogLine(e) }
+  function constanceClaudeLine() { return constanceState.constanceClaudeLine() }
+  property alias constanceGroups: constanceState.constanceGroups
+  property alias constanceCantOpen: constanceState.constanceCantOpen
+  property alias constanceBoard: constanceState.constanceBoard
+  property alias constanceStage: constanceState.constanceStage
+  property alias constanceRev: constanceState.constanceRev
+  property alias constanceRevNeedle: constanceState.constanceRevNeedle
+  property alias constanceRevShare: constanceState.constanceRevShare
+  property alias constanceRevCaption: constanceState.constanceRevCaption
+  property alias constanceGoalQueue: constanceState.constanceGoalQueue
+  property alias constanceScorecard: constanceState.constanceScorecard
+  property alias constanceSpareOn: constanceState.constanceSpareOn
+  property alias constanceChecklistDone: constanceState.constanceChecklistDone
+  property alias constanceChecklistTotal: constanceState.constanceChecklistTotal
+  property alias constanceRunningCount: constanceState.constanceRunningCount
+  property alias constanceSessionUsed: constanceState.constanceSessionUsed
+  property alias constanceLeverage: constanceState.constanceLeverage
+  property alias constancePerPctText: constanceState.constancePerPctText
+  property alias constancePerPctColor: constanceState.constancePerPctColor
+  property alias constanceLeverageTileText: constanceState.constanceLeverageTileText
+  property alias constanceLeverageTileColor: constanceState.constanceLeverageTileColor
+  property alias constanceMilk: constanceState.constanceMilk
+  property alias constanceMilkBand: constanceState.constanceMilkBand
+  property alias constanceMilkSteps: constanceState.constanceMilkSteps
+  function constanceMilkStepAt(v) { return constanceState.constanceMilkStepAt(v) }
+  property alias constanceMilkStep: constanceState.constanceMilkStep
+  property alias constanceMilkStepText: constanceState.constanceMilkStepText
+  property alias constanceBrain: constanceState.constanceBrain
+  property alias constanceBrainInfo: constanceState.constanceBrainInfo
+  property alias constanceBrainCaption: constanceState.constanceBrainCaption
+  property alias constanceMilkLabel: constanceState.constanceMilkLabel
+  property alias constanceLeadCaption: constanceState.constanceLeadCaption
+  property alias constanceWeek: constanceState.constanceWeek
+  property alias constanceWeekText: constanceState.constanceWeekText
+  property alias constanceNow: constanceState.constanceNow
+  property alias constanceJobReader: constanceRunners.constanceJobReader
+  property alias constanceTakeoverRunner: constanceRunners.constanceTakeoverRunner
+  property alias constanceGoalsRunner: constanceRunners.constanceGoalsRunner
+  property alias constanceReader: constanceRunners.constanceReader
+  property alias constanceStarter: constanceRunners.constanceStarter
+  property alias constanceStopper: constanceRunners.constanceStopper
+  property alias constanceAdder: constanceRunners.constanceAdder
+  property alias constanceRecover: constanceRunners.constanceRecover
+  function constanceTook(ms) { return constanceRunners.constanceTook(ms) }
+  function constanceCardTime(c) { return constanceRunners.constanceCardTime(c) }
+  function constanceStatusColor(st) { return constanceRunners.constanceStatusColor(st) }
+  property alias constanceCardOpen: constanceRunners.constanceCardOpen
+  property alias constanceJobDetail: constanceRunners.constanceJobDetail
+  function openConstanceCard(id) { return constanceRunners.openConstanceCard(id) }
+  function constanceJobReport(d) { return constanceRunners.constanceJobReport(d) }
+  property alias constanceAddingGoal: constanceRunners.constanceAddingGoal
+  property alias constanceEditId: constanceRunners.constanceEditId
+  function constanceGoals(args) { return constanceRunners.constanceGoals(args) }
+  function constanceTakeOver(id) { return constanceRunners.constanceTakeOver(id) }
+  property alias constanceQueueHeld: constanceRunners.constanceQueueHeld
+  function constanceWhere() { return constanceRunners.constanceWhere() }
+  function submitConstanceGoal() { return constanceRunners.submitConstanceGoal() }
+  function editQueuedGoal(g) { return constanceRunners.editQueuedGoal(g) }
+  function cancelGoalEdit() { return constanceRunners.cancelGoalEdit() }
+  property alias constanceLogOpen: constanceRunners.constanceLogOpen
+  property alias constanceJobsCollapsed: constanceRunners.constanceJobsCollapsed
+  property alias constanceLogJob: constanceRunners.constanceLogJob
+  property alias constanceLogWorker: constanceRunners.constanceLogWorker
+  property alias constanceLogKind: constanceRunners.constanceLogKind
+  property alias constanceLogGroup: constanceRunners.constanceLogGroup
+  property alias constanceLogCollapsed: constanceRunners.constanceLogCollapsed
+  property alias constanceHistoryAll: constanceRunners.constanceHistoryAll
+  function constanceLogWho(e) { return constanceRunners.constanceLogWho(e) }
+  property alias constanceLogFilters: constanceRunners.constanceLogFilters
+  property alias constanceLogShown: constanceRunners.constanceLogShown
+  function constanceLogGroupOf(e) { return constanceRunners.constanceLogGroupOf(e) }
+  property alias constanceLogGroups: constanceRunners.constanceLogGroups
+  function toggleConstanceLogGroup(key) { return constanceRunners.toggleConstanceLogGroup(key) }
+  function constanceLogEntryText(e) { return constanceRunners.constanceLogEntryText(e) }
+  function copyConstanceLogGroup(g) { return constanceRunners.copyConstanceLogGroup(g) }
+  function constanceHistoryLine(h) { return constanceRunners.constanceHistoryLine(h) }
+  function refreshNow() { return constanceRunners.refreshNow() }
+  function expireResets() { return constanceRunners.expireResets() }
+  function fmtTokens(n) { return constanceRunners.fmtTokens(n) }
+  function countdown(resetsAt) { return constanceRunners.countdown(resetsAt) }
+  function resetClock(resetsAt) { return constanceRunners.resetClock(resetsAt) }
+  function dayLabel(date, isToday) { return constanceRunners.dayLabel(date, isToday) }
   function toggleConstance() {
     constanceOpen = !constanceOpen
     if (constanceOpen) {
@@ -644,572 +654,6 @@ Panel {
       if (!pickersLogic.zenityCheck.running) pickersLogic.zenityCheck.running = true
       refreshConstance()
     }
-  }
-  function refreshConstance() { if (!constanceReader.running) constanceReader.running = true }
-  function startConstance(goal) {
-    var text = String(goal || "").trim()
-    if (text === "" || constanceStarter.running) return
-    constanceError = ""
-    var where = squadNewName !== "" ? ["--new", squadNewName] : ["--dir", squadRepo !== "" ? squadRepo : root.home]
-    constanceStarter.command = ["node", pluginDir + "/bin/constance.mjs", "start", "--goal", text].concat(where)
-    constanceStarter.running = true
-  }
-  function stopConstance() { constanceStopper.running = true }
-  // Her state dir (same one constance.mjs uses): the Keep going button drops keep-going.json here,
-  // naming the window that paused her; pace() honors it until that window resets. A is the base dir,
-  // B and C the -b/-c siblings (bin/constance-instances.mjs stateDir), so it follows the shown instance.
-  readonly property string constanceStateBase: (Quickshell.env("XDG_STATE_HOME") || home + "/.local/state") + "/omarchy/agent-usage-tabs/constance"
-  readonly property string constanceDir: constanceInstanceId() === "" ? constanceStateBase : constanceStateBase + "-" + constanceInstanceId().toLowerCase()
-  function keepConstanceGoing() {
-    var p = constance.pace
-    if (!p || p.mode !== "stop" || !p.title) return
-    var payload = JSON.stringify({ title: p.title, resetsAt: p.until === undefined ? null : p.until, at: Date.now() })
-    Quickshell.execDetached(["bash", "-c", 'mkdir -p "$1" && printf "%s" "$2" > "$1/keep-going.json"', "_", constanceDir, payload])
-  }
-  function constanceAgentName(id) {
-    for (var i = 0; i < rawAgents.length; i++) if (rawAgents[i].id === id) return rawAgents[i].name || id
-    return id
-  }
-  // The job an agent is running right now, or null.
-  function constanceJobOf(id) {
-    var js = constance.jobs || []
-    for (var i = 0; i < js.length; i++) if (js[i].agent === id && js[i].status === "running") return js[i]
-    return null
-  }
-  // One row per running or held copy of a multi-copy agent (Devin 1..10), so each worker
-  // is tracked separately instead of collapsing into a single agent row.
-  function constanceCopyRows(a) {
-    var rows = [], js = constance.jobs || []
-    for (var i = 0; i < js.length; i++) {
-      var j = js[i]
-      if (j.agent !== a.id || !j.worker || (j.status !== "running" && j.status !== "waiting" && j.status !== "held")) continue
-      rows.push({ id: a.id, worker: j.worker, job: j, available: true, reason: "", account: (j.account && j.account.label) || a.account || "", resetsAt: null, blockTitle: null })
-    }
-    return rows
-  }
-  // "Devin copies: 3/10 · 2 held: machine busy: load 7.1 on 8 cores (starts under 6.4)".
-  function constanceCopiesLine(c) {
-    if (!c) return ""
-    var line = constanceAgentName(c.agent) + " copies: " + c.running + "/" + c.limit
-    if (c.held > 0) line += " · " + c.held + " held: " + c.heldReason
-    return line
-  }
-  function constanceGoalLine() {
-    var g = constance.goal
-    if (!g) return ""
-    var st = { running: "Working on", paused: "Paused on", done: "Done", stopped: "Stopped", failed: "Couldn't finish" }[g.status] || g.status
-    return st + ": " + g.text
-  }
-  function constanceLogLine(e) {
-    var who = e.agent ? (e.worker || constanceAgentName(e.agent)) + (e.account ? " (" + e.account + ")" : "") : ""
-    var head = { goal: "Goal", handoff: "Job " + e.job + " → " + who, practice: "Practice job " + e.job + " → " + who + (e.reason ? " (" + e.reason + ")" : ""),
-                 returned: "Job " + e.job + " back from " + who, held: "Job " + e.job + " → " + who + " (held)", model: "Model",
-                 review: "Job " + e.job + (e.verdict === "accept" ? " accepted" : " sent back"), report: "Report", paused: "Paused",
-                 signal: "Signal", queue: "Queue",
-                 resumed: "Resumed", stopped: "Stopped", failed: "Failed", note: "Note" }[e.kind] || e.kind
-    var line = Qt.formatDateTime(new Date(Number(e.at)), "h:mm AP") + "  " + head + (e.text ? ": " + e.text : "")
-    if (e.kind === "practice") line += "\n" + String(e.prompt || "")   // the whole handoff prompt, so the owner can check it
-    return line
-  }
-  // Constance's own row: the model she runs on and her session/weekly percentages (from her pace
-  // windows), instead of a pace-mode word.
-  function constanceClaudeLine() {
-    var p = root.constance.pace, parts = []
-    if (p && p.windows) for (var i = 0; i < p.windows.length; i++) parts.push(p.windows[i].title + " " + Math.round(Number(p.windows[i].used) * 100) + "%")
-    if (parts.length) return "Claude Code (" + root.constanceModel + ") — " + parts.join(" · ")
-    return "Claude Code (" + root.constanceModel + ")" + (p && p.mode && p.mode !== "normal" ? " — " + p.mode + " pace" : "")
-  }
-  // The agent list split for display: Constance herself, agents she can use right now (free agents
-  // plus anyone holding a running job), agents waiting on a limit to reset, and the rest.
-  readonly property var constanceGroups: {
-    var me = null, ready = [], waiting = [], cant = []
-    var list = root.constance.agents || []
-    for (var i = 0; i < list.length; i++) {
-      var a = list[i]
-      if (a.reason === "not installed") continue
-      if (a.id === "claude") { me = a; continue }
-      if (root.constanceJobOf(a.id) || a.available) {
-        var rows = root.constanceCopyRows(a)
-        if (rows.length) { for (var k = 0; k < rows.length; k++) ready.push(rows[k]) }
-        else ready.push(a)
-      }
-      else if (/of a limit|hit its limit/.test(String(a.reason))) waiting.push(a)
-      else cant.push(a)
-    }
-    return { me: me, ready: ready, waiting: waiting, cant: cant }
-  }
-  property bool constanceCantOpen: false   // "Can't use" starts collapsed with a count
-
-  // ---- The at-a-glance board (bin/constance-board.mjs, constance-checklist.mjs, constance-goalqueue.mjs):
-  // the checklist, the goal queue, one card per job, the Now line, history, and the log folded away.
-  readonly property var constanceBoard: constance.board || ({ checklist: { items: [], done: 0, total: 0, line: "" }, cards: [], now: "", history: [], goalQueue: { goals: [], paused: "" } })
-  // The stage bar and Rev Meter (bin/constance-meters.mjs, spread into board by
-  // constance-board.mjs meters()): null on an older payload — the bar falls back
-  // to the checklist fraction and the Rev Meter hides itself.
-  readonly property var constanceStage: constanceBoard.stage || null
-  readonly property var constanceRev: constanceBoard.rev || null
-  readonly property real constanceRevNeedle: {
-    var n = root.constanceRev ? Number(root.constanceRev.needle) : NaN
-    return isFinite(n) ? Math.max(0, Math.min(1, n)) : 0
-  }
-  // The lead's share of this goal's tokens (board.rev.share, bin/constance-meters.mjs):
-  // a real 0..1 fraction, NaN when there is no reading — the underline and its caption hide.
-  readonly property real constanceRevShare: {
-    var s = root.constanceRev ? Number(root.constanceRev.share) : NaN
-    return isFinite(s) && s >= 0 && s <= 1 ? s : NaN
-  }
-  // Grade always; the score only when the meter could measure it (never null shown).
-  readonly property string constanceRevCaption: {
-    var r = root.constanceRev
-    if (!r) return ""
-    var g = String(r.grade || "")
-    var s = r.score
-    return g + ((typeof s === "number" && isFinite(s)) ? " · score " + Number(s).toFixed(2) : "")
-  }
-  readonly property var constanceGoalQueue: constanceBoard.goalQueue || ({ goals: [], paused: "" })
-  // Scorecard: per-agent reviewed-job stats and the "use it or lose it" spare line (absent on older data).
-  readonly property var constanceScorecard: constanceBoard.scorecard || ({ rows: [], spareOn: true, spare: "" })
-  readonly property bool constanceSpareOn: userSettings.constanceUseItOrLoseIt !== undefined
-    ? userSettings.constanceUseItOrLoseIt !== false : root.setting("constanceUseItOrLoseIt", true) !== false
-  // ---- The header tiles and the Milk Opus slider (top of her screen). Every field is read
-  // with a fallback: an older status payload simply shows "—" or the setting's own value.
-  readonly property int constanceChecklistDone: Number(constanceBoard.checklist && constanceBoard.checklist.done) || 0
-  readonly property int constanceChecklistTotal: Number(constanceBoard.checklist && constanceBoard.checklist.total) || 0
-  readonly property int constanceRunningCount: {
-    var n = 0, js = constance.jobs || []
-    for (var i = 0; i < js.length; i++) if (js[i] && js[i].status === "running") n++
-    return n
-  }
-  // Her Claude "Session" window used, as a 0..1 fraction; -1 when pace reports none.
-  readonly property real constanceSessionUsed: {
-    var ws = (constance.pace && constance.pace.windows) || []
-    for (var i = 0; i < ws.length; i++) {
-      var w = ws[i]
-      if (w && w.title === "Session" && isFinite(Number(w.used))) return Number(w.used)
-    }
-    return -1
-  }
-  // Free-worker tokens per 1% of her session (status.leverage, bin/constance-leverage.mjs):
-  // null until enough of her session is spent to measure.
-  readonly property var constanceLeverage: constance.leverage || null
-  readonly property string constancePerPctText: {
-    var l = root.constanceLeverage, p = l ? Number(l.perPct) : NaN
-    return isFinite(p) ? root.fmtTokens(p) : "—"
-  }
-  readonly property color constancePerPctColor: {
-    var l = root.constanceLeverage
-    if (!l || !isFinite(Number(l.perPct))) return root.dim
-    return Number(l.vsTarget) >= 1 ? root.green : root.amber
-  }
-  // The big leverage tile under Now: free-worker tokens per 1% of her session,
-  // colored against the 5M target (green >= 5M, amber >= 2.5M, red below; gray "—" until measurable).
-  readonly property string constanceLeverageTileText: {
-    var p = root.constanceLeverage ? Number(root.constanceLeverage.perPct) : NaN
-    return isFinite(p) ? root.fmtTokens(p) : "—"
-  }
-  readonly property color constanceLeverageTileColor: {
-    var p = root.constanceLeverage ? Number(root.constanceLeverage.perPct) : NaN
-    if (!isFinite(p)) return root.dim
-    if (p >= 5e6) return root.green
-    if (p >= 2.5e6) return root.amber
-    return root.red
-  }
-  // The Milk Opus slider (settings.json constanceMilk, 0..100 snapping to the five
-  // steps 0/25/50/75/100; bin/constance-milk.mjs): status.milk wins when the payload
-  // carries it, else the saved setting, else the default 25.
-  readonly property int constanceMilk: {
-    var m = constance.milk
-    var v = m && isFinite(Number(m.value)) ? Number(m.value)
-      : (userSettings.constanceMilk !== undefined ? Number(userSettings.constanceMilk) : Number(root.setting("constanceMilk", 25)))
-    return isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : 25
-  }
-  readonly property string constanceMilkBand: {
-    var b = constance.milk && constance.milk.band ? String(constance.milk.band) : ""
-    if (b !== "") return b
-    var v = root.constanceMilk
-    return v <= 33 ? "milk" : (v <= 66 ? "balanced" : "quality")
-  }
-  // The five steps the knob snaps to (bin/constance-milk.mjs MILK_STEPS): the status
-  // payload's list wins when it carries one, else the same five copied here so the
-  // step caption still works before the first status arrives.
-  readonly property var constanceMilkSteps: (constance.milk && constance.milk.steps && constance.milk.steps.length)
-    ? constance.milk.steps
-    : [
-        { name: "Max delegation", value: 0, description: "free agents do nearly everything; she only plans and checks reports" },
-        { name: "Lean", value: 25, description: "she reads the reports closely and plans once up front" },
-        { name: "Balanced", value: 50, description: "she skims the diffs of risky files and re-checks the plan between waves" },
-        { name: "Thorough", value: 75, description: "she reads every diff, re-plans each wave and may edit the hard parts herself" },
-        { name: "Max lead", value: 100, description: "she plans carefully, re-plans after each wave and reads every diff" }
-      ]
-  // The step a slider value belongs to: nearest step wins, a tie goes to the lower one.
-  function constanceMilkStepAt(v) {
-    var steps = root.constanceMilkSteps
-    if (!steps || !steps.length) return null
-    var n = Math.max(0, Math.min(100, Math.round(Number(v) || 0))), best = steps[0]
-    for (var i = 0; i < steps.length; i++) {
-      var s = steps[i]
-      if (Math.abs(Number(s.value) - n) < Math.abs(Number(best.value) - n)) best = s
-    }
-    return best
-  }
-  // The step under the knob: the pending drag value while moving, else the saved one.
-  readonly property var constanceMilkStep: root.constanceMilkStepAt(constancePanel.milkArea.pending >= 0 ? constancePanel.milkArea.pending : root.constanceMilk)
-  readonly property string constanceMilkStepText: {
-    var s = root.constanceMilkStep
-    if (!s) return ""
-    var d = s.description === undefined || s.description === null ? "" : " — " + String(s.description)
-    return String(s.name || "") + d
-  }
-  // The Brain picker (settings.json constanceBrain, "claude", "antigravity", "grok", "codex" or
-  // "copilot"): which agent's model she thinks with. status.brain reports the live pick; every
-  // field is optional, and
-  // ok === false means the wanted brain can't run, with why saying so in one calm line.
-  readonly property string constanceBrain: userSettings.constanceBrain !== undefined
-    ? String(userSettings.constanceBrain) : String(root.setting("constanceBrain", "claude"))
-  readonly property var constanceBrainInfo: constance.brain && typeof constance.brain === "object" ? constance.brain : null
-  readonly property string constanceBrainCaption: {
-    var b = root.constanceBrainInfo
-    if (!b) return ""
-    if (b.ok === false) return b.why === undefined || b.why === null ? "" : String(b.why)
-    if (b.model) {
-      var n = b.name === undefined || b.name === null || b.name === "" ? "" : String(b.name) + " · "
-      return "Runs on " + n + String(b.model)
-    }
-    return ""
-  }
-  // The slider's lead-in: the brain's own milkLabel when status.brain carries one, else text: "Lead Chef intensity".
-  readonly property string constanceMilkLabel: (constance.brain && constance.brain.milkLabel) || "Lead Chef intensity"
-  // The lead's own name and exact model (status.brain), e.g. "Lead: Claude Code · opus".
-  // Hidden when either is missing — never a placeholder.
-  readonly property string constanceLeadCaption: {
-    var b = root.constanceBrainInfo
-    if (!b) return ""
-    var n = b.name === undefined || b.name === null || b.name === "" ? "" : String(b.name)
-    var m = b.model === undefined || b.model === null || b.model === "" ? "" : String(b.model)
-    return n === "" || m === "" ? "" : "Lead: " + n + " · " + m
-  }
-  // The weekly pace wire (status.board.week, bin/constance-weekwire.mjs): where the week
-  // stands against the even spread, and the drifted intensity she runs on — the Milk Opus
-  // slider stays the setting it drifts from. Null without a weekly reading; the line hides.
-  readonly property var constanceWeek: constanceBoard.week || null
-  readonly property string constanceWeekText: {
-    var w = root.constanceWeek
-    if (!w) return ""
-    var pct = function (f) { var n = Math.round(Number(f) * 100); return isFinite(n) ? String(n) : "—" }
-    var eff = isFinite(Number(w.effective)) ? String(Math.round(Number(w.effective))) : "—"
-    var s = "Week: " + String(w.pace || "") + " · used " + pct(w.used) + "% vs " + pct(w.expected) + "% expected · intensity " + eff + " (" + String(w.driftText || "") + ")"
-    if (Number(w.lanes) > 1) s += " · " + Number(w.lanes) + " lead lanes"
-    return s
-  }
-  // Live clock for running cards' elapsed time (ticks only while her screen is open).
-  property real constanceNow: Date.now()
-  Timer { interval: 1000; running: root.constanceOpen && root.opened; repeat: true; triggeredOnStart: true; onTriggered: root.constanceNow = Date.now() }
-  function constanceTook(ms) {
-    if (typeof ms !== "number" || !(ms >= 0)) return ""
-    var s = Math.round(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24)
-    if (d) return d + "d " + (h % 24) + "h"
-    if (h) return h + "h " + (m % 60) + "m"
-    if (m) return m + "m"
-    return s + "s"
-  }
-  // A card's time: elapsed while running (live), how long it took once over, or how long it has waited.
-  function constanceCardTime(c) {
-    if (c.status === "running" && c.startedAt) return root.constanceTook(root.constanceNow - c.startedAt)
-    if (c.startedAt && c.endedAt) return root.constanceTook(c.endedAt - c.startedAt)
-    if ((c.status === "queued" || c.status === "held") && c.createdAt) return "waiting " + root.constanceTook(root.constanceNow - c.createdAt)
-    return ""
-  }
-  function constanceStatusColor(st) {
-    if (st === "running") return Color.accent
-    if (st === "in review") return root.amber
-    if (st === "merged" || st === "done") return root.green
-    if (st === "sent back" || st === "conflict" || st === "problem") return root.red
-    return root.dim
-  }
-  // Card / checklist detail: one card open at a time, its full prompt and report fetched on click.
-  property var constanceCardOpen: null
-  property var constanceJobDetail: null
-  function openConstanceCard(id) {
-    if (root.constanceCardOpen === id) { root.constanceCardOpen = null; root.constanceJobDetail = null; return }
-    root.constanceCardOpen = id; root.constanceJobDetail = null
-    if (id === null || id === undefined) return
-    constanceJobReader.command = ["node", root.pluginDir + "/bin/constance.mjs", "job", String(id)]
-    constanceJobReader.running = true
-  }
-  function constanceJobReport(d) {
-    if (!d) return "Loading…"
-    var parts = []
-    if (d.summary) parts.push("Report from " + (d.worker || root.constanceAgentName(d.agent)) + ":\n" + d.summary)
-    if (d.commit) parts.push("Commit: " + d.commit)
-    if (d.reviewNote) parts.push("Her review: " + d.reviewNote)
-    if (d.mergeError) parts.push("Merge: " + d.mergeError)
-    if (d.heldReason && d.status === "held") parts.push("Held: " + d.heldReason)
-    if (!parts.length) parts.push(d.status === "running" ? "No report yet: it is still running." : "No report.")
-    return parts.join("\n\n")
-  }
-  Process {
-    id: constanceJobReader
-    environment: root.constanceInstanceEnv()
-    stdout: StdioCollector {
-      onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && d.id === root.constanceCardOpen) root.constanceJobDetail = d } catch (e) {} }
-    }
-  }
-  // Goal queue commands (add, rm, edit, move, next). One at a time; any refusal shows as her error line.
-  property bool constanceAddingGoal: false   // the goal box while she works: "+ Add a goal"
-  property string constanceEditId: ""        // a queued goal being edited in the goal box
-  function constanceGoals(args) {
-    if (constanceGoalsRunner.running) return
-    root.constanceError = ""
-    constanceGoalsRunner.command = ["node", root.pluginDir + "/bin/constance.mjs", "goals"].concat(args)
-    constanceGoalsRunner.running = true
-  }
-  // "Give it to Opus" on a running job card: stop its worker and let Opus finish it (constance.mjs takeover).
-  function constanceTakeOver(id) {
-    if (constanceTakeoverRunner.running) return
-    root.constanceError = ""
-    constanceTakeoverRunner.command = ["node", root.pluginDir + "/bin/constance.mjs", "takeover", String(id)]
-    constanceTakeoverRunner.running = true
-  }
-  Process {
-    id: constanceTakeoverRunner
-    environment: root.constanceInstanceEnv()
-    stderr: StdioCollector { id: constanceTakeoverErr }
-    onExited: function(code) {
-      if (code !== 0) root.constanceError = String(constanceTakeoverErr.text).trim() || ("That didn't work (exit " + code + ").")
-      root.refreshConstance()
-    }
-  }
-  // The owner's queue pause (goal-queue.json ownerPaused): the current goal runs on, no queued goal starts.
-  readonly property bool constanceQueueHeld: constanceGoalQueue.ownerPaused === true
-  function constanceWhere() { return root.squadNewName !== "" ? ["--new", root.squadNewName] : ["--dir", root.squadRepo !== "" ? root.squadRepo : root.home] }
-  // The goal box's button: start now when she's free, queue it while she works, or save an edit.
-  function submitConstanceGoal() {
-    var text = String(constancePanel.goalArea.text || "").trim()
-    if (text === "") return
-    if (root.constanceEditId !== "") { root.constanceGoals(["edit", root.constanceEditId, "--goal", text].concat(root.constanceWhere())); return }
-    if (root.constanceActive || (root.constanceQueueHeld && root.constanceAddingGoal)) { root.constanceGoals(["add", "--goal", text].concat(root.constanceWhere())); return }
-    root.startConstance(text)
-  }
-  function editQueuedGoal(g) {
-    root.constanceEditId = g.id
-    root.constanceAddingGoal = true
-    constancePanel.goalArea.text = g.text
-    root.squadNewName = ""; root.squadRepo = g.dir
-  }
-  function cancelGoalEdit() { root.constanceEditId = ""; root.constanceAddingGoal = false; constancePanel.goalArea.text = "" }
-  Process {
-    id: constanceGoalsRunner
-    environment: root.constanceInstanceEnv()
-    stderr: StdioCollector { id: constanceGoalsErr }
-    onExited: function(code) {
-      if (code !== 0) root.constanceError = String(constanceGoalsErr.text).trim() || ("That didn't work (exit " + code + ").")
-      else {
-        var sub = constanceGoalsRunner.command[3]
-        if (sub === "add" || sub === "edit") { constancePanel.goalArea.text = ""; root.constanceEditId = ""; root.constanceAddingGoal = false }
-      }
-      root.refreshConstance()
-    }
-  }
-  // The raw log: folded away by default, filtered by job, worker and kind.
-  property bool constanceLogOpen: false
-  property bool constanceJobsCollapsed: false   // the JOBS board folds to its header (with the count) until asked
-  property string constanceLogJob: ""
-  property string constanceLogWorker: ""
-  property string constanceLogKind: ""
-  // Group-by for the log ("", "job", "worker" or "kind"; "" is the flat list). A group's
-  // folded state lives here, keyed "<mode>:<value>", so switching modes keeps each its own.
-  property string constanceLogGroup: ""
-  property var constanceLogCollapsed: ({})
-  property bool constanceHistoryAll: false
-  function constanceLogWho(e) { return e.agent ? (e.worker || root.constanceAgentName(e.agent)) : "" }
-  readonly property var constanceLogFilters: {
-    var jobs = [], workers = [], kinds = [], log = root.constance.log || []
-    for (var i = 0; i < log.length; i++) {
-      var e = log[i]
-      if (e.job !== undefined && e.job !== null && jobs.indexOf(String(e.job)) < 0) jobs.push(String(e.job))
-      var w = root.constanceLogWho(e)
-      if (w && workers.indexOf(w) < 0) workers.push(w)
-      if (e.kind && kinds.indexOf(e.kind) < 0) kinds.push(e.kind)
-    }
-    jobs.sort(function(a, b) { return Number(a) - Number(b) }); workers.sort(); kinds.sort()
-    return { jobs: jobs, workers: workers, kinds: kinds }
-  }
-  readonly property var constanceLogShown: {
-    var out = [], log = root.constance.log || []
-    for (var i = log.length - 1; i >= 0 && out.length < 40; i--) {
-      var e = log[i]
-      if (root.constanceLogJob !== "" && String(e.job) !== root.constanceLogJob) continue
-      if (root.constanceLogWorker !== "" && root.constanceLogWho(e) !== root.constanceLogWorker) continue
-      if (root.constanceLogKind !== "" && e.kind !== root.constanceLogKind) continue
-      out.push(e)
-    }
-    return out
-  }
-  // The group an entry falls in for the picked group-by: "<mode>:<value>" as the key,
-  // the bare value as what the header shows ("" reads as "none").
-  function constanceLogGroupOf(e) {
-    var mode = root.constanceLogGroup
-    if (mode === "job") return "job:" + (e.job === undefined || e.job === null ? "" : "#" + String(e.job))
-    if (mode === "worker") return "worker:" + root.constanceLogWho(e)
-    if (mode === "kind") return "kind:" + String(e.kind || "")
-    return ""
-  }
-  // The filtered lines split into one group per distinct value, in the order they appear
-  // (newest first, like the flat list).
-  readonly property var constanceLogGroups: {
-    var out = [], shown = root.constanceLogShown
-    if (root.constanceLogGroup === "") return out
-    var byKey = {}
-    for (var i = 0; i < shown.length; i++) {
-      var e = shown[i], key = root.constanceLogGroupOf(e), g = byKey[key]
-      if (!g) {
-        var v = key.slice(root.constanceLogGroup.length + 1)
-        g = { key: key, label: v === "" ? "none" : v, entries: [] }
-        byKey[key] = g; out.push(g)
-      }
-      g.entries.push(e)
-    }
-    return out
-  }
-  function toggleConstanceLogGroup(key) {
-    var c = Object.assign({}, root.constanceLogCollapsed)
-    c[key] = !c[key]
-    root.constanceLogCollapsed = c
-  }
-  // One entry as `constance.mjs log` prints it (bin/constance-logtext.mjs entryText), so a
-  // group's Copy all matches the big Copy all's text format.
-  function constanceLogEntryText(e) {
-    var pad = function(n) { n = Number(n); return (n < 10 ? "0" : "") + n }
-    var d = new Date(Number(e.at) || 0)
-    var stamp = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes())
-    var who = e.agent ? (e.worker || root.constanceAgentName(e.agent)) + (e.account ? " (" + e.account + ")" : "") : ""
-    var head = { goal: "Goal", handoff: "Job " + e.job + " → " + who, practice: "Practice job " + e.job + " → " + who + (e.reason ? " (" + e.reason + ")" : ""),
-                 returned: "Job " + e.job + " back from " + who, held: "Job " + e.job + " → " + who + " (held)", model: "Model",
-                 review: "Job " + e.job + (e.verdict === "accept" ? " accepted" : " sent back"), report: "Report", paused: "Paused",
-                 signal: "Signal", queue: "Queue", lesson: "Lesson",
-                 resumed: "Resumed", stopped: "Stopped", failed: "Failed", note: "Note" }[e.kind] || e.kind || "Entry"
-    var line = stamp + "  " + head + (e.text ? ": " + e.text : "")
-    if (e.kind === "practice" && e.worktree) line += "\n(a real run works in " + e.worktree + " on " + (e.branch || "its own branch") + ")"
-    if (e.prompt) line += "\n" + String(e.prompt)
-    return line
-  }
-  // A group's Copy all: just its lines, oldest first like the whole-log copy.
-  function copyConstanceLogGroup(g) {
-    var parts = []
-    for (var i = (g.entries || []).length - 1; i >= 0; i--) parts.push(root.constanceLogEntryText(g.entries[i]))
-    root.copyText(parts.join("\n\n") + "\n")
-  }
-  function constanceHistoryLine(h) {
-    var when = h.startedAt ? Qt.formatDateTime(new Date(Number(h.startedAt)), "MMM d, h:mm AP") : ""
-    var parts = [when, h.outcome || "", (h.jobs || 0) + (h.jobs === 1 ? " job" : " jobs") + (h.merged ? " (" + h.merged + " merged)" : "")]
-    if (h.itemsTotal > 1) parts.push(h.itemsDone + " of " + h.itemsTotal + " items")
-    if (h.tokensText) parts.push(h.tokensText + " tokens")
-    if (h.took !== null && h.took !== undefined) parts.push(root.constanceTook(h.took))
-    if (h.practice) parts.push("practice")
-    return parts.filter(function(p) { return p !== "" }).join(" · ")
-  }
-  Process {
-    id: constanceReader
-    // The instance this run started with: the switcher can move while status is
-    // still running, and that run's result belongs to the old instance.
-    property int startedInstance: -1
-    command: ["node", root.pluginDir + "/bin/constance.mjs", "status"]
-    environment: root.constanceInstanceEnv()
-    onRunningChanged: if (running) startedInstance = root.constanceInstance
-    onExited: if (startedInstance !== root.constanceInstance) root.refreshConstance()
-    stdout: StdioCollector {
-      onStreamFinished: {
-        try {
-          var d = JSON.parse(String(text || ""))
-          if (d && typeof d === "object" && constanceReader.startedInstance === root.constanceInstance) root.constance = d
-        } catch (e) {}
-      }
-    }
-  }
-  Process {
-    id: constanceStarter
-    running: false
-    environment: root.constanceInstanceEnv()
-    stderr: StdioCollector { id: constanceStarterErr }
-    onExited: function(code) {
-      if (code !== 0) root.constanceError = String(constanceStarterErr.text).trim() || ("Constance couldn't start (exit " + code + ").")
-      else constancePanel.goalArea.text = ""
-      root.refreshConstance()
-    }
-  }
-  Process {
-    id: constanceStopper
-    command: ["node", root.pluginDir + "/bin/constance.mjs", "stop"]
-    environment: root.constanceInstanceEnv()
-    running: false
-    onExited: root.refreshConstance()
-  }
-  Process {
-    id: constanceAdder
-    running: false
-    onExited: root.refreshConstance()
-  }
-  // At load (a shell restart): if she was on a goal and her driver isn't running, pick it back up.
-  // Every instance gets its own recover with its own CONSTANCE_INSTANCE: A always (as before, its
-  // run creates the state dir), B and C only when their -b/-c state dir already exists — running
-  // recover for a missing dir would create it and conjure an idle instance that was never used.
-  Process {
-    id: constanceRecover
-    command: ["bash", "-c", 'base="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-usage-tabs/constance"; env -u CONSTANCE_INSTANCE node "$1" recover; for id in B C; do d="$base-$(printf "%s" "$id" | tr "[:upper:]" "[:lower:]")"; [ -d "$d" ] && env CONSTANCE_INSTANCE="$id" node "$1" recover; done', "constance-recover", pluginDir + "/bin/constance.mjs"]
-    environment: root.constanceInstanceEnv()
-    running: true
-  }
-  Timer { interval: 3000; running: root.constanceOpen && root.opened; repeat: true; triggeredOnStart: true; onTriggered: root.refreshConstance() }
-
-  function refreshNow() { if (!collector.running) collector.running = true }
-  // A window whose reset time has passed is reset: 0%, no hit, no red, until fresh data arrives
-  // (bin/expire-resets.mjs does the same in the collector). Then fetch that fresh data.
-  function expireResets() {
-    var now = Date.now(), changed = false
-    function fix(ls) {
-      return (ls || []).map(function(l) {
-        var t = new Date(String((l && l.resetsAt) || "")).getTime()
-        if (!isFinite(t) || t > now || !(Number(l.percent) > 0)) return l
-        changed = true
-        var c = Object.assign({}, l); delete c.hitAt
-        c.percent = 0; c.resetsAt = ""; c.note = "Reset, waiting for fresh data."
-        return c
-      })
-    }
-    var next = rawAgents.map(function(a) {
-      var b = Object.assign({}, a); b.limits = fix(a.limits)
-      if (a.accounts) b.accounts = a.accounts.map(function(x) { var y = Object.assign({}, x); y.limits = fix(x.limits); return y })
-      return b
-    })
-    if (changed) { rawAgents = next; refreshNow() }
-  }
-
-  function fmtTokens(n) {
-    n = Number(n) || 0
-    if (n >= 1e9) return (n / 1e9).toFixed(1) + "B"
-    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M"
-    if (n >= 1e3) return (n / 1e3).toFixed(1) + "K"
-    return String(Math.round(n))
-  }
-  function countdown(resetsAt) {
-    var ms = new Date(String(resetsAt || "")).getTime()
-    if (!isFinite(ms)) return ""
-    ms -= nowMs
-    if (!(ms > 0)) return "resets now"
-    var m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24)
-    if (d > 0) return "resets in " + d + "d " + (h % 24) + "h"
-    if (h > 0) return "resets in " + h + "h " + (m % 60) + "m"
-    return "resets in " + Math.max(1, m) + "m"
-  }
-  // "Tue Nov 25, 6:00 AM" in local time; empty when there is no reset time.
-  function resetClock(resetsAt) {
-    var d = new Date(String(resetsAt || ""))
-    return isNaN(d.getTime()) ? "" : Qt.formatDateTime(d, "ddd MMM d, h:mm AP")
-  }
-  function dayLabel(date, isToday) {
-    if (isToday) return "Today"
-    var p = new Date(date + "T00:00:00")
-    return isNaN(p.getTime()) ? date : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][p.getDay()]
   }
 
   // Hidden on a machine with nothing to show; stays when tabs were hidden by the

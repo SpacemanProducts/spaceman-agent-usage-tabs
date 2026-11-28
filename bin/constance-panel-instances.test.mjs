@@ -106,8 +106,18 @@ function depthAt(inner, idx) {
 }
 
 // The source of `function name() { ... }`, sliced from the original file.
+// Panel.qml re-exposes PanelConstanceState's functions as one-line forwarders
+// ("{ return constanceState.X(...) }"); skip those and read the real body.
+function realFunctionAt(name) {
+  const re = new RegExp("function " + name + "\\b", "g");
+  for (const m of code.matchAll(re)) {
+    const open = code.indexOf("{", m.index);
+    if (!/^\{\s*return\s+constance(State|Runners)\./.test(code.slice(open, open + 80))) return m.index;
+  }
+  return -1;
+}
 function functionSource(name) {
-  const at = code.indexOf("function " + name);
+  const at = realFunctionAt(name);
   assert.ok(at >= 0, "function " + name + " exists");
   const open = code.indexOf("{", at);
   const close = blockEnd(code, open);

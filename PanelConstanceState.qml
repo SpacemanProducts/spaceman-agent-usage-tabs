@@ -20,6 +20,8 @@ Item {
   id: constanceState
 
   required property var root
+  // Panel.qml's goal-box view (an id there, so it comes in as a property).
+  property var constancePanel: null
 
   // Constance (the C button): the owner gives her a goal; bin/constance.mjs runs her in the background as Claude Code
   // (Opus) on his paid plan, hands routine pieces to free agents under their limits, reviews what comes back and
@@ -39,7 +41,7 @@ Item {
   function copyConstanceSummary() {
     Quickshell.execDetached(root.constanceInstanceArgv().concat(["bash", "-c", 'node "$1" summary | wl-copy', "copy-summary", root.pluginDir + "/bin/constance.mjs"]))
   }
-  onConstanceOpenChanged: if (!constanceOpen) { root.constancePanel.goalArea.focus = false; constanceTyping = false }
+  onConstanceOpenChanged: if (!constanceOpen) { constancePanel.goalArea.focus = false; constanceTyping = false }
   property var constance: ({ goal: null, jobs: [], agents: [], pace: null, log: [], practice: true, queue: [], signals: [] })
   property string constanceError: ""
   // The Constance instances A/B/C (panel/constance/InstanceSwitcher.qml): the switcher picks which
@@ -349,7 +351,7 @@ Item {
     return best
   }
   // The step under the knob: the pending drag value while moving, else the saved one.
-  readonly property var constanceMilkStep: root.constanceMilkStepAt(root.constancePanel.milkArea.pending >= 0 ? root.constancePanel.milkArea.pending : root.constanceMilk)
+  readonly property var constanceMilkStep: root.constanceMilkStepAt(constancePanel.milkArea.pending >= 0 ? constancePanel.milkArea.pending : root.constanceMilk)
   readonly property string constanceMilkStepText: {
     var s = root.constanceMilkStep
     if (!s) return ""
