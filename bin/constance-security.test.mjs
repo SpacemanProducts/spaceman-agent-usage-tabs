@@ -312,7 +312,7 @@ function cliState(name, { dirtyWorktree = false } = {}) {
   const job = { id: 1, goal: 1, agent: "devin", worker: "Devin 1", copy: 1, repo, dir: repo, files: ["b.txt"], task: "add b", status: "finished",
     worktree: wt, branch: "constance/job-1", startedAt: Date.now() - 60000, finishedAt: Date.now() - 1000, guardChecked: true, doneInTmp: true, commit: g(wt, "rev-parse", "HEAD").trim() };
   fs.writeFileSync(path.join(cdir, "jobs.json"), JSON.stringify({ goal: null, jobs: [job], next: 2, guards: {} }));
-  fs.writeFileSync(path.join(state, "omarchy/agent-usage-tabs/settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(state, "omarchy/agent-usage-tabs/settings.json"), JSON.stringify({ constancePractice: false, constanceAutoLand: false }));
   const cenv = { ...env, XDG_STATE_HOME: state, CONSTANCE_WORKTREES: wts, CONSTANCE_NO_NOTIFY: "1", SQUAD_PROJECTS: path.join(home, "Projects"), XDG_DATA_HOME: path.join(home, ".local/share") };
   const cli = (...a) => spawnSync(process.execPath, [new URL("./constance.mjs", import.meta.url).pathname, ...a], { env: cenv, encoding: "utf8" });
   const jobs = () => JSON.parse(fs.readFileSync(path.join(cdir, "jobs.json"), "utf8")).jobs;
