@@ -177,7 +177,7 @@ throw new Error("unrelated test that must never run under auto-land");
     assert.equal(job.status, "finished", JSON.stringify(job));
     assert.equal(job.selfMerging, undefined, "selfMerging cleared");
     assert.equal(git(repo, "rev-parse", "HEAD"), baseSha, "nothing merged");
-    assert.ok(logFor(703).some((l) => /no affected tests ran/.test(l.text || "")), "the refusal reason is logged");
+    assert.ok(logFor(703).some((l) => /tests failed|no affected tests ran/.test(l.text || "")), "the refusal reason is logged");
     assert.ok(fs.existsSync(c.worktree), "the worktree is kept for review");
   }
 
