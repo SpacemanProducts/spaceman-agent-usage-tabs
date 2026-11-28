@@ -979,6 +979,37 @@ Panel {
     var id = constanceInstanceId()
     return id === "" ? [] : ["env", "CONSTANCE_INSTANCE=" + id]
   }
+  // The switcher's rows are the status overview's instance rows (bin/constance-overview.mjs):
+  // only instances whose state dir exists get a row, in A/B/C order. constanceInstance still
+  // indexes constanceInstanceIds for the CONSTANCE_INSTANCE env; the switcher index is the
+  // selected instance's position inside the (possibly shorter) row list.
+  function constanceOverviewRows() {
+    var o = constance.overview
+    return o && Array.isArray(o.rows) ? o.rows : []
+  }
+  function constanceSwitchIds() {
+    return constanceOverviewRows().map(function(r) { return String(r.id || "") })
+  }
+  function constanceSwitchIndex() {
+    var cur = constanceInstanceIds[constanceInstance]
+    var ids = constanceSwitchIds()
+    for (var i = 0; i < ids.length; i++) if (ids[i] === cur) return i
+    return 0
+  }
+  // row.folder is "name (full/path)"; the switcher wants a path it can basename.
+  function constanceSwitchFolder() {
+    var rows = constanceOverviewRows()
+    var row = rows[constanceSwitchIndex()]
+    var f = row ? String(row.folder || "") : ""
+    var m = f.match(/\((.*)\)\s*$/)
+    return m ? m[1] : f
+  }
+  function constanceSwitchMoved(i) {
+    var j = constanceInstanceIds.indexOf(constanceSwitchIds()[i])
+    if (j < 0) return
+    constanceInstance = j
+    refreshConstance()
+  }
   // Practice mode (on by default for now): she plans and logs every handoff prompt but launches nothing.
   readonly property bool constancePractice: userSettings.constancePractice !== undefined
     ? userSettings.constancePractice !== false : root.setting("constancePractice", true) !== false
@@ -3023,7 +3054,8 @@ Panel {
             // The instance switcher and the all-instances overview sit above the goal box:
             // ‹ Constance A › picks whose goal, jobs and log the panel shows (Left/Right do the
             // same while the goal TextArea doesn't have the keys); the overview is one line per
-            // instance plus the shared Devin pool, straight from status's `overview`.
+            // instance plus the shared Devin pool, straight from status's `overview`. The
+            // switcher only appears when more than one instance has a state dir.
             Column {
               id: constanceInstanceBox
               width: parent.width
@@ -3031,17 +3063,22 @@ Panel {
               InstanceSwitcher {
                 id: constanceInstanceSwitcher
                 width: parent.width
-                ids: root.constanceInstanceIds
-                index: root.constanceInstance
-                folder: root.constance.goal ? String(root.constance.goal.dir || "") : ""
+                visible: root.constanceOverviewRows().length > 1
+                ids: root.constanceSwitchIds()
+                index: root.constanceSwitchIndex()
+                folder: root.constanceSwitchFolder()
                 foreground: root.foreground
                 dim: root.dim
                 fontFamily: root.fontFamily
-                onMoved: function(i) { root.constanceInstance = i; root.refreshConstance() }
+                onMoved: function(i) {
+                  root.constanceSwitchMoved(i)
+                  // step()'s write to index removed the binding above; restore it.
+                  index = Qt.binding(function() { return root.constanceSwitchIndex() })
+                }
               }
               InstanceOverview {
                 width: parent.width
-                overview: root.constance.overview
+                overview: root.constance.overview || null
                 foreground: root.foreground
                 dim: root.dim
                 fontFamily: root.fontFamily
