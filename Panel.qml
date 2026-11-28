@@ -603,6 +603,7 @@ Panel {
   property alias constanceReader: constanceRunners.constanceReader
   property alias constanceStarter: constanceRunners.constanceStarter
   property alias constanceStopper: constanceRunners.constanceStopper
+  property alias autoCloseTimer: autoCloseTimer   // PanelResetsLogic restarts it through root
   property alias constanceAdder: constanceRunners.constanceAdder
   property alias constanceRecover: constanceRunners.constanceRecover
   function constanceTook(ms) { return constanceRunners.constanceTook(ms) }
@@ -845,8 +846,8 @@ Panel {
           // views (PanelSubViews.qml, split out of this file).
           PanelSubViews {
             root: root
-            folderBrowser: folderBrowser
-            nameAsker: nameAsker
+            folderBrowser: pickersLogic.folderBrowser
+            nameAsker: pickersLogic.nameAsker
           }
 
           // ---------------- Constance view (the C header button): the goal box and folder while she is free; the goal,
@@ -863,11 +864,11 @@ Panel {
               id: constancePanel
               root: root
               keyCatcher: keyCatcher
-              constanceStarter: constanceStarter
-              constanceGoalsRunner: constanceGoalsRunner
-              constanceStopper: constanceStopper
-              folderBrowser: folderBrowser
-              nameAsker: nameAsker
+              constanceStarter: constanceRunners.constanceStarter
+              constanceGoalsRunner: constanceRunners.constanceGoalsRunner
+              constanceStopper: constanceRunners.constanceStopper
+              folderBrowser: pickersLogic.folderBrowser
+              nameAsker: pickersLogic.nameAsker
             }
 
             // Second half: checklist, queue, job cards, scorecard, history, log and
@@ -968,7 +969,7 @@ Panel {
           PanelSettings {
             id: settingsView
             root: root
-            csvExporter: csvExporter
+            csvExporter: dataIO.csvExporter
           }
 
           // ---------------- Agent detail: data notices, fix tile, LIMITS / ACCOUNTS / Resets /

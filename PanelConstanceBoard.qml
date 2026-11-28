@@ -9,6 +9,8 @@ import "panel/widgets"
 // extracted verbatim. root is the panel, keyCatcher/goalArea the ids it still owns.
 Column {
   property var root
+  // Children take these under other names: `root: root` on a child names the child's own property.
+  readonly property var panelRoot: root
   property var keyCatcher
   property var goalArea
   width: parent.width
@@ -26,10 +28,10 @@ Column {
     spacing: Style.space(6)
     visible: values.length > 1
     Text { textFormat: Text.PlainText; text: lfr.title; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; height: Style.font.caption * 1.25 + Style.space(6); verticalAlignment: Text.AlignVCenter }
-    MiniChip { root: root; label: "All"; on: lfr.picked === ""; onClicked: lfr.pick("") }
+    MiniChip { root: panelRoot; label: "All"; on: lfr.picked === ""; onClicked: lfr.pick("") }
     Repeater {
       model: lfr.values
-      MiniChip { required property var modelData; root: root; label: lfr.labelFor(modelData); on: lfr.picked === String(modelData); onClicked: lfr.pick(lfr.picked === String(modelData) ? "" : String(modelData)) }
+      MiniChip { required property var modelData; root: panelRoot; label: lfr.labelFor(modelData); on: lfr.picked === String(modelData); onClicked: lfr.pick(lfr.picked === String(modelData) ? "" : String(modelData)) }
     }
   }
   // One Constance log line, shared by the flat list and the grouped one: selectable text
@@ -85,7 +87,7 @@ Column {
     }
     CopyChip {
       id: entryCopy
-      root: root
+      root: panelRoot
       anchors.right: parent.right
       anchors.top: parent.top
       tip: logEntry.modelData.kind === "practice" ? "Copy this entry with its full prompt" : "Copy this entry"
@@ -240,7 +242,7 @@ Column {
         spacing: Style.space(6)
         MiniChip {
           visible: !root.constanceActive && !root.constanceQueueHeld && root.constanceGoalQueue.goals.length > 0
-          root: root
+          root: panelRoot
           label: "Start next"
           tint: root.green
           tip: "Start the first queued goal now" + (root.constanceGoalQueue.paused ? " (the queue stopped for you)" : "")
@@ -248,13 +250,13 @@ Column {
         }
         MiniChip {
           visible: (root.constanceActive || root.constanceQueueHeld) && !root.constanceAddingGoal && root.constanceEditId === ""
-          root: root
+          root: panelRoot
           label: "+ Add a goal"
           tip: root.constanceQueueHeld ? "Line up another goal, with its own folder; it waits until you resume the queue" : "Line up another goal, with its own folder; it starts when this one ends well"
           onClicked: { root.constanceAddingGoal = true; goalArea.forceActiveFocus() }
         }
         MiniChip {
-          root: root
+          root: panelRoot
           label: root.constanceQueueHeld ? "Resume queue" : "Pause queue"
           tint: root.constanceQueueHeld ? root.green : root.foreground
           tip: root.constanceQueueHeld ? "Let queued goals start again" + (root.constanceActive ? " when this one ends" : "; the next one starts now")
@@ -346,10 +348,10 @@ Column {
           anchors.right: parent.right
           anchors.top: parent.top
           spacing: Style.space(4)
-          MiniChip { root: root; label: "↑"; tip: "Move up"; opacity: qRow.index > 0 ? 1 : 0.35; onClicked: if (qRow.index > 0) root.constanceGoals(["move", qRow.modelData.id, "up"]) }
-          MiniChip { root: root; label: "↓"; tip: "Move down"; opacity: qRow.index < root.constanceGoalQueue.goals.length - 1 ? 1 : 0.35; onClicked: if (qRow.index < root.constanceGoalQueue.goals.length - 1) root.constanceGoals(["move", qRow.modelData.id, "down"]) }
-          MiniChip { root: root; label: "Edit"; tip: "Change its text or folder in the goal box"; on: root.constanceEditId === qRow.modelData.id; onClicked: root.editQueuedGoal(qRow.modelData) }
-          MiniChip { root: root; label: "✕"; tint: root.red; tip: "Remove it from the queue"; onClicked: { if (root.constanceEditId === qRow.modelData.id) root.cancelGoalEdit(); root.constanceGoals(["rm", qRow.modelData.id]) } }
+          MiniChip { root: panelRoot; label: "↑"; tip: "Move up"; opacity: qRow.index > 0 ? 1 : 0.35; onClicked: if (qRow.index > 0) root.constanceGoals(["move", qRow.modelData.id, "up"]) }
+          MiniChip { root: panelRoot; label: "↓"; tip: "Move down"; opacity: qRow.index < root.constanceGoalQueue.goals.length - 1 ? 1 : 0.35; onClicked: if (qRow.index < root.constanceGoalQueue.goals.length - 1) root.constanceGoals(["move", qRow.modelData.id, "down"]) }
+          MiniChip { root: panelRoot; label: "Edit"; tip: "Change its text or folder in the goal box"; on: root.constanceEditId === qRow.modelData.id; onClicked: root.editQueuedGoal(qRow.modelData) }
+          MiniChip { root: panelRoot; label: "✕"; tint: root.red; tip: "Remove it from the queue"; onClicked: { if (root.constanceEditId === qRow.modelData.id) root.cancelGoalEdit(); root.constanceGoals(["rm", qRow.modelData.id]) } }
         }
       }
     }
@@ -461,7 +463,7 @@ Column {
             // Give it to Opus: on every running card Opus doesn't already have; filled orange when stuck.
             MiniChip {
               visible: !!jobCard.modelData.canTakeOver && !root.constance.practice
-              root: root
+              root: panelRoot
               label: "Give it to Opus"
               strong: jobCard.stuck
               tint: jobCard.stuck ? root.orange : root.foreground
@@ -519,7 +521,7 @@ Column {
               }
               CopyChip {
                 id: detailCopy
-                root: root
+                root: panelRoot
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.topMargin: Style.space(6)
@@ -704,7 +706,7 @@ Column {
     CopyChip {
       id: copySummaryChip
       visible: (root.constance.log || []).length > 0
-      root: root
+      root: panelRoot
       anchors.right: copyAllChip.left
       anchors.rightMargin: Style.space(8)
       anchors.verticalCenter: parent.verticalCenter
@@ -726,7 +728,7 @@ Column {
     CopyChip {
       id: copyAllChip
       visible: (root.constance.log || []).length > 0
-      root: root
+      root: panelRoot
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
       label: "Copy all"
@@ -797,7 +799,7 @@ Column {
           }
           MiniChip {
             id: groupCopy
-            root: root
+            root: panelRoot
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             label: "Copy all"

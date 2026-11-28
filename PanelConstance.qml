@@ -18,6 +18,10 @@ Column {
   spacing: Style.space(14)
 
   property var root
+  // Children take these under other names: `root: root` on a child names the child's own property.
+  readonly property var panelRoot: root
+  readonly property var panelBrowser: folderBrowser
+  readonly property var panelNameAsker: nameAsker
   property var keyCatcher
   property var constanceStarter
   property var constanceGoalsRunner
@@ -153,35 +157,35 @@ Column {
           verticalAlignment: Text.AlignVCenter
         }
         MiniChip {
-          root: root
+          root: panelRoot
           label: "Claude Code"
           tip: "She thinks with Claude Code (the claude CLI login)"
           on: root.constanceBrain === "claude"
           onClicked: root.writeSetting(["constanceBrain", "claude"])
         }
         MiniChip {
-          root: root
+          root: panelRoot
           label: "Antigravity"
           tip: "She thinks with Antigravity (the agy CLI login)"
           on: root.constanceBrain === "antigravity"
           onClicked: root.writeSetting(["constanceBrain", "antigravity"])
         }
         MiniChip {
-          root: root
+          root: panelRoot
           label: "Grok"
           tip: "She thinks with Grok (the grok CLI login)"
           on: root.constanceBrain === "grok"
           onClicked: root.writeSetting(["constanceBrain", "grok"])
         }
         MiniChip {
-          root: root
+          root: panelRoot
           label: "Codex"
           tip: "She thinks with Codex (the codex CLI login)"
           on: root.constanceBrain === "codex"
           onClicked: root.writeSetting(["constanceBrain", "codex"])
         }
         MiniChip {
-          root: root
+          root: panelRoot
           label: "Copilot"
           tip: "She thinks with Copilot (the copilot CLI login)"
           on: root.constanceBrain === "copilot"
@@ -423,7 +427,7 @@ Column {
         }
         TapHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onPressedChanged: if (pressed) goalArea.forceActiveFocus() }
       }
-      FolderPicker { width: parent.width; plainOthers: true; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
+      FolderPicker { width: parent.width; plainOthers: true; root: panelRoot; folderBrowser: panelBrowser; nameAsker: panelNameAsker }
       Row {
         width: parent.width
         spacing: Style.space(10)
@@ -547,7 +551,7 @@ Column {
     }
     MiniChip {
       id: lastGoalChip
-      root: root
+      root: panelRoot
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
       label: root.constanceLastOpen ? "Hide" : "Show report"
@@ -666,7 +670,7 @@ Column {
     }
     CopyChip {
       id: lastReportCopy
-      root: root
+      root: panelRoot
       anchors.right: parent.right
       anchors.top: parent.top
       tip: "Copy her report"

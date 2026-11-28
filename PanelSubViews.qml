@@ -15,6 +15,10 @@ Column {
   width: parent.width
 
   property var root
+  // Children take these under other names: `root: root` on a child names the child's own property.
+  readonly property var panelRoot: root
+  readonly property var panelBrowser: folderBrowser
+  readonly property var panelNameAsker: nameAsker
   property var folderBrowser
   property var nameAsker
 
@@ -242,7 +246,7 @@ Column {
     visible: root.agentHereOpen
     width: parent.width
     spacing: Style.space(14)
-    FolderPicker { width: parent.width; forSquad: false; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
+    FolderPicker { width: parent.width; forSquad: false; root: panelRoot; folderBrowser: panelBrowser; nameAsker: panelNameAsker }
     Rectangle {
       id: startTile
       readonly property bool ready: root.agentHereReady
@@ -368,7 +372,7 @@ Row {
       }
     }
 
-      FolderPicker { width: parent.width; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
+      FolderPicker { width: parent.width; root: panelRoot; folderBrowser: panelBrowser; nameAsker: panelNameAsker }
 
     Rectangle {
       id: runTile
