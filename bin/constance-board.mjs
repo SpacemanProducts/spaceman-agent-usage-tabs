@@ -86,18 +86,49 @@ export function nowLine({ goal = null, jobs = [], names = (id) => id, goalQueue 
 
 // ---------------------------------------------------------------- meters
 
-// The board's two moving parts (bin/constance-meters.mjs): `stage`, the goal's
-// progress bar, and `rev`, the Rev Meter. Spread into the board so the panel
-// reads board.stage and board.rev.
+// Stuck false alarms for the current goal: 'stuck' log.jsonl entries for the
+// goal's jobs that no later 'takeover' entry for the same job resolved — the
+// rule bin/constance-prodreport.mjs uses for its report (a flag that never
+// became a takeover was a false alarm). Each job counts once. `log` may be the
+// parsed entries or raw JSONL text; missing or malformed input counts as 0
+// and never throws.
+export function stuckFalseAlarms({ goal = null, jobs = [], log = [] } = {}) {
+  try {
+    if (!goal) return 0;
+    const ids = new Set((Array.isArray(jobs) ? jobs : [])
+      .filter((j) => j && (!j.goal || j.goal === goal.id)).map((j) => j.id));
+    if (!ids.size) return 0;
+    const entries = typeof log === "string"
+      ? log.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } })
+      : (Array.isArray(log) ? log : []);
+    const lastTakeover = new Map();
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e && typeof e === "object" && e.kind === "takeover" && ids.has(e.job)) lastTakeover.set(e.job, i);
+    }
+    const alarms = new Set();
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (e && typeof e === "object" && e.kind === "stuck" && ids.has(e.job) && (lastTakeover.get(e.job) ?? -1) <= i) alarms.add(e.job);
+    }
+    return alarms.size;
+  } catch { return 0; }
+}
+
+// The board's moving parts (bin/constance-meters.mjs): `stage`, the goal's
+// progress bar, and `rev`, the Rev Meter, plus `stuckFalseAlarms` for the
+// current goal. Spread into the board so the panel reads board.stage,
+// board.rev and board.stuckFalseAlarms.
 //   items        the checklist's items (checklist(...).items or the whole result), or [] — they only
 //                count once a job for the goal exists, or an all-todo list would
 //                fake a "checklist" stage while she is still preparing
 //   steps        the goal's logged step count (memoryOf(goal).steps.length)
 //   prepHistory  how long preparing took on earlier goals (start to first job), ms
+//   log          the goal's log.jsonl entries (or raw JSONL), for stuckFalseAlarms
 //   running      workers running; lanes  lead lanes running; slots  copy slots open + running
 //   perPct       free-agent tokens per 1% of her session (the leverage view), or null
 //   workerTokens / leadTokens  this goal's measured token split, or null
-export function meters({ goal = null, items = [], jobs = [], steps = 0, prepHistory = [], now = Date.now(),
+export function meters({ goal = null, items = [], jobs = [], steps = 0, prepHistory = [], log = [], now = Date.now(),
   running = 0, lanes = 0, slots = 0, perPct = null, workerTokens = null, leadTokens = null } = {}) {
   const handedOut = !!goal && jobs.some((j) => !j.goal || j.goal === goal.id);
   const list = Array.isArray(items) ? items : (items && Array.isArray(items.items) ? items.items : []);
@@ -107,6 +138,7 @@ export function meters({ goal = null, items = [], jobs = [], steps = 0, prepHist
   return {
     stage: stageProgress({ goal, items: handedOut ? list : [], jobs: mine, steps, prepHistory, now }),
     rev: revMeter({ running, lanes, slots, perPct, workerTokens, leadTokens }),
+    stuckFalseAlarms: stuckFalseAlarms({ goal, jobs, log }),
   };
 }
 
