@@ -38,6 +38,9 @@ import { writeWall, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
+import { handOut } from "./constance-handouts.mjs";
+import { improvePrompt, parseFixes, save as saveImprove, readImprove, followUp } from "./constance-selfimprove.mjs";
+import { build as buildProductivity, save as saveProductivity, lastN as lastProductivity } from "./constance-productivity.mjs";
 import { tick as progressTick } from "./constance-progress.mjs";
 import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
@@ -246,12 +249,96 @@ export function logStepTotals() {
 const TIDY_PREFIX = "Tidy-up left over:";
 const isTidyGoal = (text) => String(text || "").trimStart().startsWith(TIDY_PREFIX);
 
+// ---------------------------------------------------------------- self-improvement
+// constance-selfimprove.mjs's loop, wired at the goal boundary: when a goal ends
+// its improve job's FIX lines are harvested into improve-<goalId>.json (the
+// fixes that goal was given, kept for the next goal's first plan step), its
+// productivity record is written, and a read-only pass prompt for the NEXT
+// goal is built. The pass itself goes to a free Devin through handOut() — the
+// same path `C delegate`, the ready queue and auto-retry all use — but only
+// once a next goal is running (handOut refuses without one), so the launch
+// waits for the beginGoal sites below while the prompt is prepared here while
+// the ended goal's jobs are still on the board (beginGoal drops them).
+const IMPROVE_PREFIX = "Read-only self-improvement pass";
+const isImproveJob = (j) => j && typeof j.task === "string" && j.task.startsWith(IMPROVE_PREFIX);
+
+// Parse the FIX lines out of this goal's finished improve job (its done-file
+// summary plus its log tail) and keep them under the goal's own id: they are
+// the fixes that goal was supposed to carry out, which the next goal's first
+// plan step reports on. A goal can end with the pass still running only when
+// it was stopped; that pass's fixes are simply never harvested.
+function harvestImprove(s, g) {
+  for (const j of s.jobs.filter((x) => x && x.goal === g.id && isImproveJob(x))) {
+    if (!j.finishedAt && !["finished", "merged", "accepted", "sent back"].includes(j.status)) continue;
+    let text = String(j.summary || "");
+    try { if (j.log) text += "\n" + fs.readFileSync(j.log, "utf8").slice(-4000); } catch {}
+    const fixes = parseFixes(text);
+    try {
+      saveImprove(store.dir, g.id, fixes);
+      store.log({ kind: "note", text: `Self-improvement: job ${j.id}'s pass kept ${fixes.length} fix${fixes.length === 1 ? "" : "es"} for the next goal's first plan step.` });
+    } catch (e) { store.log({ kind: "note", text: `Self-improvement fixes not saved: ${e.message}` }); }
+  }
+}
+
+// Record the ended goal's productivity numbers (constance-productivity.build —
+// whatever isn't known stays null) and return the read-only pass prompt for
+// the next goal, with the newest earlier record as the compare so the prompt
+// can say what each number "was". "" when the prompt can't be built; the
+// harvest above has already run either way.
+function selfImproveTask(s, g) {
+  try { harvestImprove(s, g); } catch (e) { store.log({ kind: "note", text: `Self-improvement harvest skipped: ${e.message}` }); }
+  try {
+    const finishedAt = Number(g.finishedAt) || Date.now(), startedAt = Number(g.startedAt) || 0;
+    const record = buildProductivity({ goalId: g.id, jobs: s.jobs.filter((j) => j && j.goal === g.id),
+      durationMs: finishedAt > startedAt ? finishedAt - startedAt : null, at: finishedAt });
+    const earlier = lastProductivity(store.dir, 5);
+    try { saveProductivity(store.dir, record); } catch {}
+    return improvePrompt(record, earlier[0] || null);
+  } catch (e) {
+    store.log({ kind: "note", text: `Self-improvement pass not prepared: ${e.message}` });
+    return "";
+  }
+}
+
+// Hand the prepared pass to a free Devin as a read-only job (no --files, same
+// as `C delegate --agent devin` with none). Call only while a goal is running.
+function handSelfImprove(task) {
+  if (!task) return;
+  try {
+    const r = handOut({ agent: "devin", task, files: [] });
+    const what = r.practice ? "practice pass logged" : r.held ? `job ${r.job.id} held (${r.job.heldReason || "no room"})` : `read-only pass handed to ${r.who} as job ${r.job.id}`;
+    store.log({ kind: "note", text: `Self-improvement: ${what}.` });
+  } catch (e) { store.log({ kind: "note", text: `Self-improvement pass not handed out: ${e.message}` }); }
+}
+
+// The first planning step of a goal is told how the previous goal's
+// self-improvement fixes went: readImprove() gives the fixes kept under the
+// goal that just ended, followUp() marks each done/not-done and whether its
+// number moved between the record the fixes answered (the goal before it) and
+// the ended goal's own record. Missing data reads "not done / not available"
+// — never guessed. "" when there is nothing to say.
+function improveFollowUp(g) {
+  try {
+    const hist = readHistory().filter((r) => r && r.id && String(r.id) !== String(g.id));
+    const prev = hist.at(-1), prevPrev = hist.at(-2) || null;
+    if (!prev) return "";
+    const fixes = readImprove(store.dir, prev.id);
+    if (!fixes.length) return "";
+    const recs = lastProductivity(store.dir, 10);
+    const byGoal = (id) => (id == null ? null : recs.find((r) => String(r.goalId) === String(id)) || null);
+    const lines = followUp(fixes, byGoal(prevPrev && prevPrev.id), byGoal(prev.id));
+    if (!lines.length) return "";
+    return "\n\nHow the last goal's self-improvement fixes went (done, and whether their numbers moved):\n" + lines.map((l) => `- ${l}`).join("\n");
+  } catch { return ""; }
+}
+
 // A goal just ended (done or failed) in the driver. Record it; then either stop the goal queue and
 // tell the owner why, or start the next queued goal. Returns true when a next goal was started.
 export function afterGoal() {
   const { recordHistory, tellOwner, resolveDir, beginGoal, spawnWatcher } = hooks;
   const s = store.read(), g = s.goal;
   if (!g || ["running", "paused"].includes(g.status)) return false;
+  const improveTask = selfImproveTask(s, g);
   // Tidy-up (constance-tidyup.mjs): a goal whose only open checklist items are
   // tidy-up work (final tests, version bump, changelog, docs, the report)
   // doesn't end with them undone — they are queued as a follow-up goal in the
@@ -318,7 +405,7 @@ export function afterGoal() {
   if (!next) {
     // The queue is empty. Room an agent would lose at a reset goes to the project's backlog
     // first (use it or lose it); when there's nothing worth doing, the morning report goes out.
-    if (startSpareGoal(g)) return true;
+    if (startSpareGoal(g, improveTask)) return true;
     if (g.fromQueue || g.fromSpare) morningReport();
     return false;
   }
@@ -335,6 +422,7 @@ export function afterGoal() {
   const res = beginGoal(next.text, dir, { fromQueue: next.id, driverPid: process.pid });
   if (res.busy) return false;
   store.log({ kind: "note", text: "Started the next goal from the goal queue." });
+  handSelfImprove(improveTask);
   spawnWatcher();
   return true;
 }
@@ -346,7 +434,7 @@ function readSpare() { try { const d = JSON.parse(fs.readFileSync(spareFile(), "
 // When the goal queue is empty and an agent has room it would lose before a reset, start one goal
 // made only of the project's own backlog items (never invented work). Once per reset window, so it
 // can't loop; the setting (constanceUseItOrLoseIt) turns it off.
-export function startSpareGoal(g) {
+export function startSpareGoal(g, improveTask = "") {
   const { beginGoal, spawnWatcher } = hooks;
   if (!g?.dir || !useItOrLoseItOn(readSettings())) return false;
   let plan;
@@ -364,6 +452,7 @@ export function startSpareGoal(g) {
   if (res.busy) return false;
   writeAtomic(spareFile(), JSON.stringify({ used: [...seen, ...picks.map(key)].slice(-200) }) + "\n");
   store.log({ kind: "note", text: `Use it or lose it: started a backlog goal (${picks.map((p) => `${names[p.agent] || p.agent} ${p.window.title}`).join(", ")}).` });
+  handSelfImprove(improveTask);
   spawnWatcher();
   return true;
 }
@@ -527,7 +616,7 @@ export async function drive() {
     // Opus slider stays the setting it drifts from (board.week is null without a weekly reading).
     const week = weekBoard(st, dNow);
     const milkLevel = week?.effective ?? readMilk(readSettings());
-    const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" });
+    const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" }) + (firstPlan ? improveFollowUp(st.goal) : "");
     const session = randomUUID();
     const mark = stepView(st).mark;
     store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
