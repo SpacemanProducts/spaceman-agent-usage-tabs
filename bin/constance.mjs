@@ -45,7 +45,9 @@ import { addLesson } from "./constance-lessons.mjs";
 import { checkRun, restoreRun } from "./constance-guard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
 import { peekNext, finishTask, queueView } from "./constance-queue.mjs";
-import { dropWorktree } from "./constance-worktree.mjs";
+import { dropWorktree, worktreeRoot } from "./constance-worktree.mjs";
+import { safeGit } from "./constance-git.mjs";
+import { suiteLaunch } from "./constance-sandbox.mjs";
 import { tokenMeter, matchJobs } from "./constance-tokens.mjs";
 import { parseItems, parseItemArg, checklist } from "./constance-checklist.mjs";
 import { goalRecord } from "./constance-board.mjs";
@@ -54,12 +56,12 @@ import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
-import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps } from "./constance-landing.mjs";
+import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
-import { runSuite, testCommands } from "./constance-selfmerge.mjs";
+import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
 import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
@@ -150,11 +152,12 @@ function sweep() {
 // detached `fullsuite` process — the same shape as spawnSelfMerge: sweep only
 // does the cheap checks and spawns, the suite itself is never awaited here
 // and never runs under the merge lock. fullsuite.json in her state dir is the
-// small marker: `at` is the mergedAt watermark already handed to the
-// watchdog, `pid` the running check's. A sweep spawns only when a merged job
-// is newer than `at` and no check is alive; the child recounts, advances `at`
-// before running (a crash can't recount the same landings) and claims
-// fullsuite.lock so two sweeps can't start two suites.
+// small marker: `counted` is the mergedAt watermark already fed to the cadence
+// counter (`at`, on markers written before it existed), `at` the watermark of
+// landings whose suite verdict is settled, `pid` the running check's. A sweep
+// spawns only when a merged job is newer than `counted` and no check is alive;
+// the child recounts, feeds due() and claims fullsuite.lock so two sweeps
+// can't start two suites.
 const fullSuiteMarkerFile = () => path.join(store.dir, "fullsuite.json");
 const fullSuiteLockFile = () => path.join(store.dir, "fullsuite.lock");
 // runSuite's own timeout is 45 min per command; past this a lock is stale.
@@ -164,7 +167,7 @@ const readFullSuiteMarker = () => {
   try { const m = JSON.parse(fs.readFileSync(fullSuiteMarkerFile(), "utf8")); return m && typeof m === "object" ? m : {}; } catch { return {}; }
 };
 
-// Merged jobs newer than the marker, oldest first (culprit() bisects in that
+// Merged jobs newer than the watermark, oldest first (culprit() bisects in that
 // order). mergedAt is the landing time constance-landing stamps.
 const fullSuiteLandings = (at) => store.read().jobs
   .filter((j) => j.status === "merged" && (j.mergedAt || 0) > at)
@@ -175,15 +178,16 @@ function maybeFullSuite() {
   try {
     const m = readFullSuiteMarker();
     if (alive(m.pid, "fullsuite")) return;
-    if (!fullSuiteLandings(Number(m.at) || 0).length) return;
+    const counted = Number.isFinite(Number(m.counted)) ? Number(m.counted) : (Number(m.at) || 0);
+    if (!fullSuiteLandings(counted).length) return;
     let fd = null;
     try { fd = fs.openSync(path.join(store.dir, "fullsuite.log"), "a"); } catch {}
     try {
       const child = spawn(process.execPath, [SELF, "fullsuite"], { detached: true, stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"], env: ENV });
       child.unref();
       // Record the pid at once so the next sweep doesn't spawn a twin while
-      // the child is still starting; `at` stays put — the child advances it.
-      writeAtomic(fullSuiteMarkerFile(), `${JSON.stringify({ at: Number(m.at) || 0, pid: child.pid })}\n`);
+      // the child is still starting; both watermarks stay put — the child moves them.
+      writeAtomic(fullSuiteMarkerFile(), `${JSON.stringify({ at: Number(m.at) || 0, counted, pid: child.pid })}\n`);
     } finally { if (fd !== null) try { fs.closeSync(fd); } catch {} }
   } catch (e) {
     store.log({ kind: "note", text: `full-suite check could not start: ${e.message}` });
@@ -192,9 +196,15 @@ function maybeFullSuite() {
 
 // The detached half: `node constance.mjs fullsuite`. Claims fullsuite.lock
 // exclusively (a fresh lock means a check is already running; a stale one is
-// taken over), recounts the landings newer than the marker, advances the
-// marker, then hands runFullSuiteDue the sandboxed suite — runSuite's
-// default launch is suiteLaunch (no network, no bus, fake HOME).
+// taken over), feeds the landings newer than `counted` to runFullSuiteDue —
+// whose deps.landings is every landing since `at`, the last settled batch, so
+// culprit() bisects the whole un-settled window — runs the sandboxed suite
+// (runSuite's launch is suiteLaunch: no network, no bus, fake HOME), and only
+// then moves `at` forward: on a green run, or on a red run whose culprit
+// merge was reverted on the host the same way a send-back reverts it. A red
+// run that can't be settled leaves `at` where it was, so its landings are
+// still in the next bisect; `counted` always advances because due() already
+// counted them.
 async function fullSuiteRun() {
   const lock = fullSuiteLockFile();
   const claim = () => {
@@ -209,37 +219,92 @@ async function fullSuiteRun() {
   };
   if (!claim()) return out("a full-suite check is already running");
   try {
-    const at = Number(readFullSuiteMarker().at) || 0;
-    const landings = fullSuiteLandings(at);
-    if (!landings.length) return out("no new landings");
-    // Advance the marker before anything else can fail: these landings are
-    // handed off now, so a crash or a skip below can't recount them next sweep.
-    writeAtomic(fullSuiteMarkerFile(), `${JSON.stringify({ at: landings[landings.length - 1].mergedAt, pid: process.pid })}\n`);
-    const repo = [...landings].reverse().find((l) => l.dir)?.dir || store.read().goal?.dir || "";
+    const m = readFullSuiteMarker();
+    const settledAt = Number(m.at) || 0;
+    const countedAt = Number.isFinite(Number(m.counted)) ? Number(m.counted) : settledAt;
+    const pending = fullSuiteLandings(settledAt);
+    const fresh = fullSuiteLandings(countedAt);
+    if (!fresh.length) return out("no new landings");
+    // Both lists end at the same newest landing; anything merged while the
+    // suite runs stays past both watermarks for the next check.
+    const newest = (pending.length ? pending[pending.length - 1] : fresh[fresh.length - 1]).mergedAt;
+    const advance = (settled) => writeAtomic(fullSuiteMarkerFile(), `${JSON.stringify({ at: settled ? newest : settledAt, counted: newest, pid: process.pid })}\n`);
+    const repo = [...pending].reverse().find((l) => l.dir)?.dir || store.read().goal?.dir || "";
     if (!repo) {
       store.log({ kind: "note", text: "Full-suite check skipped: the recent landings have no project dir." });
+      advance(true);
       return out("no project dir");
     }
     const commands = testCommands(repo);
     if (!commands.length) {
       // Landings on a repo with no test command don't count toward the
-      // cadence — there is no suite to run.
+      // cadence — there is no suite to run — and can never be blamed, so
+      // they settle like before.
       store.log({ kind: "note", text: `Full-suite check skipped: ${repo} has no test command.` });
+      advance(true);
       return out("no test command");
     }
+    // culprit()'s per-commit runner: the same sandboxed suite on a throwaway
+    // detached worktree at that commit — created and removed with safeGit
+    // under the worktree temp root (never the home folder, and never /tmp
+    // itself, which the suite box replaces).
+    fs.mkdirSync(worktreeRoot(), { recursive: true });
+    const runTestsAt = async (commit) => {
+      const base = fs.mkdtempSync(path.join(worktreeRoot(), "fullsuite-"));
+      const wt = path.join(base, "wt");
+      try {
+        safeGit(repo, ["worktree", "prune"]);
+        const add = safeGit(repo, ["worktree", "add", "--detach", wt, String(commit)]);
+        if (add.status !== 0) return { ok: false, failing: null, tail: `${add.stderr || add.stdout || "git worktree add failed"}`.trim().slice(-2000) };
+        try {
+          const s = runSuite(wt, { commands, env: ENV, launch: suiteLaunch });
+          return { ok: s.ok === true, failing: Array.isArray(s.failed) && s.failed.length ? String(s.failed[0]) : null, tail: String(s.output || "").slice(-4000) };
+        } finally {
+          dropWorktree(repo, wt);
+        }
+      } catch (e) {
+        return { ok: false, failing: null, tail: String(e?.message || e).slice(-2000) };
+      } finally {
+        try { fs.rmSync(base, { recursive: true, force: true }); } catch {}
+      }
+    };
     let r = null;
     try {
       r = await runFullSuiteDue({
         stateDir: store.dir,
-        landedSinceLastRun: landings.length,
+        landedSinceLastRun: fresh.length,
         runFullSuite: () => runSuite(repo, { commands, env: ENV }),
-        landings: landings.map(({ jobId, mergeCommit }) => ({ jobId, mergeCommit })),
+        landings: pending.map(({ jobId, mergeCommit }) => ({ jobId, mergeCommit })),
+        runTestsAt,
       });
     } catch (e) {
       store.log({ kind: "note", text: `Full-suite check failed: ${e.message}` });
     }
     if (r && r.ok === false) store.log({ kind: "note", text: `Full suite red: ${r.log || r.error || "see landsuite.json"}` });
     else if (r) store.log({ kind: "note", text: "Full suite green." });
+    // A red run that named its culprit merge gets the send-back treatment on
+    // the host: revertMerge under the merge lock, the job marked sent back
+    // with the reason on its reviewNote, and its pending self-review closed
+    // as "reverted" so it is never confirmed later. Only a landed revert (or
+    // a green run) settles `at`; `counted` always moves — due() counted these
+    // landings already.
+    let settled = !!(r && r.ok === true);
+    if (r && r.ok === false && r.revert) {
+      const job = store.read().jobs.find((x) => x.id === r.flag || String(x.id) === String(r.flag));
+      const rv = withMergeLock(() => revertMerge(job?.dir || repo, r.revert), { waitMs: 90e3, pollMs: 200 });
+      if (rv.ok) {
+        settled = true;
+        const why = String(r.log || "").split("\n")[0].trim();
+        const note = `Full suite red: reverted merge ${r.revert} of job ${r.flag}${why ? ` — ${why}` : ""}`;
+        try { markReviewed(reviewsFile(), r.flag, "reverted"); } catch {}
+        store.update((s) => { const x = s.jobs.find((k) => k.id === r.flag || String(k.id) === String(r.flag)); if (x) { x.status = "sent back"; x.revertedAt = Date.now(); x.reviewNote = note; x.reviewedAt = Date.now(); } });
+        store.log({ kind: "note", job: r.flag, agent: job?.agent, worker: job?.worker, text: note });
+        if (job) { try { score(job, "send-back"); } catch {} }
+      } else {
+        store.log({ kind: "note", text: `Full suite red: reverting merge ${String(r.revert).slice(0, 12)} of job ${r.flag} failed: ${(rv.output || "").trim().slice(-300)}` });
+      }
+    }
+    advance(settled);
     out(r ? JSON.stringify(r) : "not due");
   } finally {
     try { fs.unlinkSync(lock); } catch {}
