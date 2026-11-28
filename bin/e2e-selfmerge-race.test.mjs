@@ -36,6 +36,13 @@ function makeIter(name) {
   for (const d of ["home", "state", "config", "cache"]) fs.mkdirSync(path.join(iter, d), { recursive: true });
   const constanceDir = path.join(iter, "state", "omarchy", "agent-usage-tabs", "constance");
   fs.mkdirSync(constanceDir, { recursive: true });
+  // auto-land refuses diffs with no .test.mjs files since 1.58.0; turn it off
+  // so selfmerge takes the whole-suite path, like constance-walls.test.mjs.
+  const settingsFile = path.join(iter, "state", "omarchy", "agent-usage-tabs", "settings.json");
+  let settings = {};
+  try { settings = JSON.parse(fs.readFileSync(settingsFile, "utf8")); } catch {}
+  settings.constanceAutoLand = false;
+  fs.writeFileSync(settingsFile, JSON.stringify(settings));
   return { iter, home: path.join(iter, "home"), state: path.join(iter, "state"),
     config: path.join(iter, "config"), cache: path.join(iter, "cache"), constanceDir };
 }
