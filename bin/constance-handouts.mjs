@@ -20,7 +20,7 @@ import { fileCap, snapshot as guardSnapshot } from "./constance-guard.mjs";
 import { scanTasks, waitNotes, finishTask, expireTasks, pendingTasks, queueView, addTask } from "./constance-queue.mjs";
 import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
 import { refill } from "./constance-refill.mjs";
-import { dropWorktree, worktreeFor, branchFor } from "./constance-worktree.mjs";
+import { worktreeFor, branchFor } from "./constance-worktree.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
 import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
@@ -29,8 +29,10 @@ import { parseItemArg } from "./constance-checklist.mjs";
 import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
-import { keepTokens } from "./constance-statusview.mjs";
+import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
 import { store, ENV, arg, out, fail, writeAtomic, readData, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
+
+export { isProtectedPath, cleanupRejected };
 
 export const normRel = (p) => String(p).replace(/^\.\//, "").replace(/\/+$/, "");
 
@@ -69,30 +71,12 @@ function createJobWorktree(repo, job) {
   if (r.status !== 0) throw new Error(`could not create worktree: ${(r.stderr || r.stdout || "").trim()}`);
 }
 
-// Paths only Constance may write: a job may never list them, and her commit
-// never stages them.
-export function isProtectedPath(p) {
-  const n = normRel(p);
-  return n === ".git" || n.startsWith(".git/") || n === ".constance" || n.startsWith(".constance/");
-}
-
 export function excludeDoneFiles(dir) {
   const r = safeGit(dir, ["rev-parse", "--git-path", "info/exclude"]);
   if (r.status !== 0) return;
   const f = path.resolve(dir, r.stdout.trim());
   let txt = ""; try { txt = fs.readFileSync(f, "utf8"); } catch {}
   if (!txt.split("\n").includes(".constance/")) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, (txt && !txt.endsWith("\n") ? "\n" : "") + ".constance/\n"); }
-}
-
-// A sent-back copy's work is rejected: drop its worktree and branch so temp
-// folders don't pile up. The branch is deleted (the work was not merged).
-export function cleanupRejected(j) {
-  if (!j.worktree) return "";
-  keepTokens(true);
-  const did = dropWorktree(j.dir, j.worktree, j.branch, { deleteBranch: true });
-  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.worktree = ""; x.cleaned = did.join("; "); } });
-  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} sent back; ${did.join("; ") || "worktree cleaned"}.` });
-  return did.join("; ");
 }
 
 // A copy that failed on its own — failing tests, a guard violation or a crash
