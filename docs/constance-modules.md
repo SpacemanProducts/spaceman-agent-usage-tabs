@@ -10,17 +10,18 @@ Holds the state every module needs: the job store (`store`), argv/stdout
 helpers (`arg`, `out`, `fail`), `readData`/`freshData`/`readSettings`, the
 brain and pacing helpers, the job-file helpers (`runDir`, `jobDoneFile`,
 `tailFile`, `dropJobTmp`), and path constants (`SELF`, `STATE`, `ENV`). It is
-the only place `openStore()` is called. Imported by all seven modules and by
-`constance.mjs` itself.
+the only place `openStore()` is called. Imported by the other six split
+modules and by `constance.mjs` itself.
 
 ## constance-statusview.mjs — status and board view
 
 Token keeping (`keepTokens`, `tokensView`), the board payload
 (`statusPayload`, `status`), the leverage/ratio samplers, the milk status,
-`weekBoard`, `wallJson`. Three pieces stayed in `constance.mjs` (`sweep`,
-`fillSlots`, `copiesView` inside `statusPayload`); `constance.mjs` binds them
-once with `bindStatusDeps({ sweep, fillSlots, copiesView })` before any command
-runs.
+`weekBoard`, `wallJson`. Three pieces `statusPayload()` needs stayed out of
+this file: `sweep` and `copiesView` stayed in `constance.mjs`, while
+`fillSlots` lives in `constance-handouts.mjs` (imported and re-bound by
+`constance.mjs`). `constance.mjs` binds all three once with
+`bindStatusDeps({ sweep, fillSlots, copiesView })` before any command runs.
 
 ## constance-stuckrun.mjs — stuck jobs and "Give it to Opus"
 
@@ -57,8 +58,10 @@ sweep/slot helpers and the start/queue/notice functions it calls stayed in
 ## constance-commands.mjs — CLI dispatch
 
 `dispatch(cmd, handlers)` holds the same command table `constance.mjs`'s
-`main()` ran. Commands owned here (`status`, `queue`, `backlog`, `check`,
-`report`, `job`, `split`, `spec`, `signals`, `log`, `summary`, `note`,
+`main()` ran (`fullsuite` is intercepted in `constance.mjs` before dispatch).
+Commands owned here (`status`, `queue`, `backlog`, `check`,
+`report`, `job`, `split`, `spec`, `signals`, `log`, `summary`, `prodreport`,
+`note`,
 `lesson`, `needs-owner`, `route`, `reviews`, `scorecard`, `spare`, `pace`,
 `agents`, `remote`) plus named helpers (`queueCmd`, `backlogCmd`, …). Commands
 that are the driver's internals (`start`, `drive`, `watch`, `delegate`,
@@ -68,10 +71,14 @@ command name; a missing handler fails with a clear message.
 
 ## Wiring status
 
-`constance.mjs` currently imports only `constance-ctx.mjs`,
-`constance-statusview.mjs` and `constance-stuckrun.mjs` (grep of its imports),
-and binds the two deps hooks at startup. `constance-handouts.mjs`,
-`constance-landing.mjs`, `constance-driverloop.mjs` and `constance-commands.mjs`
-exist and are self-contained (they import ctx and the feature modules, never
-`constance.mjs`), but `constance.mjs` does not import them yet — its local
-copies of those functions still serve `main()` until the wiring lands.
+`constance.mjs` imports `constance-ctx.mjs` plus all six split modules
+(`constance-statusview.mjs`, `constance-stuckrun.mjs`,
+`constance-handouts.mjs`, `constance-landing.mjs`,
+`constance-driverloop.mjs`, `constance-commands.mjs`) and binds all four deps
+hooks at startup: `bindStatusDeps({ sweep, fillSlots, copiesView })`,
+`bindStuckRunDeps({ sweep })`, `bindLandingDeps({ sweep, autoNext })` and
+`bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir,
+beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile })` — where
+`fillSlots`/`releaseHeld` come from `constance-handouts.mjs`. The split is
+fully wired; `constance.mjs` keeps only `sweep`, `copiesView`, `autoNext` and
+the other functions the hooks bind.
