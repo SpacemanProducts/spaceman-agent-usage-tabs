@@ -12,6 +12,7 @@ import "fixes.js" as Fixes
 import "usage-colors.js" as UsageColors
 import "constance-last-goal.js" as LastGoal
 import "panel/constance"
+import "panel/widgets"
 
 // Cook Meter (plugin id spaceman.agent-usage-tabs). Display only: bin/collect.mjs writes data.json, this file
 // watches it. Written from scratch; shares no code or state with other plugins.
@@ -1825,62 +1826,6 @@ Panel {
     function next(): string { root.selectIndex(root.selectedIndex + 1); return "ok" }
   }
 
-  // A labelled on/off switch. Colors are passed in because an inline component
-  // can't rely on reaching the panel's ids.
-  // A small "Copy" chip: copies `text` (or runs onCopy) and says "Copied" for a moment.
-  component CopyChip: Rectangle {
-    id: chip
-    property string label: "Copy"
-    property string tip: "Copy this entry"
-    signal copy()
-    property bool done: false
-    width: chipLabel.implicitWidth + Style.space(14)
-    height: chipLabel.implicitHeight + Style.space(6)
-    radius: Style.cornerRadius
-    color: chipArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.1) : "transparent"
-    border.width: 1
-    border.color: root.soft(root.foreground, 0.3)
-    Text {
-      id: chipLabel
-      anchors.centerIn: parent
-      textFormat: Text.PlainText
-      text: chip.done ? "Copied" : chip.label
-      color: chip.done ? root.green : root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
-    Timer { id: chipReset; interval: 1500; onTriggered: chip.done = false }
-    MouseArea { id: chipArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { chip.copy(); chip.done = true; chipReset.restart() } }
-    PanelToolTip { visible: chipArea.containsMouse; text: chip.tip; fontFamily: root.fontFamily }
-  }
-  // A small button on Constance's board (reorder, edit, remove, start next). `on` marks a picked filter.
-  component MiniChip: Rectangle {
-    id: mc
-    property string label: ""
-    property string tip: ""
-    property bool on: false
-    property bool strong: false   // filled in its tint: the one thing to press (a stuck job's Give it to Opus)
-    property color tint: root.foreground
-    signal clicked()
-    width: mcLabel.implicitWidth + Style.space(12)
-    height: mcLabel.implicitHeight + Style.space(6)
-    radius: Style.cornerRadius
-    color: mc.on ? root.soft(Color.accent, 0.22) : mc.strong ? root.soft(mc.tint, mcArea.containsMouse ? 0.34 : 0.22) : (mcArea.containsMouse ? root.soft(Color.accent, 0.1) : "transparent")
-    border.width: 1
-    border.color: mc.on ? root.soft(Color.accent, 0.8) : mc.strong ? mc.tint : root.soft(root.foreground, 0.3)
-    Text {
-      id: mcLabel
-      anchors.centerIn: parent
-      textFormat: Text.PlainText
-      text: mc.label
-      color: mc.on ? Color.accent : mc.tint
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-      font.bold: mc.strong
-    }
-    MouseArea { id: mcArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: mc.clicked() }
-    PanelToolTip { visible: mcArea.containsMouse && mc.tip !== ""; text: mc.tip; fontFamily: root.fontFamily }
-  }
   // One row of log filters: "Job: All 16 17 18".
   component LogFilterRow: Flow {
     id: lfr
@@ -1893,10 +1838,10 @@ Panel {
     spacing: Style.space(6)
     visible: values.length > 1
     Text { textFormat: Text.PlainText; text: lfr.title; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; height: Style.font.caption * 1.25 + Style.space(6); verticalAlignment: Text.AlignVCenter }
-    MiniChip { label: "All"; on: lfr.picked === ""; onClicked: lfr.pick("") }
+    MiniChip { root: root; label: "All"; on: lfr.picked === ""; onClicked: lfr.pick("") }
     Repeater {
       model: lfr.values
-      MiniChip { required property var modelData; label: lfr.labelFor(modelData); on: lfr.picked === String(modelData); onClicked: lfr.pick(lfr.picked === String(modelData) ? "" : String(modelData)) }
+      MiniChip { required property var modelData; root: root; label: lfr.labelFor(modelData); on: lfr.picked === String(modelData); onClicked: lfr.pick(lfr.picked === String(modelData) ? "" : String(modelData)) }
     }
   }
   // One Constance log line, shared by the flat list and the grouped one: selectable text
@@ -1952,12 +1897,15 @@ Panel {
     }
     CopyChip {
       id: entryCopy
+      root: root
       anchors.right: parent.right
       anchors.top: parent.top
       tip: logEntry.modelData.kind === "practice" ? "Copy this entry with its full prompt" : "Copy this entry"
       onCopy: root.copyText(logEntry.full)
     }
   }
+  // A labelled on/off switch. Colors are passed in because an inline component
+  // can't rely on reaching the panel's ids.
   component SettingSwitch: Item {
     id: sw
     property string label: ""
@@ -2172,365 +2120,6 @@ Panel {
   }
 
   // The small tinted square the stock panel uses for its hero-corner buttons (34 wide).
-  // The folder step, shared by the CS screen and the agent screen (the header terminal button): recent repos (the last one
-  // used preselected), then "+ New project", then "Browse...". It sets root.squadRepo / root.squadNewName.
-  component FolderUsageLine: Item {
-    id: usageLine
-    property var entries: []
-    property bool active: true
-    readonly property real lineHeight: Style.font.caption * 1.25
-    implicitHeight: active ? lineHeight * 2 : 0
-    height: implicitHeight
-    visible: active
-    Text {
-      y: 0
-      width: usageLine.width
-      height: usageLine.lineHeight
-      visible: usageLine.entries.length > 0
-      textFormat: Text.PlainText
-      text: usageLine.entries.length ? usageLine.entries[0].text : ""
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-      font.bold: true
-      elide: Text.ElideRight
-      maximumLineCount: 1
-    }
-    Text {
-      y: usageLine.lineHeight
-      width: usageLine.width
-      height: usageLine.lineHeight
-      visible: usageLine.entries.length > 1
-      textFormat: Text.PlainText
-      text: usageLine.entries.slice(1).map(function(item) { return item.text }).join(" · ")
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption * 0.85
-      fontSizeMode: Text.HorizontalFit
-      minimumPixelSize: Style.font.caption * 0.65
-      wrapMode: Text.NoWrap
-      maximumLineCount: 1
-      elide: Text.ElideNone
-    }
-  }
-  component FolderActionButton: Rectangle {
-    id: folderAction
-    property string glyph: ""
-    property string tip: ""
-    property bool emphasized: false
-    property bool available: true
-    readonly property bool hovered: folderActionArea.containsMouse
-    signal triggered()
-    width: Style.space(18)
-    height: width
-    radius: Style.cornerRadius
-    color: hovered ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.16) : "transparent"
-    Text {
-      anchors.centerIn: parent
-      textFormat: Text.PlainText
-      text: folderAction.glyph
-      color: folderAction.emphasized ? Color.accent : root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
-    MouseArea {
-      id: folderActionArea
-      anchors.fill: parent
-      hoverEnabled: true
-      cursorShape: folderAction.available ? Qt.PointingHandCursor : Qt.ArrowCursor
-      onClicked: if (folderAction.available) folderAction.triggered()
-    }
-    PanelToolTip { visible: folderAction.hovered; text: folderAction.tip; fontFamily: root.fontFamily }
-  }
-  component FolderPicker: Column {
-    id: fp
-    property bool forSquad: true
-    // Constance's folder row: only the picked folder stands out (green border, check and name);
-    // every other chip stays plain, pins included.
-    property bool plainOthers: false
-    readonly property real folderGridSpacing: Style.space(8)
-    readonly property real folderChipWidth: Math.max(0, Math.floor((width - folderGridSpacing) / 2))
-    readonly property real folderNameRowHeight: Style.font.bodySmall * 1.25 + Style.space(12)
-    readonly property real folderChipHeight: Style.font.bodySmall * 1.25 + Style.font.caption * 2.5 + Style.space(14)
-    spacing: Style.space(14)
-    PanelSectionHeader { width: parent.width; text: "FOLDER" }
-    Flow {
-      width: parent.width
-      spacing: fp.forSquad ? Style.space(6) : fp.folderGridSpacing
-      Rectangle {
-        id: homeChip
-        visible: !fp.forSquad
-        readonly property bool on: root.squadRepo === root.home && root.squadNewName === ""
-        width: fp.folderChipWidth
-        height: fp.folderNameRowHeight
-        radius: Style.cornerRadius
-        color: homeArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.08)
-                                      : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
-        border.width: 1
-        border.color: on ? root.soft(Color.accent, 0.5) : root.soft(root.foreground, 0.3)
-        Text {
-          id: homeLabel
-          anchors.left: parent.left
-          anchors.leftMargin: Style.space(10)
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: "No project"
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-        MouseArea { id: homeArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.squadRepo = root.home; root.squadNewName = "" } }
-        PanelToolTip { visible: homeArea.containsMouse; text: "Start in your home folder (~), without a project folder"; fontFamily: root.fontFamily }
-      }
-      Repeater {
-        model: fp.forSquad ? root.squadRepos : root.startFolderRepos()
-        Rectangle {
-          id: repoChip
-          required property string modelData
-          readonly property var usageItems: root.folderUsageEntries(modelData)
-          readonly property bool on: root.squadRepo === modelData
-          readonly property bool pinned: root.folderIsPinned(modelData)
-          width: fp.forSquad ? repoLabel.implicitWidth + Style.space(22) : fp.folderChipWidth
-          height: fp.forSquad ? repoContent.implicitHeight + Style.space(14) : fp.folderChipHeight
-          radius: Style.cornerRadius
-          color: fp.forSquad
-            ? (fp.plainOthers
-                ? (on ? Qt.rgba(root.green.r, root.green.g, root.green.b, 0.14)
-                      : repoArea.containsMouse ? Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.07)
-                      : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04))
-                : (on ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.22)
-                      : pinned ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.12)
-                      : (repoArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.1) : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.06))))
-            : (repoHover.hovered ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.08) : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.05))
-          border.width: fp.forSquad ? (fp.plainOthers ? (on ? 2 : 1) : (pinned ? 2 : (on ? 1 : 0))) : (on ? 1 : 0)
-          border.color: fp.forSquad ? (fp.plainOthers ? (on ? root.green : root.soft(root.foreground, 0.3)) : (on || pinned ? Color.accent : root.soft(root.foreground, 0.3))) : root.soft(Color.accent, 0.5)
-          Column {
-            id: repoContent
-            anchors.centerIn: parent
-            width: parent.width - Style.space(12)
-            spacing: Style.space(4)
-            Text {
-              id: repoLabel
-              width: parent.width - (!fp.forSquad && repoHover.hovered ? Style.space(40) : (!fp.forSquad && repoChip.pinned ? Style.space(22) : 0))
-              horizontalAlignment: fp.forSquad ? Text.AlignHCenter : Text.AlignLeft
-              textFormat: Text.PlainText
-              text: fp.forSquad ? ((repoChip.on ? "\u2713 " : "") + root.shortPath(repoChip.modelData)) : root.folderName(repoChip.modelData)
-              color: fp.forSquad && repoChip.on ? (fp.plainOthers ? root.green : Color.accent) : root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              font.bold: fp.forSquad && repoChip.on
-              fontSizeMode: fp.forSquad ? Text.FixedSize : Text.HorizontalFit
-              minimumPixelSize: fp.forSquad ? Style.font.bodySmall : Style.font.caption * 0.75
-              wrapMode: fp.forSquad ? Text.WordWrap : Text.NoWrap
-              maximumLineCount: fp.forSquad ? 0 : 1
-              elide: fp.forSquad ? Text.ElideRight : Text.ElideNone
-            }
-            FolderUsageLine { width: parent.width; entries: repoChip.usageItems; active: !fp.forSquad }
-          }
-          HoverHandler { id: repoHover }
-          MouseArea { id: repoArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { root.squadRepo = repoChip.modelData; root.squadNewName = "" } }
-          Row {
-            id: repoControls
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: Style.space(4)
-            spacing: Style.space(2)
-            visible: !fp.forSquad && (repoHover.hovered || repoChip.pinned)
-            FolderActionButton {
-              id: repoPinAction
-              glyph: repoChip.pinned ? "󰐃" : "󰤱"
-              tip: repoChip.pinned ? root.pluginText("picker.unpin") : root.pluginText("picker.pin")
-              emphasized: false
-              available: root.folderPreferencesReady && !root.folderPreferenceBusy
-              onTriggered: root.toggleFolderPin(repoChip.modelData)
-            }
-            FolderActionButton {
-              id: repoHideAction
-              glyph: "󰛑"
-              tip: root.pluginText("picker.hide")
-              available: root.folderPreferencesReady && !root.folderPreferenceBusy
-              onTriggered: root.hideFolder(repoChip.modelData)
-              visible: repoHover.hovered
-            }
-          }
-          PanelToolTip {
-            visible: repoHover.hovered && !repoPinAction.hovered && !repoHideAction.hovered
-            text: root.safeTooltipText(repoChip.modelData)
-            fontFamily: root.fontFamily
-          }
-        }
-      }
-      // A new project: asks for a name in a small dialog; it is made in ~/Projects with git set up.
-      Rectangle {
-        id: newChip
-        visible: root.squadZenity
-        readonly property bool on: root.squadNewName !== ""
-        width: newLabel.implicitWidth + Style.space(22)
-        height: newLabel.implicitHeight + Style.space(14)
-        radius: Style.cornerRadius
-        color: on ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.22) : (newArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.1) : "transparent")
-        border.width: 1
-        border.color: on ? Color.accent : root.soft(root.foreground, 0.3)
-        Text {
-          id: newLabel
-          anchors.centerIn: parent
-          textFormat: Text.PlainText
-          text: newChip.on ? "\u2713 New: " + root.squadNewName : "+ New project"
-          color: newChip.on ? Color.accent : root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-        MouseArea { id: newArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { if (!nameAsker.running) nameAsker.running = true } }
-        PanelToolTip { visible: newArea.containsMouse; text: "Make a new project in ~/Projects, with git set up"; fontFamily: root.fontFamily }
-      }
-      // Browse: any other folder, through a normal folder chooser.
-      Rectangle {
-        id: browseChip
-        visible: root.squadZenity
-        width: browseLabel.implicitWidth + Style.space(22)
-        height: browseLabel.implicitHeight + Style.space(14)
-        radius: Style.cornerRadius
-        color: browseArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.1) : "transparent"
-        border.width: 1
-        border.color: root.soft(root.foreground, 0.3)
-        Text {
-          id: browseLabel
-          anchors.centerIn: parent
-          textFormat: Text.PlainText
-          text: "Browse..."
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-        }
-        MouseArea { id: browseArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: { if (!folderBrowser.running) folderBrowser.running = true } }
-        PanelToolTip { visible: browseArea.containsMouse; text: fp.forSquad ? "Pick any other folder (a plain folder is git-initialized after you confirm)" : "Pick any other folder"; fontFamily: root.fontFamily }
-      }
-    }
-    Text {
-      visible: root.squadRepos.length === 0 && root.squadRepo === "" && root.squadNewName === ""
-      width: parent.width
-      textFormat: Text.PlainText
-      wrapMode: Text.WordWrap
-      text: "No git repos found in ~/Projects yet. Make a new project or browse to a folder."
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
-    Rectangle {
-      id: hiddenFoldersToggle
-      visible: !fp.forSquad && root.hiddenFolderRepos().length > 0
-      width: parent.width
-      height: Style.space(32)
-      radius: Style.cornerRadius
-      color: root.showHiddenFolders ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.1) : "transparent"
-      border.width: 1
-      border.color: root.soft(root.foreground, 0.3)
-      Text {
-        anchors.centerIn: parent
-        textFormat: Text.PlainText
-        text: (root.showHiddenFolders ? "\u2304 " : "\u203a ") + root.pluginText("picker.hiddenFolders").arg(root.hiddenFolderRepos().length)
-        color: root.showHiddenFolders ? Color.accent : root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-      MouseArea {
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.showHiddenFolders = !root.showHiddenFolders
-      }
-    }
-    Flow {
-      width: parent.width
-      visible: !fp.forSquad && root.showHiddenFolders
-      spacing: fp.folderGridSpacing
-      Repeater {
-        model: root.hiddenFolderRepos()
-        Rectangle {
-          id: hiddenRepoChip
-          required property string modelData
-          readonly property var usageItems: root.folderUsageEntries(modelData)
-          readonly property bool on: root.squadRepo === modelData
-          width: fp.folderChipWidth
-          height: fp.folderChipHeight
-          radius: Style.cornerRadius
-          color: hiddenRepoHover.hovered ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.06)
-                                         : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.04)
-          border.width: on ? 1 : 0
-          border.color: root.soft(Color.accent, 0.5)
-          Column {
-            anchors.centerIn: parent
-            width: parent.width - Style.space(12)
-            spacing: Style.space(4)
-            Text {
-              width: parent.width - hiddenRepoControls.implicitWidth - Style.space(12)
-              horizontalAlignment: Text.AlignLeft
-              textFormat: Text.PlainText
-              text: root.folderName(hiddenRepoChip.modelData)
-              color: root.foreground
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              fontSizeMode: Text.HorizontalFit
-              minimumPixelSize: Style.font.caption * 0.75
-              wrapMode: Text.NoWrap
-              maximumLineCount: 1
-              elide: Text.ElideNone
-            }
-            FolderUsageLine { width: parent.width; entries: hiddenRepoChip.usageItems; active: true }
-          }
-          HoverHandler { id: hiddenRepoHover }
-          MouseArea {
-            id: hiddenRepoChipMouse
-            anchors.fill: parent
-            hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: { root.squadRepo = hiddenRepoChip.modelData; root.squadNewName = "" }
-          }
-          Row {
-            id: hiddenRepoControls
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: Style.space(4)
-            spacing: Style.space(2)
-            Rectangle {
-              id: hiddenRepoRestoreAction
-              readonly property bool hovered: hiddenRepoRestoreArea.containsMouse
-              readonly property bool available: root.folderPreferencesReady && !root.folderPreferenceBusy
-              implicitWidth: hiddenRepoRestoreText.implicitWidth + Style.space(14)
-              height: Style.space(22)
-              radius: Style.cornerRadius
-              color: hiddenRepoRestoreArea.containsMouse ? Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.16)
-                     : Qt.rgba(Color.accent.r, Color.accent.g, Color.accent.b, 0.08)
-              border.width: 1
-              border.color: root.soft(Color.accent, 0.5)
-              Text {
-                id: hiddenRepoRestoreText
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: root.pluginText("picker.restoreButton")
-                color: Color.accent
-                font.family: root.fontFamily
-                font.pixelSize: Style.font.caption
-              }
-              MouseArea {
-                id: hiddenRepoRestoreArea
-                anchors.fill: parent
-                hoverEnabled: true
-                cursorShape: hiddenRepoRestoreAction.available ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: if (hiddenRepoRestoreAction.available) root.restoreFolder(hiddenRepoChip.modelData)
-              }
-              PanelToolTip { visible: hiddenRepoRestoreAction.hovered; text: root.pluginText("picker.restore"); fontFamily: root.fontFamily }
-            }
-          }
-          PanelToolTip {
-            visible: !hiddenRepoRestoreAction.hovered && hiddenRepoHover.hovered
-            text: root.safeTooltipText(hiddenRepoChip.modelData)
-            fontFamily: root.fontFamily
-          }
-        }
-      }
-    }
-  }
   component HeaderButton: Rectangle {
     id: hb
     property string glyph: ""
@@ -2845,7 +2434,7 @@ Panel {
             visible: root.agentHereOpen
             width: parent.width
             spacing: Style.space(14)
-            FolderPicker { width: parent.width; forSquad: false }
+            FolderPicker { width: parent.width; forSquad: false; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
             Rectangle {
               id: startTile
               readonly property bool ready: root.agentHereReady
@@ -2971,7 +2560,7 @@ Panel {
               }
             }
 
-              FolderPicker { width: parent.width }
+              FolderPicker { width: parent.width; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
 
             Rectangle {
               id: runTile
@@ -3140,30 +2729,35 @@ Panel {
                     verticalAlignment: Text.AlignVCenter
                   }
                   MiniChip {
+                    root: root
                     label: "Claude Code"
                     tip: "She thinks with Claude Code (the claude CLI login)"
                     on: root.constanceBrain === "claude"
                     onClicked: root.writeSetting(["constanceBrain", "claude"])
                   }
                   MiniChip {
+                    root: root
                     label: "Antigravity"
                     tip: "She thinks with Antigravity (the agy CLI login)"
                     on: root.constanceBrain === "antigravity"
                     onClicked: root.writeSetting(["constanceBrain", "antigravity"])
                   }
                   MiniChip {
+                    root: root
                     label: "Grok"
                     tip: "She thinks with Grok (the grok CLI login)"
                     on: root.constanceBrain === "grok"
                     onClicked: root.writeSetting(["constanceBrain", "grok"])
                   }
                   MiniChip {
+                    root: root
                     label: "Codex"
                     tip: "She thinks with Codex (the codex CLI login)"
                     on: root.constanceBrain === "codex"
                     onClicked: root.writeSetting(["constanceBrain", "codex"])
                   }
                   MiniChip {
+                    root: root
                     label: "Copilot"
                     tip: "She thinks with Copilot (the copilot CLI login)"
                     on: root.constanceBrain === "copilot"
@@ -3405,7 +2999,7 @@ Panel {
                   }
                   TapHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onPressedChanged: if (pressed) goalArea.forceActiveFocus() }
                 }
-                FolderPicker { width: parent.width; plainOthers: true }
+                FolderPicker { width: parent.width; plainOthers: true; root: root; folderBrowser: folderBrowser; nameAsker: nameAsker }
                 Row {
                   width: parent.width
                   spacing: Style.space(10)
@@ -3529,6 +3123,7 @@ Panel {
               }
               MiniChip {
                 id: lastGoalChip
+                root: root
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 label: root.constanceLastOpen ? "Hide" : "Show report"
@@ -3647,6 +3242,7 @@ Panel {
               }
               CopyChip {
                 id: lastReportCopy
+                root: root
                 anchors.right: parent.right
                 anchors.top: parent.top
                 tip: "Copy her report"
@@ -3871,6 +3467,7 @@ Panel {
                   spacing: Style.space(6)
                   MiniChip {
                     visible: !root.constanceActive && !root.constanceQueueHeld && root.constanceGoalQueue.goals.length > 0
+                    root: root
                     label: "Start next"
                     tint: root.green
                     tip: "Start the first queued goal now" + (root.constanceGoalQueue.paused ? " (the queue stopped for you)" : "")
@@ -3878,11 +3475,13 @@ Panel {
                   }
                   MiniChip {
                     visible: (root.constanceActive || root.constanceQueueHeld) && !root.constanceAddingGoal && root.constanceEditId === ""
+                    root: root
                     label: "+ Add a goal"
                     tip: root.constanceQueueHeld ? "Line up another goal, with its own folder; it waits until you resume the queue" : "Line up another goal, with its own folder; it starts when this one ends well"
                     onClicked: { root.constanceAddingGoal = true; goalArea.forceActiveFocus() }
                   }
                   MiniChip {
+                    root: root
                     label: root.constanceQueueHeld ? "Resume queue" : "Pause queue"
                     tint: root.constanceQueueHeld ? root.green : root.foreground
                     tip: root.constanceQueueHeld ? "Let queued goals start again" + (root.constanceActive ? " when this one ends" : "; the next one starts now")
@@ -3974,10 +3573,10 @@ Panel {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     spacing: Style.space(4)
-                    MiniChip { label: "↑"; tip: "Move up"; opacity: qRow.index > 0 ? 1 : 0.35; onClicked: if (qRow.index > 0) root.constanceGoals(["move", qRow.modelData.id, "up"]) }
-                    MiniChip { label: "↓"; tip: "Move down"; opacity: qRow.index < root.constanceGoalQueue.goals.length - 1 ? 1 : 0.35; onClicked: if (qRow.index < root.constanceGoalQueue.goals.length - 1) root.constanceGoals(["move", qRow.modelData.id, "down"]) }
-                    MiniChip { label: "Edit"; tip: "Change its text or folder in the goal box"; on: root.constanceEditId === qRow.modelData.id; onClicked: root.editQueuedGoal(qRow.modelData) }
-                    MiniChip { label: "✕"; tint: root.red; tip: "Remove it from the queue"; onClicked: { if (root.constanceEditId === qRow.modelData.id) root.cancelGoalEdit(); root.constanceGoals(["rm", qRow.modelData.id]) } }
+                    MiniChip { root: root; label: "↑"; tip: "Move up"; opacity: qRow.index > 0 ? 1 : 0.35; onClicked: if (qRow.index > 0) root.constanceGoals(["move", qRow.modelData.id, "up"]) }
+                    MiniChip { root: root; label: "↓"; tip: "Move down"; opacity: qRow.index < root.constanceGoalQueue.goals.length - 1 ? 1 : 0.35; onClicked: if (qRow.index < root.constanceGoalQueue.goals.length - 1) root.constanceGoals(["move", qRow.modelData.id, "down"]) }
+                    MiniChip { root: root; label: "Edit"; tip: "Change its text or folder in the goal box"; on: root.constanceEditId === qRow.modelData.id; onClicked: root.editQueuedGoal(qRow.modelData) }
+                    MiniChip { root: root; label: "✕"; tint: root.red; tip: "Remove it from the queue"; onClicked: { if (root.constanceEditId === qRow.modelData.id) root.cancelGoalEdit(); root.constanceGoals(["rm", qRow.modelData.id]) } }
                   }
                 }
               }
@@ -4089,6 +3688,7 @@ Panel {
                       // Give it to Opus: on every running card Opus doesn't already have; filled orange when stuck.
                       MiniChip {
                         visible: !!jobCard.modelData.canTakeOver && !root.constance.practice
+                        root: root
                         label: "Give it to Opus"
                         strong: jobCard.stuck
                         tint: jobCard.stuck ? root.orange : root.foreground
@@ -4146,6 +3746,7 @@ Panel {
                         }
                         CopyChip {
                           id: detailCopy
+                          root: root
                           anchors.right: parent.right
                           anchors.top: parent.top
                           anchors.topMargin: Style.space(6)
@@ -4330,6 +3931,7 @@ Panel {
               CopyChip {
                 id: copySummaryChip
                 visible: (root.constance.log || []).length > 0
+                root: root
                 anchors.right: copyAllChip.left
                 anchors.rightMargin: Style.space(8)
                 anchors.verticalCenter: parent.verticalCenter
@@ -4351,6 +3953,7 @@ Panel {
               CopyChip {
                 id: copyAllChip
                 visible: (root.constance.log || []).length > 0
+                root: root
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 label: "Copy all"
@@ -4421,6 +4024,7 @@ Panel {
                     }
                     MiniChip {
                       id: groupCopy
+                      root: root
                       anchors.right: parent.right
                       anchors.verticalCenter: parent.verticalCenter
                       label: "Copy all"
@@ -5473,8 +5077,8 @@ Panel {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Style.space(6)
         spacing: Style.space(4)
-        MiniChip { label: "Top"; tip: "Scroll to the top"; onClicked: flick.contentY = 0 }
-        MiniChip { label: "Bottom"; tip: "Scroll to the bottom"; onClicked: flick.contentY = Math.max(0, flick.contentHeight - flick.height) }
+        MiniChip { root: root; label: "Top"; tip: "Scroll to the top"; onClicked: flick.contentY = 0 }
+        MiniChip { root: root; label: "Bottom"; tip: "Scroll to the bottom"; onClicked: flick.contentY = Math.max(0, flick.contentHeight - flick.height) }
       }
     }
   }
