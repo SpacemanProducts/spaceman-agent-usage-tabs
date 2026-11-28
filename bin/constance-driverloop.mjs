@@ -346,7 +346,9 @@ export function afterGoal() {
   const { recordHistory, tellOwner, resolveDir, beginGoal, spawnWatcher } = hooks;
   const s = store.read(), g = s.goal;
   if (!g || ["running", "paused"].includes(g.status)) return false;
-  const improveTask = selfImproveTask(s, g);
+  // Practice runs write no self-improvement record: no fixes file, no
+  // productivity record, no pass prompt for the next goal.
+  const improveTask = practiceMode() ? "" : selfImproveTask(s, g);
   // Tidy-up (constance-tidyup.mjs): a goal whose only open checklist items are
   // tidy-up work (final tests, version bump, changelog, docs, the report)
   // doesn't end with them undone — they are queued as a follow-up goal in the
@@ -399,8 +401,9 @@ export function afterGoal() {
   try { ratioReportFor(g); } catch (e) { store.log({ kind: "note", text: `Ratio report not written: ${e.message}` }); }
   // The ended goal's productivity record (constance-productivity.build): pass
   // what this file has — the rest stays null and lands in missing[]. A failure
-  // is a note, never a throw: the goal queue must still advance.
-  try {
+  // is a note, never a throw: the goal queue must still advance. Practice runs
+  // write no record (selfImproveTask already skipped above).
+  if (!practiceMode()) try {
     const finishedAt = Number(g.finishedAt) || Date.now(), startedAt = Number(g.startedAt) || 0;
     saveProductivity(store.dir, buildProductivity({ goalId: g.id,
       jobs: s.jobs.filter((j) => j && j.goal === g.id),
