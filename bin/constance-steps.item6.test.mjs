@@ -42,19 +42,21 @@ assert.deepEqual(nextStep({ ...base, freeSlots: 5, readyTasks: 0, planning: [{ i
 // Omitted args default to no planning (the old behavior).
 assert.equal(nextStep({ ...base }).action, "wait");
 
-// A plan step that moved nothing still nudges, up to MAX_NUDGES, while jobs run.
+// A plan step that moved nothing while a worker is still going waits for it,
+// however many nudges are spent: the goal never ends with a job out.
 assert.equal(MAX_NUDGES, 3);
+const still = { ...base, freeSlots: 1, readyTasks: 0, planning: false, lastMark: "1/0/0/0", mark: "1/0/0/0" };
+for (let n = 0; n <= MAX_NUDGES; n++)
+  assert.deepEqual(nextStep({ ...still, nudges: n }), { action: "wait", why: "2 jobs in flight" }, `a running job, ${n} nudges: wait`);
+// With only queued or held jobs left she is nudged, up to MAX_NUDGES, then waits.
+const queued = [{ id: 8, status: "waiting" }, { id: 9, status: "held" }];
 for (let n = 0; n < MAX_NUDGES; n++)
-  assert.deepEqual(
-    nextStep({ ...base, freeSlots: 1, readyTasks: 0, planning: false, nudges: n, lastMark: "1/0/0/0", mark: "1/0/0/0" }),
-    { action: "plan", nudge: true },
-    `stalled plan ${n + 1} of ${MAX_NUDGES} still nudges`,
-  );
-assert.deepEqual(
-  nextStep({ ...base, freeSlots: 1, readyTasks: 0, planning: false, nudges: MAX_NUDGES, lastMark: "1/0/0/0", mark: "1/0/0/0" }),
-  { action: "done", why: "no progress after the nudges" },
-  "the nudge cap still ends a stalled goal",
-);
+  assert.deepEqual(nextStep({ ...still, inFlight: queued, nudges: n }), { action: "plan", nudge: true });
+assert.deepEqual(nextStep({ ...still, inFlight: queued, nudges: MAX_NUDGES }), { action: "wait", why: "2 jobs in flight" });
+// A review that reviewed nothing at the cap waits while jobs are out, and ends the goal only when none are.
+const done = [{ id: 1, finishedAt: 1 }];
+assert.equal(nextStep({ ...still, reviewable: done, nudges: MAX_NUDGES }).action, "wait");
+assert.deepEqual(nextStep({ ...still, inFlight: [], reviewable: done, nudges: MAX_NUDGES }), { action: "done", why: "no progress after the nudges" });
 // A wait is never a nudge, even at the cap.
 assert.deepEqual(
   nextStep({ ...base, freeSlots: 0, readyTasks: 0, planning: false, nudges: MAX_NUDGES, lastMark: "1/0/0/0", mark: "1/0/0/0" }),

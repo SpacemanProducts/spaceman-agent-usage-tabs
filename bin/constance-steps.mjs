@@ -49,10 +49,12 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
   if (!openItems.length && !inFlight.length && !reviewable.length) return stepsDone > 0 ? { action: "done", why: "nothing open" } : { action: "plan" };
   const stalled = stepsDone > 0 && lastMark !== null && mark !== null && lastMark === mark;
   const nudge = stalled ? { nudge: true } : {};
+  // The nudges are spent. That ends the goal only when no job is still out.
+  const spent = stalled && nudges >= MAX_NUDGES;
   if (reviewable.length) {
     const oldest = Math.min(...reviewable.map((j) => Number(j.finishedAt) || now));
-    if (!inFlight.length || reviewable.length >= batch || now - oldest >= waitMs) {
-      if (stalled && nudges >= MAX_NUDGES) return { action: "done", why: "no progress after the nudges" };
+    if (spent && !inFlight.length) return { action: "done", why: "no progress after the nudges" };
+    if (!spent && (!inFlight.length || reviewable.length >= batch || now - oldest >= waitMs)) {
       const ids = reviewable.slice().sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0) || a.id - b.id).slice(0, Math.max(batch * 2, 6)).map((j) => j.id);
       return { action: "review", jobs: ids, ...nudge };
     }
@@ -74,8 +76,11 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
     const covered = new Set();
     for (const j of [...inFlight, ...reviewable]) for (const n of parseItemArg(j.items)) covered.add(n);
     const unplanned = openItems.filter((i) => !covered.has(i.n));
-    if (shouldPlan({ freeSlots, readyTasks, openItems: unplanned, planning })) {
-      if (stalled && nudges >= MAX_NUDGES) return { action: "done", why: "no progress after the nudges" };
+    // A step that moved nothing while a worker is still going waits for it:
+    // planning again changes nothing, and holding an item back until other jobs
+    // land is not a stall. With only queued or held jobs left she is nudged.
+    const moving = inFlight.some((j) => j.status !== "held" && j.status !== "waiting");
+    if (!(stalled && (moving || spent)) && shouldPlan({ freeSlots, readyTasks, openItems: unplanned, planning })) {
       return { action: "plan", ...nudge };
     }
     return { action: "wait", why: `${inFlight.length} job${inFlight.length === 1 ? "" : "s"} in flight` };

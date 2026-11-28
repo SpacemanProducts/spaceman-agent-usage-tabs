@@ -83,6 +83,8 @@ if [[ "$tag" == "resume" ]]; then
   $C wait --timeout 120 > "${root}/wait-resume.json" 2>>"${root}/brain-resume.out"
   id=$(grep -o '"id": [0-9]*' "${root}/wait-resume.json" | head -1 | grep -o '[0-9]*')
   [ -n "$id" ] && $C review "$id" accept --note "verified after the reset" >> "${root}/brain-resume.out" 2>&1
+  # A merged job never ticks its item: she ticks it herself.
+  $C check 1 --note "looked"
   echo "Resumed report: the wall is over and job $id is reviewed."
   exit 0
 elif [[ "$tag" == "wall-first" ]]; then
@@ -109,6 +111,8 @@ elif [[ "$tag" == "hundred" ]]; then
   $C wait --timeout 120 > "${root}/wait-hundred.json" 2>>"${root}/brain-hundred.out"
   id=$(grep -o '"id": [0-9]*' "${root}/wait-hundred.json" | head -1 | grep -o '[0-9]*')
   [ -n "$id" ] && $C review "$id" accept --note "ok" >> "${root}/brain-hundred.out" 2>&1
+  # A merged job never ticks its item: she ticks it herself.
+  $C check 1 --note "looked"
   echo "Hundred report: done once the reading dropped."
   exit 0
 fi

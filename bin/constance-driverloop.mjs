@@ -671,6 +671,8 @@ export async function drive() {
     const resumed = resumedFrom(prevStep);
     if (prevStep && !prevStep.endedAt) store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome: "interrupted (a restart or a crash)" }); x.goal.handoff = m; } });
     let nudgeText = "";
+    // The nudge cap counts steps in a row: one that follows progress starts over.
+    if (!step.nudge && st.goal.nudges) store.update((x) => { if (x.goal) x.goal.nudges = 0; });
     if (step.nudge) {
       const n = (st.goal.nudges || 0) + 1;
       store.update((x) => { if (x.goal) x.goal.nudges = n; });
