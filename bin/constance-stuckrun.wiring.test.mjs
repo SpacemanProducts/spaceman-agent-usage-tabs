@@ -1,5 +1,5 @@
 // constance.mjs wiring check for constance-stuckrun.mjs: constance.mjs must
-// import checkStuck/takeOver/takeoverCmd/bindStuckRunDeps from the module,
+// import checkStuck/takeoverCmd/bindStuckRunDeps from the module,
 // call bindStuckRunDeps, and not define those functions itself. Reads the
 // source text only; needs no HOME or temp dirs.
 import assert from "node:assert/strict";
@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(here, "constance.mjs"), "utf8");
 
 assert.match(
   src,
-  /import\s*\{[^}]*checkStuck[^}]*takeOver[^}]*takeoverCmd[^}]*bindStuckRunDeps[^}]*\}\s*from\s*"\.\/constance-stuckrun\.mjs"/,
-  "constance.mjs must import checkStuck/takeOver/takeoverCmd/bindStuckRunDeps from ./constance-stuckrun.mjs",
+  /import\s*\{[^}]*checkStuck[^}]*takeoverCmd[^}]*bindStuckRunDeps[^}]*\}\s*from\s*"\.\/constance-stuckrun\.mjs"/,
+  "constance.mjs must import checkStuck/takeoverCmd/bindStuckRunDeps from ./constance-stuckrun.mjs",
 );
 
 assert.match(
