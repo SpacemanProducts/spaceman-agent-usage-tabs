@@ -517,358 +517,89 @@ Panel {
   // The header >_ button opens its own screen: the same folder picker as CS, then Start runs the default agent in a tiled
   // terminal there (bin/agent-here.sh, in the stock agent window class org.omarchy.agent). The bar's right-click and the
   // keyboard shortcut are Omarchy's own and still start it at once, with no picker.
-  property bool agentHereOpen: false
-  property var folderUsageRecords: []
-  property double folderUsageRefreshedAt: 0
-  property var folderPins: []
-  property var folderRestored: []
-  property var hiddenFolderTimes: ({})
-  property bool folderPreferencesReady: false
-  readonly property bool folderPreferenceBusy: folderPreferenceAction.running
-  property bool showHiddenFolders: false
-  property var folderPickerEntries: []
-  property var folderPickerByFolder: ({})
-  property var folderPickerGroups: ({})
-  property bool folderPickerReady: false
-  property bool folderPickerScanQueued: false
-  property string folderPickerScanKey: ""
-  function folderActivityByPath() {
-    var latest = ({})
-    var now = Date.now(), cutoff = now - 7 * 86400000
-    if (folderUsageRefreshedAt <= 0 || folderUsageRefreshedAt > now + 60000 || now - folderUsageRefreshedAt > 7 * 86400000) return latest
-    folderUsageRecords.forEach(function(record) {
-      if (!record || typeof record !== "object" || typeof record.folder !== "string") return
-      var at = Number(record.time)
-      if (!isFinite(at) || at < cutoff || at > now + 60000) return
-      latest[record.folder] = Math.max(Number(latest[record.folder]) || 0, at)
-    })
-    return latest
-  }
-  function folderPickerEntry(folder) { return folderPickerByFolder[folder] || null }
-  function folderIsPinned(folder) {
-    var entry = folderPickerEntry(folder)
-    return entry ? !!entry.pinned : folderPins.indexOf(folder) >= 0
-  }
-  function folderManualHidden(entry) {
-    return !!entry && isFinite(Number(entry.hiddenAt)) && Number(entry.activity || 0) <= Number(entry.hiddenAt)
-  }
-  function folderDefaultHidden(entry) {
-    if (!entry) return true
-    if (entry.keep) return false
-    if (entry.system) return !(entry.pinned || entry.picked || entry.restored)
-    return !(entry.pinned || entry.picked || entry.project || entry.restored)
-  }
-  function folderEntryVisible(entry) { return !!entry && !folderManualHidden(entry) && !folderDefaultHidden(entry) }
-  function folderCandidates() {
-    var folders = squadRepos.slice()
-    function add(folder) {
-      if (typeof folder === "string" && folder.charAt(0) === "/" && folders.indexOf(folder) < 0) folders.push(folder)
-    }
-    Object.keys(folderActivityByPath()).forEach(add)
-    folderUsageRecords.forEach(function(record) { if (record && typeof record === "object") add(record.folder) })
-    folderPins.forEach(add)
-    root.folderRestored.forEach(add)
-    Object.keys(hiddenFolderTimes).forEach(add)
-    return folders
-  }
-  function refreshFolderPickerScan(force) {
-    var candidates = folderCandidates()
-    var key = candidates.join("\n")
-    if (folderPickerScan.running) {
-      if (force || key !== folderPickerScanKey) folderPickerScanQueued = true
-      return
-    }
-    if (!force && folderPickerReady && key === folderPickerScanKey) return
-    folderPickerScanKey = key
-    folderPickerScan.command = ["python3", pluginDir + "/bin/folder-picker.py", "scan", "--keep", root.pluginDir, "--keep", root.home].concat(candidates)
-    folderPickerScan.running = true
-  }
-  function ensureVisibleStartFolder() {
-    if (!agentHereOpen || squadNewName !== "" || squadRepo === home) return
-    if (squadRepo !== "" && (squadRepos.indexOf(squadRepo) >= 0 || folderPickerByFolder[squadRepo])) return
-    var folders = startFolderRepos()
-    squadRepo = folders.length ? folders[0] : home
-  }
-  function startFolderRepos() {
-    if (!folderPickerReady) return []
-    var ranked = []
-    folderPickerEntries.forEach(function(entry, index) {
-      if (entry.folder === root.home) return
-      if (folderEntryVisible(entry)) ranked.push({ entry: entry, index: index })
-    })
-    ranked.sort(function(a, b) {
-      var aPinned = !!a.entry.pinned, bPinned = !!b.entry.pinned
-      if (aPinned !== bPinned) return aPinned ? -1 : 1
-      var recent = Number(b.entry.activity || 0) - Number(a.entry.activity || 0)
-      return recent || a.index - b.index || a.entry.folder.localeCompare(b.entry.folder)
-    })
-    return ranked.map(function(item) { return item.entry.folder })
-  }
-  function hiddenFolderRepos() {
-    if (!folderPickerReady) return []
-    var ranked = []
-    folderPickerEntries.forEach(function(entry, index) {
-      if (entry.folder === root.home) return
-      if (!folderEntryVisible(entry)) ranked.push({ entry: entry, index: index })
-    })
-    ranked.sort(function(a, b) {
-      var recent = Number(b.entry.activity || 0) - Number(a.entry.activity || 0)
-      return recent || a.index - b.index || a.entry.folder.localeCompare(b.entry.folder)
-    })
-    return ranked.map(function(item) { return item.entry.folder })
-  }
-  function runFolderPreferenceAction(args) {
-    if (!folderPreferencesReady || folderPreferenceAction.running) return
-    folderPreferenceAction.command = ["python3", pluginDir + "/bin/folder-preferences.py"].concat(args)
-    folderPreferenceAction.running = true
-  }
-  function toggleFolderPin(folder) {
-    runFolderPreferenceAction([folderIsPinned(folder) ? "unpin" : "pin", folder])
-  }
-  function hideFolder(folder) {
-    var entry = folderPickerEntry(folder)
-    var activity = entry ? Number(entry.activity || 0) : Number(folderActivityByPath()[folder]) || 0
-    runFolderPreferenceAction(["hide", folder, String(activity)])
-  }
-  function restoreFolder(folder) {
-    runFolderPreferenceAction(["restore", folder])
-  }
-  function folderUsageEntries(folder) {
-    if (folderUsageRefreshedAt <= 0 || folderUsageRefreshedAt > Date.now() + 60000 || Date.now() - folderUsageRefreshedAt > 7 * 86400000) return []
-    var totals = ({})
-    folderUsageRecords.forEach(function(record) {
-      if (!record || typeof record !== "object") return
-      var group = root.folderPickerGroups[record.folder]
-      if ((group === undefined ? record.folder : group) !== folder) return
-      var id = String(record.agent || "")
-      var amount = Number(record.amount), unit = id === "copilot" ? "AIC" : "tokens"
-      if (!rawAgents.some(function(a) { return a.id === id }) || !isFinite(amount) || amount <= 0 || record.unit !== unit) return
-      if (!totals[id]) totals[id] = { amount: 0, unit: unit }
-      totals[id].amount += amount
-    })
-    var order = rawAgents.map(function(a) { return a.id })
-    var ids = Object.keys(totals)
-    var first = barAgent ? barAgent.id : ""
-    ids.sort(function(a, b) {
-      if (a === b) return 0
-      if (a === first) return -1
-      if (b === first) return 1
-      if (a === "copilot") return -1
-      if (b === "copilot") return 1
-      var ai = order.indexOf(a), bi = order.indexOf(b)
-      return (ai < 0 ? order.length : ai) - (bi < 0 ? order.length : bi) || a.localeCompare(b)
-    })
-    return ids.map(function(id) {
-      var amount = totals[id].amount, unit = totals[id].unit
-      var name = id
-      for (var i = 0; i < rawAgents.length; i++) if (rawAgents[i].id === id) { name = rawAgents[i].name || id; break }
-      var shortNames = { claude: "Claude", codex: "Codex", copilot: "Copilot", grok: "Grok", devin: "Devin", opencode: "OpenCode" }
-      if (shortNames[id]) name = shortNames[id]
-      var value
-      if (unit === "AIC") value = (amount < 10 ? amount.toFixed(2) : amount.toFixed(1)).replace(/\.?0+$/, "")
-      else if (amount >= 1000000) value = (amount / 1000000).toFixed(1).replace(/\.0$/, "") + "M"
-      else if (amount >= 1000) value = (amount / 1000).toFixed(1).replace(/\.0$/, "") + "k"
-      else value = String(Math.round(amount))
-      return { id: id, text: name + " " + value + (unit === "AIC" ? " AIC" : "") }
-    })
-  }
-  function refreshFolderUsage() {
-    if (!folderUsageRefresh.running) folderUsageRefresh.running = true
-    if (!folderPreferencesRead.running) folderPreferencesRead.running = true
-    refreshFolderPickerScan(true)
-  }
-  function toggleAgentHere() {
-    agentHereOpen = !agentHereOpen
-    if (agentHereOpen) {
-      squadOpen = false; addOpen = false; settingsOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false
-      squadRepo = ""; squadNewName = ""
-      if (!repoLister.running) repoLister.running = true
-      if (!zenityCheck.running) zenityCheck.running = true
-      refreshFolderUsage()
-    }
-  }
-  readonly property bool agentHereReady: squadRepo !== "" || squadNewName !== "" || agentHereOpen
-  function agentHereCommand() {
-    var env = squadNewName !== "" ? "AGENT_NEW=" + squadNewName : "AGENT_DIR=" + (squadRepo !== "" ? squadRepo : root.home)
-    return ["omarchy-launch-tui", "--app-id=org.omarchy.agent", "env", env, "bash", pluginDir + "/bin/agent-here.sh"]
-  }
-  // Start runs the launcher through bin/launch-wait.sh, which confirms a window of the agent app-id really appeared (on any
-  // workspace). The panel closes only then; if it fails, the reason shows in the panel instead of nothing happening.
-  property string agentHereError: ""
-  property bool agentHereStarting: false
-  function launchAgentHere() {
-    if (!agentHereReady || agentLauncher.running) return
-    agentHereError = ""
-    agentHereStarting = true
-    agentLauncher.command = ["bash", pluginDir + "/bin/launch-wait.sh", "org.omarchy.agent", "12"].concat(agentHereCommand())
-    agentLauncher.running = true
-  }
-  Process {
-    id: agentLauncher
-    running: false
-    stderr: StdioCollector { id: agentLauncherErr }
-    onExited: function(code) {
-      root.agentHereStarting = false
-      if (code === 0) root.close()
-      else root.agentHereError = String(agentLauncherErr.text).trim() || ("The terminal didn't open (exit " + code + ").")
-    }
+  // The header >_ button's folder/name picker logic lives in PanelPickersLogic.qml
+  // (split out of this file): the agentHere and squad picker state and functions,
+  // the folder-usage FileView, and the Processes behind agentLauncher, repoLister,
+  // the folder-* readers/writers, zenityCheck and the two zenity dialogs
+  // (Process { id: folderBrowser } and Process { id: nameAsker } — re-exposed
+  // through the aliases below). `root` is this panel; every name the block owned
+  // is re-declared here so the rest of the panel keeps working unchanged.
+  PanelPickersLogic {
+    id: pickersLogic
+    root: root
   }
 
-  // Squad: pick an installed agent, then Claude Squad (`cs -p <agent>`) opens in a terminal in a git repo
-  // folder (bin/squad.sh finds it). If cs isn't installed the picker says how to get it instead.
-  property bool squadOpen: false
-  property string squadHasCs: "unknown"
-  // The folder step: recent repos, a repo picked with Browse, or a new project named in a small dialog.
-  property var squadRepos: []
-  property string squadRepo: ""
-  property string squadNewName: ""
-  property bool squadZenity: false
-  Process {
-    id: repoLister
-    command: ["bash", pluginDir + "/bin/squad.sh", "--repos"]
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var list = String(text).split("\n").filter(function(l) { return l.trim() !== "" })
-        root.squadRepos = list
-        if (root.squadRepo === "" && root.squadNewName === "" && list.length > 0) root.squadRepo = list[0]   // the last one used
-        root.refreshFolderPickerScan(true)
-        root.ensureVisibleStartFolder()
-      }
+  // repoLister and zenityCheck aren't aliased by PanelPickersLogic.qml, so from
+  // here they're found through its data list by their command — the only handle
+  // on them from outside that file.
+  function pickersProcess(fragment) {
+    var d = pickersLogic ? pickersLogic.data : []
+    for (var i = 0; i < d.length; i++) {
+      var o = d[i]
+      var cmd = o && o.command ? (o.command.join ? o.command.join(" ") : String(o.command)) : ""
+      if (cmd.indexOf(fragment) >= 0) return o
     }
+    return null
   }
-  Process {
-    id: folderUsageRefresh
-    command: ["python3", pluginDir + "/bin/folder-usage.py"]
-    stderr: StdioCollector { id: folderUsageRefreshErr }
-    onExited: function(code) {
-      if (code !== 0) console.warn("usage-tabs: folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim())
-    }
+  // What toggleSquad/toggleConstance used to do with the repoLister and
+  // zenityCheck ids: make sure the repo list and the zenity check have run.
+  // Looked up fresh each call — a cached binding could read data before the
+  // Processes exist.
+  function ensurePickerProcesses() {
+    var rl = pickersProcess("bin/squad.sh"), zc = pickersProcess("command -v zenity")
+    if (rl && !rl.running) rl.running = true
+    if (zc && !zc.running) zc.running = true
   }
-  Process {
-    id: folderPreferencesRead
-    command: ["python3", pluginDir + "/bin/folder-preferences.py", "list"]
-    stdout: StdioCollector { id: folderPreferencesOutput }
-    stderr: StdioCollector { id: folderPreferencesReadErr }
-    onExited: function(code) {
-      if (code !== 0) {
-        root.folderPreferencesReady = false
-        console.warn("usage-tabs: folder preferences couldn't be read: " + String(folderPreferencesReadErr.text).trim())
-        return
-      }
-      try {
-        var data = JSON.parse(String(folderPreferencesOutput.text || ""))
-        if (!data || !Array.isArray(data.pinned) || !data.hidden || typeof data.hidden !== "object" || Array.isArray(data.hidden))
-          throw new Error("invalid preferences")
-        if (data.pinned.some(function(folder) { return typeof folder !== "string" || folder.charAt(0) !== "/" }))
-          throw new Error("invalid pinned folder path")
-        var hidden = ({})
-        Object.keys(data.hidden).forEach(function(folder) {
-          var at = Number(data.hidden[folder])
-          if (folder.charAt(0) !== "/" || !isFinite(at) || at < 0) throw new Error("invalid hidden folder")
-          hidden[folder] = at
-        })
-        var restored = []
-        if (data.restored !== undefined) {
-          if (!Array.isArray(data.restored)) throw new Error("invalid restored folders")
-          data.restored.forEach(function(folder) {
-            if (typeof folder !== "string" || folder.charAt(0) !== "/") throw new Error("invalid restored folder path")
-            if (restored.indexOf(folder) < 0) restored.push(folder)
-          })
-        }
-        root.folderPins = data.pinned
-        root.folderRestored = restored
-        root.hiddenFolderTimes = hidden
-        root.folderPreferencesReady = true
-        root.refreshFolderPickerScan(true)
-        root.ensureVisibleStartFolder()
-      } catch (e) {
-        root.folderPreferencesReady = false
-        console.warn("usage-tabs: folder preferences couldn't be parsed: " + String(e))
-      }
-    }
-  }
-  Process {
-    id: folderPreferenceAction
-    command: []
-    running: false
-    stderr: StdioCollector { id: folderPreferenceActionErr }
-    onExited: function(code) {
-      if (code !== 0) console.warn("usage-tabs: folder preference update failed: " + String(folderPreferenceActionErr.text).trim())
-      else if (!folderPreferencesRead.running) folderPreferencesRead.running = true
-    }
-  }
-  Process {
-    id: folderPickerScan
-    command: []
-    running: false
-    stdout: StdioCollector { id: folderPickerScanOut }
-    stderr: StdioCollector { id: folderPickerScanErr }
-    onExited: function(code) {
-      root.folderPickerScanQueued = false
-      if (code !== 0) {
-        console.warn("usage-tabs: folder picker scan failed: " + String(folderPickerScanErr.text).trim())
-      } else {
-        try {
-          var data = JSON.parse(String(folderPickerScanOut.text || ""))
-          if (!data || !Array.isArray(data.folders)) throw new Error("invalid folder picker scan")
-          var entries = [], byFolder = ({}), groups = ({})
-          data.folders.forEach(function(entry) {
-            if (!entry || typeof entry.folder !== "string" || entry.folder.charAt(0) !== "/") return
-            entries.push(entry)
-            byFolder[entry.folder] = entry
-            groups[entry.folder] = entry.folder
-            ;(entry.sources || []).forEach(function(source) { if (typeof source === "string") groups[source] = entry.folder })
-          })
-          root.folderPickerEntries = entries
-          root.folderPickerByFolder = byFolder
-          root.folderPickerGroups = groups
-          root.folderPickerReady = true
-          root.ensureVisibleStartFolder()
-        } catch (e) {
-          root.folderPickerReady = false
-          console.warn("usage-tabs: folder picker scan couldn't be parsed: " + String(e))
-        }
-      }
-      if (root.folderPickerScanQueued) root.refreshFolderPickerScan(true)
-    }
-  }
-  FileView {
-    path: (Quickshell.env("XDG_STATE_HOME") || root.home + "/.local/state") + "/omarchy/agent-usage-tabs/folder-usage.json"
-    watchChanges: true
-    printErrors: false
-    onFileChanged: reload()
-    onLoaded: {
-      try {
-        var data = JSON.parse(String(text() || ""))
-        root.folderUsageRecords = Array.isArray(data.records) ? data.records : []
-        root.folderUsageRefreshedAt = Number(data.refreshedAt) || 0
-        root.refreshFolderPickerScan(true)
-        root.ensureVisibleStartFolder()
-      } catch (e) {
-        root.folderUsageRecords = []
-        root.folderUsageRefreshedAt = 0
-        root.refreshFolderPickerScan(true)
-        root.ensureVisibleStartFolder()
-      }
-    }
-    onLoadFailed: { root.folderUsageRecords = []; root.folderUsageRefreshedAt = 0; root.refreshFolderPickerScan(true) }
-  }
-  Process { id: zenityCheck; command: ["bash", "-c", "command -v zenity >/dev/null"]; onExited: function(code) { root.squadZenity = code === 0 } }
-  Process {
-    id: folderBrowser
-    command: ["zenity", "--file-selection", "--directory", "--title=Choose a folder", "--filename=" + root.home + "/Projects/"]
-    // A folder picked here joins the list (selected, with its check mark), so the pick is visible and Start/Run are ready.
-    stdout: StdioCollector { onStreamFinished: { var p = String(text).trim(); if (p !== "") {
-      if (root.squadRepos.indexOf(p) < 0) root.squadRepos = [p].concat(root.squadRepos)
-      root.squadRepo = p; root.squadNewName = ""
-      root.refreshFolderPickerScan(true)
-      root.ensureVisibleStartFolder() } } }
-  }
-  Process {
-    id: nameAsker
-    command: ["zenity", "--entry", "--title=New project", "--text=Name for the new project (made in ~/Projects with git set up):"]
-    stdout: StdioCollector { onStreamFinished: { var n = String(text).trim(); if (n !== "" && n.indexOf("/") < 0 && n.charAt(0) !== ".") { root.squadNewName = n; root.squadRepo = "" } } }
-  }
+
+  // --- the block's state, re-exposed so root.X keeps working ---------------
+  property alias agentHereOpen: pickersLogic.agentHereOpen
+  property alias folderUsageRecords: pickersLogic.folderUsageRecords
+  property alias folderUsageRefreshedAt: pickersLogic.folderUsageRefreshedAt
+  property alias folderPins: pickersLogic.folderPins
+  property alias folderRestored: pickersLogic.folderRestored
+  property alias hiddenFolderTimes: pickersLogic.hiddenFolderTimes
+  property alias folderPreferencesReady: pickersLogic.folderPreferencesReady
+  readonly property bool folderPreferenceBusy: pickersLogic.folderPreferenceBusy
+  property alias showHiddenFolders: pickersLogic.showHiddenFolders
+  property alias folderPickerEntries: pickersLogic.folderPickerEntries
+  property alias folderPickerByFolder: pickersLogic.folderPickerByFolder
+  property alias folderPickerGroups: pickersLogic.folderPickerGroups
+  property alias folderPickerReady: pickersLogic.folderPickerReady
+  property alias folderPickerScanQueued: pickersLogic.folderPickerScanQueued
+  property alias folderPickerScanKey: pickersLogic.folderPickerScanKey
+  readonly property bool agentHereReady: pickersLogic.agentHereReady
+  property alias agentHereError: pickersLogic.agentHereError
+  property alias agentHereStarting: pickersLogic.agentHereStarting
+  property alias squadOpen: pickersLogic.squadOpen
+  property alias squadHasCs: pickersLogic.squadHasCs
+  property alias squadRepos: pickersLogic.squadRepos
+  property alias squadRepo: pickersLogic.squadRepo
+  property alias squadNewName: pickersLogic.squadNewName
+  property alias squadZenity: pickersLogic.squadZenity
+  property alias folderBrowser: pickersLogic.folderBrowser
+  property alias nameAsker: pickersLogic.nameAsker
+
+  // --- the block's functions ------------------------------------------------
+  function folderActivityByPath() { return pickersLogic.folderActivityByPath() }
+  function folderPickerEntry(folder) { return pickersLogic.folderPickerEntry(folder) }
+  function folderIsPinned(folder) { return pickersLogic.folderIsPinned(folder) }
+  function folderManualHidden(entry) { return pickersLogic.folderManualHidden(entry) }
+  function folderDefaultHidden(entry) { return pickersLogic.folderDefaultHidden(entry) }
+  function folderEntryVisible(entry) { return pickersLogic.folderEntryVisible(entry) }
+  function folderCandidates() { return pickersLogic.folderCandidates() }
+  function refreshFolderPickerScan(force) { pickersLogic.refreshFolderPickerScan(force) }
+  function ensureVisibleStartFolder() { pickersLogic.ensureVisibleStartFolder() }
+  function startFolderRepos() { return pickersLogic.startFolderRepos() }
+  function hiddenFolderRepos() { return pickersLogic.hiddenFolderRepos() }
+  function runFolderPreferenceAction(args) { pickersLogic.runFolderPreferenceAction(args) }
+  function toggleFolderPin(folder) { pickersLogic.toggleFolderPin(folder) }
+  function hideFolder(folder) { pickersLogic.hideFolder(folder) }
+  function restoreFolder(folder) { pickersLogic.restoreFolder(folder) }
+  function folderUsageEntries(folder) { return pickersLogic.folderUsageEntries(folder) }
+  function refreshFolderUsage() { pickersLogic.refreshFolderUsage() }
+  function toggleAgentHere() { pickersLogic.toggleAgentHere() }
+  function agentHereCommand() { return pickersLogic.agentHereCommand() }
+  function launchAgentHere() { pickersLogic.launchAgentHere() }
   // Same rule as Start: the panel closes only after the Claude Squad window really opened, else it shows why.
   property string squadError: ""
   property bool squadStarting: false
@@ -901,8 +632,7 @@ Panel {
     if (squadOpen) { addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
     if (squadOpen) {
       squadRepo = ""; squadNewName = ""
-      if (!repoLister.running) repoLister.running = true
-      if (!zenityCheck.running) zenityCheck.running = true
+      ensurePickerProcesses()
       var first = {}
       if (agent && agent.cli) first[agent.id] = true
       squadPicked = first
@@ -1066,8 +796,7 @@ Panel {
       squadOpen = false; addOpen = false; settingsOpen = false; agentHereOpen = false; welcomeOpen = false; weeklyOpen = false
       constanceError = ""
       constanceLastOpen = false
-      if (!repoLister.running) repoLister.running = true
-      if (!zenityCheck.running) zenityCheck.running = true
+      ensurePickerProcesses()
       refreshConstance()
     }
   }
