@@ -11,7 +11,12 @@ import { spawnSync } from "node:child_process";
 import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
 
 const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
-const root = fs.mkdtempSync(path.join(os.homedir(), ".constance-goalclaim-"));
+let root = "";
+for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
+  if (!path.isAbsolute(base)) continue;
+  try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-goalclaim-")); break; } catch {}
+}
+if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-goalclaim-"));
 try {
   const env = { ...process.env, ...GIT_ENV, XDG_STATE_HOME: path.join(root, "xdg-state") };
   const shared = path.join(root, "constance-shared");
