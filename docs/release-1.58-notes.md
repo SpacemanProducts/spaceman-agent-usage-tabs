@@ -41,8 +41,9 @@ constance.mjs unless noted)
   slots.jsonl.
 - bin/constance-selfimprove.mjs — free Devin names top-3 fixes near goal end;
   feeds next goal's planning.
-- bin/constance-overview.mjs — per-instance dashboard row data; panel wiring
-  pending.
+- bin/constance-overview.mjs — per-instance dashboard row data; wired via
+  bin/constance-statusview.mjs (overviewView in status) and Panel.qml's
+  InstanceOverview (panel/constance/InstanceOverview.qml).
 - bin/constance-productivity.mjs — per-goal productivity-<id>.json with
   honest nulls.
 - bin/constance-devinmetric.mjs — Devin-slot fullness metric and idle
@@ -60,8 +61,9 @@ constance.mjs unless noted)
   sessionSpentPct.
 - bin/constance-stuck.mjs — low-noise stuck detection (limits, idle
   signature, check gaps).
-- bin/constance-queue.mjs — scanTasks() ready/waiting split with per-age
-  reasons.
+- bin/constance-queue.mjs — scanTasks() ready/waiting split, tasks scanned
+  oldest-first and each waiting task carries a waitReason for busy files or
+  free-slot reasons.
 - bin/settings-set.mjs — applyMaxCopies() signature extended.
 - Panel.qml — KeyboardPanel `yielding` while folderBrowser/nameAsker run
   (wired).
