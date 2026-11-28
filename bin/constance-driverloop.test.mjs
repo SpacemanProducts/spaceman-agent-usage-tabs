@@ -155,6 +155,16 @@ try {
   // real process whose cmdline names the brain's cli ("grok").
   const brain = spawn(process.execPath, ["-e", "setTimeout(()=>{},60000)", "grok"], { stdio: "ignore" });
   try {
+    // alive() reads /proc/<pid>/cmdline, which stays empty until the child
+    // finishes exec — poll for it before decideStep looks at brainPid.
+    const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      let cmd = "";
+      try { cmd = fs.readFileSync(`/proc/${brain.pid}/cmdline`, "utf8"); } catch {}
+      if (cmd.includes("grok")) break;
+      nap(20);
+    }
     assert.notEqual(dl.decideStep({ goal: { ...gS, brainId: "grok", brainPid: brain.pid }, jobs: [copyJob(1)] }).action, "plan");
   } finally { try { brain.kill(); } catch {} }
   // A goal with no project dir keeps the old rule: jobs in flight mean wait.
