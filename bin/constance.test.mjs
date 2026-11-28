@@ -548,8 +548,9 @@ echo "Report: done."
   try { fs.rmSync(path.join(root, "notified.txt")); } catch {}
   fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 p="\${@: -1}"; C="node ${CLI}"
-# A goal's first planning step (not a nudge) records the goal its handoff names.
-[[ "$p" != *"goal is not finished"* ]] && grep -m1 '^# Handoff: ' <<<"$p" >> "${root}/retry-goals.txt"
+# A goal's first planning step (not a nudge, not a later review step — the spare
+# goal can run extra steps when its backlog job lands late) records the goal.
+[[ "$p" == "Step: plan."* && "$p" != *"goal is not finished"* ]] && grep -m1 '^# Handoff: ' <<<"$p" >> "${root}/retry-goals.txt"
 # Keep the ready queue at REFILL_LOW pending tasks (pinned to copilot, which is
 # never available, so none ever launches): with fast sweeps the backlog refill
 # would otherwise queue the backlog items this goal adds and hand them to a
@@ -613,7 +614,7 @@ echo "Report: done."
   assert.ok(await until(() => fs.existsSync(path.join(root, "notified.txt")) && /morning report/.test(fs.readFileSync(path.join(root, "notified.txt"), "utf8")), 10000), "the morning report went out after the backlog goal");
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(fs.readFileSync(path.join(root, "retry-goals.txt"), "utf8").trim().split("\n").filter((l) => /Use it or lose it/.test(l)).length, 1, "only one backlog goal for that window");
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceAutoLand: false }));
   writeData();
 }
 // "Never stop to ask": an exit-0 step that leaves open checklist items and moved
