@@ -200,10 +200,33 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     if (exists(p)) a.push("--ro-bind", p, p);
   }
   const rw = [...profile(agent).rw.map((r) => path.join(home, r)), ...extra.map((p) => path.resolve(p))];
+  // A profile `ro` path that does not exist yet can't be bound, and without a
+  // mask the agent could create it inside a writable bind — persisting a file
+  // the profile meant to keep read-only (or unwritable). For each missing `ro`
+  // path, find its deepest existing ancestor; when that sits inside a writable
+  // bind, cover it with a tmpfs and bind each existing child back, so new
+  // paths land on throwaway tmpfs while existing files stay usable. Sorted by
+  // path length so an ancestor is masked before any descendant of it. This
+  // creates nothing on the host: the tmpfs exists only inside the sandbox.
+  // The walk runs BEFORE the rw loop mkdirs missing profile dirs: a dir that
+  // is only being created for a first login is empty — nothing to protect —
+  // and masking it would keep the agent from writing anything there at all.
+  const masks = new Set();
+  for (const rel of profile(agent).ro || []) {
+    const target = path.join(home, rel);
+    if (exists(target)) continue;
+    let e = target;
+    while (!exists(e) && path.dirname(e) !== e) e = path.dirname(e);
+    if (exists(e) && fs.statSync(e).isDirectory() && rw.some((p) => under(e, p))) masks.add(e);
+  }
   for (const p of rw) {
     // The agent's own folders are made if missing, so a first login can land.
     if (!exists(p) && under(p, home)) fs.mkdirSync(p, { recursive: true });
     if (exists(p)) a.push("--bind", p, p);
+  }
+  for (const d of [...masks].sort((x, y) => x.length - y.length)) {
+    a.push("--tmpfs", d);
+    for (const c of fs.readdirSync(d)) a.push("--bind", path.join(d, c), path.join(d, c));
   }
   for (const rel of profile(agent).files || []) {
     const p = path.join(home, rel);
