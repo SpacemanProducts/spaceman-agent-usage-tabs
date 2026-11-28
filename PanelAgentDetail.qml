@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Ui
+import "panel/widgets"
 
 // Agent detail section, split out of Panel.qml unchanged: the data notices, fix
 // tile, LIMITS / ACCOUNTS / Resets / MODELS / tokens-by-day / 30-day history.
