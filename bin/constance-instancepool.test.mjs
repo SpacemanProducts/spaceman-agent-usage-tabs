@@ -1,7 +1,7 @@
 // Combined test for the Constance instance layer: bin/constance-instances.mjs
 // (shared job-id counter across child processes, per-instance state/branch/
-// worktree names, one-live-instance repo claims) and bin/constance-pool.mjs
-// (the 10-slot Devin pool shared by instances A, B and C). Everything lives
+// worktree names, one-live-instance repo claims) plus the live copy-slot
+// counting in bin/constance-handouts.mjs. Everything lives
 // in mktemp dirs with a fake HOME; git repos are real
 // temporary ones. Run: node bin/constance-instancepool.test.mjs
 import assert from "node:assert/strict";
@@ -10,7 +10,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { INSTANCES, stateDir, sharedDir, nextJobId, branchFor, worktreeFor, repoKey, claimRepo, releaseRepo } from "./constance-instances.mjs";
-import { MAX_COPIES, POOL_FILE } from "./constance-pool.mjs";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "constance-instancepool-"));
 const fakeHome = path.join(tmpRoot, "home");
@@ -19,7 +18,6 @@ const realHome = process.env.HOME;
 process.env.HOME = fakeHome;
 
 const INST_URL = new URL("./constance-instances.mjs", import.meta.url).href;
-const POOL_URL = new URL("./constance-pool.mjs", import.meta.url).href;
 const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 
 // Spawn one module child per env in `envs` running `src`; resolves with
@@ -137,37 +135,19 @@ try {
     again.release();
   }
 
-  // ---- the pool never hands out more than MAX_COPIES slots across A/B/C ----
+  // ---- copy-slot counting (the live replacement for the old pool): a live
+  // copy holds its number across instances, claimCopy skips it and stops at
+  // the cap ----
   {
-    const shared = path.join(tmpRoot, "pool-shared");
-    fs.mkdirSync(shared, { recursive: true });
-    const PER_INSTANCE = 15;
-    const src = `import { acquire } from ${JSON.stringify(POOL_URL)};
-      const dir = process.env.POOL_DIR, inst = process.env.INST;
-      let ok = 0, full = 0;
-      for (let i = 0; i < ${PER_INSTANCE}; i++) {
-        const r = acquire(dir, { instance: inst, jobId: inst + "-" + i, pid: process.pid });
-        if (r.ok) ok++; else full++;
-      }
-      console.log(inst + " " + ok + " " + full);
-      setInterval(() => {}, 1000);`;
-    const { lines, children } = await spawnLines(src,
-      ["A", "B", "C"].map((inst) => ({ POOL_DIR: shared, INST: inst })));
-    for (const c of children) c.kill();
-    let okTotal = 0, fullTotal = 0;
-    for (const line of lines) {
-      const [inst, ok, full] = line.split(/\s+/);
-      assert.ok(["A", "B", "C"].includes(inst), `unexpected instance ${inst}`);
-      okTotal += Number(ok);
-      fullTotal += Number(full);
-    }
-    assert.equal(okTotal, MAX_COPIES, `pool handed out exactly ${MAX_COPIES} slots, got ${okTotal}`);
-    assert.equal(okTotal + fullTotal, 3 * PER_INSTANCE);
-    assert.equal(fullTotal, 3 * PER_INSTANCE - MAX_COPIES, "every acquire past the cap was refused");
-    const slots = JSON.parse(fs.readFileSync(path.join(shared, POOL_FILE), "utf8")).slots;
-    assert.equal(Object.keys(slots).length, MAX_COPIES, "pool file never exceeds the cap");
-    const held = new Set(Object.values(slots).map((s) => s.instance));
-    assert.ok([...held].every((i) => ["A", "B", "C"].includes(i)), "slots belong to real instances");
+    const H = await import("./constance-handouts.mjs");
+    const D = "/p", agent = "devin";
+    const free = { jobs: [] };
+    assert.equal(H.claimCopy(free, agent, D, 10), 1);
+    const used = { jobs: [{ agent, dir: D, copy: 1, status: "running", startedAt: Date.now() }] };
+    assert.equal(H.copySlotsEverywhere(used, agent, D).length, 1, "copySlotsEverywhere sees the live copy");
+    assert.equal(H.claimCopy(used, agent, D, 10), 2, "a held copy number is skipped");
+    assert.equal(H.claimCopy(used, agent, D, 10, 7), 7, "a free preferred number is taken");
+    assert.equal(H.claimCopy(used, agent, D, 1), 0, "at the cap nothing is free");
   }
 } finally {
   process.env.HOME = realHome;
