@@ -10,34 +10,35 @@ file, what it does, wired status.
 - bin/constance-statusview.mjs — status/board payload, token keeping,
   leverage/ratio samplers; wired into constance.mjs.
 - bin/constance-driverloop.mjs — drive loop, heartbeat, nextStep, afterGoal;
-  not wired yet.
+  wired into constance.mjs (drive/bindDriverDeps).
 - bin/constance-handouts.mjs — handOut()/launchJob() and ready-queue slots;
-  not wired yet.
-- bin/constance-stuckrun.mjs — stuck check + "Give it to Opus" handoff; not
-  wired yet.
-- bin/constance-commands.mjs — CLI command dispatch (job 403); landed on
-  constance-next, wiring pending.
+  wired into constance.mjs.
+- bin/constance-stuckrun.mjs — stuck check + "Give it to Opus" handoff; wired
+  into constance.mjs (checkStuck/bindStuckRunDeps).
+- bin/constance-commands.mjs — CLI command dispatch (job 403); wired into
+  constance.mjs (dispatch).
 
 ## New standalone modules (pure logic, test-covered; not yet called by
 constance.mjs unless noted)
 
 - bin/constance-autoland.mjs — auto-land decision when a copy's own checks
-  pass; runner-injected.
+  pass; pure decision/plan, runner-injected. Wired: constance-autolandrun.mjs
+  runLanding() is called by constance-landing.mjs, and its runFullSuiteDue() is
+  called by constance.mjs.
 - bin/constance-affected.mjs — maps changed files to the tests they can
   affect.
-- bin/constance-culprit.mjs — bisects landings to name the merge that first
-  broke failing tests.
 - bin/constance-firstreview.mjs — cheap read-only first review; riskOf()
   flags plumbing diffs.
-- bin/constance-instances.mjs — Constance instances A/B/C, separate state
-  dirs.
-- bin/constance-pool.mjs — shared Devin-session pool (default max 10).
+- bin/constance-instances.mjs — Constance instances A/B/C: separate state
+  dirs, one shared job-id counter, one repo claim per live instance. Wired
+  into constance-driverloop.mjs, constance-handouts.mjs and
+  constance-statusview.mjs.
+- bin/constance-pool.mjs — shared Devin-session pool (default max 10), with
+  per-instance planning stops and a pool-wide memory gate. Wired into
+  constance-driverloop.mjs and constance-handouts.mjs.
 - bin/constance-slots.mjs — agent-side session slots vs copy slots.
 - bin/constance-slotsampler.mjs — records slot state per sweep to
   slots.jsonl.
-- bin/constance-waitlog.mjs — per-task wait reasons, logged on change only.
-- bin/constance-improvesteer.mjs — diffs two productivity records to check a
-  fix moved its number.
 - bin/constance-selfimprove.mjs — free Devin names top-3 fixes near goal end;
   feeds next goal's planning.
 - bin/constance-overview.mjs — per-instance dashboard row data; panel wiring
@@ -45,7 +46,8 @@ constance.mjs unless noted)
 - bin/constance-productivity.mjs — per-goal productivity-<id>.json with
   honest nulls.
 - bin/constance-devinmetric.mjs — Devin-slot fullness metric and idle
-  reasons.
+  causes. Wired into constance-statusview.mjs: samples go to metric.jsonl and
+  today's filledPct reaches status.
 - bin/constance-tidyup.mjs — "no idle ending" tidy-up for leftover checklist
   items.
 - bin/constance-prodreport.mjs — "Copy productivity report" text for the
