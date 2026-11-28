@@ -386,6 +386,27 @@ export function afterGoal() {
   }
   if (notes.length) store.log({ kind: "note", text: `Goal ended with: ${notes.join("; ")}. The queue goes on.` });
   recordHistory();
+  // Item 4: a goal's end runs the full-suite watchdog once, forced — the
+  // sweep's every-N-landings check alone can leave a goal's merges untested.
+  // Same detached spawn as maybeFullSuite() in constance.mjs (this file can't
+  // import it: constance.mjs binds these hooks, an import would cycle); the
+  // child itself claims fullsuite.lock, so a check already running just
+  // no-ops. The force flag goes both ways — '--force' argv and
+  // CONSTANCE_FULLSUITE_FORCE=1 — until the fullsuite side lands.
+  try {
+    const m = (() => { try { const d = JSON.parse(fs.readFileSync(path.join(store.dir, "fullsuite.json"), "utf8")); return d && typeof d === "object" ? d : {}; } catch { return {}; } })();
+    if (!alive(m.pid, "fullsuite")) {
+      let fd = null;
+      try { fd = fs.openSync(path.join(store.dir, "fullsuite.log"), "a"); } catch {}
+      try {
+        const child = spawn(process.execPath, [SELF, "fullsuite", "--force"], { detached: true, stdio: ["ignore", fd ?? "ignore", fd ?? "ignore"], env: { ...ENV, CONSTANCE_FULLSUITE_FORCE: "1" } });
+        child.unref();
+        writeAtomic(path.join(store.dir, "fullsuite.json"), `${JSON.stringify({ at: Number(m.at) || 0, pid: child.pid })}\n`);
+      } finally { if (fd !== null) try { fs.closeSync(fd); } catch {} }
+    }
+  } catch (e) {
+    store.log({ kind: "note", text: `goal-end full-suite check could not start: ${e.message}` });
+  }
   // A folder job claimed its repo for this instance at launch (claimRepo in
   // constance-handouts); the claim is released when the goal ends. Only while
   // a sibling instance's state dir exists — the same test poolLockNeeded()
