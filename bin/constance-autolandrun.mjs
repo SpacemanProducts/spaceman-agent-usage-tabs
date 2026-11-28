@@ -27,6 +27,9 @@
 // runFullSuiteDue deps:
 //   deps.stateDir             landsuite.json location for due()
 //   deps.landedSinceLastRun   landings since the last call (deps.landed too)
+//   deps.force                true skips due()'s answer and runs the suite
+//                             anyway (due() still runs so its counter
+//                             advances); false or absent = today
 //   deps.runFullSuite()       the every-10 full suite -> { ok, failing, tail }
 //                             (deps.runSuite(dir) with no test list also works)
 //   deps.landings             array or () => [{ jobId, mergeCommit }] to blame
@@ -227,7 +230,8 @@ export async function runFullSuiteDue(deps = {}) {
     ? deps.landedSinceLastRun()
     : deps.landedSinceLastRun ?? deps.landed ?? 0;
   const landed = Number(landedRaw);
-  if (!due(stateDir, { landedSinceLastRun: Number.isFinite(landed) && landed > 0 ? landed : 0 })) return null;
+  const isDue = due(stateDir, { landedSinceLastRun: Number.isFinite(landed) && landed > 0 ? landed : 0 });
+  if (!isDue && !deps.force) return null;
 
   try {
     const head = typeof deps.runFullSuite === "function"
