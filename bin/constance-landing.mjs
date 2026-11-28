@@ -195,8 +195,25 @@ async function landCopy(j, id) {
     diffInsideFiles: (job) => branchDiffOk(job),
     // runLanding hands repo-relative test paths ("bin/x.test.mjs"); each runs
     // as `node <path>` in the copy's worktree through the same sandboxed
-    // suiteLaunch runSuite uses for project commands.
-    runSuite: (dir, tests) => runSuite(dir, { commands: (tests || []).map((t) => ({ kind: "test", cmd: `node ${t}` })), env: ENV }),
+    // suiteLaunch runSuite uses for project commands. A diff no .test.mjs can
+    // reach falls back to the project's own checks (testCommands on the repo,
+    // as runSelfMerge uses); no checks at all still means no landing.
+    runSuite: async (dir, tests) => {
+      if ((tests || []).length) return runSuite(dir, { commands: tests.map((t) => ({ kind: "test", cmd: `node ${t}` })), env: ENV });
+      const commands = testCommands(j.dir);
+      if (!commands.length) return { ran: 0, passed: 0, failed: [] };
+      const r = await runSuite(dir, { commands, env: ENV });
+      // runSuite stops at the first failing command (failed = cmd strings), so
+      // only the commands up to it ran.
+      const failed = r.ok ? [] : (r.failed || []);
+      const stop = failed.length ? commands.findIndex((c) => c.cmd === failed[0]) : -1;
+      const ran = stop >= 0 ? stop + 1 : commands.length;
+      return {
+        ran,
+        passed: ran - failed.length,
+        failed: failed.map((c) => ({ test: c.cmd || String(c), tail: String(r.output || "").slice(-2000) })),
+      };
+    },
     withMergeLock: (fn) => withMergeLock(fn, { waitMs: 60 * 60 * 1000, pollMs: 200 }),
     // Same re-check the selfMerge path's merge callback does: a review that
     // landed while the tests ran wins, and the merge must not fire on a job
