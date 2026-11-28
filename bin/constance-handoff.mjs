@@ -131,7 +131,9 @@ export function renderHandoff({ goal, jobs = [], items = [], name = (id) => id, 
   const o = newest(open.slice().reverse(), CAPS.open, (k) => `- … ${k} more open items (\`C status\`)`);
   for (const i of o.shown.slice().reverse()) {
     const js = i.jobs?.length ? ` (job${i.jobs.length === 1 ? "" : "s"} ${i.jobs.join(", ")})` : "";
-    L.push(clip(`- [ ] ${i.n}. ${single ? "(the goal above)" : i.text} — ${STATE_WORD[i.state] || i.state}${js}`));
+    // Said before the item's text, so clipping a long item can never hide it.
+    const unconfirmed = i.merged && i.state === "todo" ? "(work merged, NOT confirmed) " : "";
+    L.push(clip(`- [ ] ${i.n}. ${unconfirmed}${single ? "(the goal above)" : i.text} — ${STATE_WORD[i.state] || i.state}${js}`));
   }
   if (o.more) L.push(o.more);
   if (!items.length) L.push("- (no checklist)");

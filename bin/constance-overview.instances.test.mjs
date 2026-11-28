@@ -41,12 +41,15 @@ const instances = [
 ];
 
 const stateDir = (inst) => path.join(root, inst.name);
+// The items each instance has confirmed with `check N`.
+const TICKED = { A: [1], B: [2, 3] };
 
 function seed(inst) {
   const dir = stateDir(inst);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "jobs.json"), JSON.stringify({
-    goal: { id: `g-${inst.id}`, dir: `/proj/${inst.id.toLowerCase()}`, status: "running", text: inst.goal },
+    goal: { id: `g-${inst.id}`, dir: `/proj/${inst.id.toLowerCase()}`, status: "running", text: inst.goal,
+      checked: Object.fromEntries((TICKED[inst.id] || []).map((n) => [n, "ok"])) },
     jobs: inst.jobs.map((j) => ({ ...j, goal: `g-${inst.id}` })),
   }));
   return { id: inst.id, stateDir: dir };
@@ -72,7 +75,7 @@ try {
   }
   assert.equal(o.totalRunning, 3, "three running Devin copies across the pool");
   assert.deepEqual(o.rows.map((x) => x.itemsDone), ["1 of 2", "2 of 3", "0 of 2"],
-    "accepted jobs tick their checklist items");
+    "ticked items are counted per instance");
 
   // constance-c disappears: two rows, no crash, and read() creates nothing.
   fs.rmSync(stateDir(instances[2]), { recursive: true, force: true });

@@ -162,8 +162,8 @@ keeps the developer in flow:
   at most every 30 s while a worker runs (`CONSTANCE_TOKENS_GAP_MS` shortens it in tests).
   Since 1.48.0 her panel is a board (`status` -> `board`): Now line, goal checklist
   (`bin/constance-checklist.mjs`: items = the goal's top-level numbered/bulleted lines, else the whole
-  goal; a job counts for an item only via `delegate --item N`, or when the goal has one item; ticked when
-  a job of it is merged and none is open, or by `check N`; practice never ticks), job cards and history
+  goal; a job counts for an item only via `delegate --item N`, or when the goal has one item; ticked only
+  by `check N` after the whole item is checked, never by a merged job, since one job is often just a part), job cards and history
   (`bin/constance-board.mjs`; `history.jsonl`, older goals rebuilt from log.jsonl, tokens only where
   known), and the log folded with job/worker/kind filters. `job ID` gives a card's full prompt/report.
   Goal queue (`bin/constance-goalqueue.mjs`, `goal-queue.json`, `C goals ...`): the driver's `afterGoal()`

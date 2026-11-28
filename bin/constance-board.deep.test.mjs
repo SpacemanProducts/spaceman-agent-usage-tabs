@@ -191,7 +191,7 @@ const recItems = goalRecord({ id: "g", text: "1. a\n2. b", status: "done", start
   { id: 1, status: "accepted", items: [1], startedAt: 1 },
 ]);
 assert.equal(recItems.jobs, 0);
-assert.equal(recItems.itemsDone, 1, "checklist counts the goal-less job the job tally missed");
+assert.equal(recItems.itemsDone, 0, "a merged job alone ticks nothing");
 
 // finishedAt: 0 is falsy, so Date.now() is used instead.
 const before = Date.now();

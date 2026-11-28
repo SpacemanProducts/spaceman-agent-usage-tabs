@@ -3775,7 +3775,7 @@ Panel {
               }
             }
 
-            // The goal checklist: its items, ticked as their jobs merge, with a progress bar.
+            // The goal checklist: its items, ticked once she has checked each one, with a progress bar.
             // The bar is the stage meter (board.stage): hue colors it — red preparing,
             // yellow checklist, green review/done — overall sets the width, label sits
             // in the header, and a paused or finished goal's bar does not animate.

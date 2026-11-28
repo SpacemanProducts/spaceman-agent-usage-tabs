@@ -197,6 +197,8 @@ noTmp();
 // ---- needsOwner: shapes, ordering, checklist interplay -------------------------------
 const J = (id, status, extra = {}) => ({ id, goal: "g", status, ...extra });
 const G = (text, extra = {}) => ({ id: "g", text, status: "done", ...extra });
+// Items she confirmed with `check N`: merged jobs alone never finish an item.
+const done = (...n) => ({ checked: Object.fromEntries(n.map((i) => [i, "ok"])) });
 assert.deepEqual(needsOwner(null), []);
 assert.deepEqual(needsOwner(undefined), []);
 assert.deepEqual(needsOwner({}), [], "a bare goal object has nothing to report");
@@ -227,15 +229,15 @@ assert.deepEqual(needsOwner({ ...G("x"), needsOwner: {} }), ["[object Object]"])
 assert.deepEqual(needsOwner({ ...G("x"), needsOwner: "" }), [], "empty flag is falsy: skipped");
 // Open jobs are counted per-goal, not per-item: an untagged held job still stops the queue
 // even when every checklist item is covered.
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1, 2)), [
   J(1, "accepted", { items: [1] }), J(2, "accepted", { items: [2] }), J(3, "held"),
 ]), ["job 3 still running"]);
 // An unreviewed finished job is ALSO an unfinished checklist item: both are reported.
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1)), [
   J(1, "accepted", { items: [1] }), J(2, "finished", { items: [2] }),
 ]), ["job 2 never got reviewed", "item 2 of the checklist not done"]);
 // ...unless its summary marks it a practice run: then only the checklist speaks.
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1)), [
   J(1, "accepted", { items: [1] }), J(2, "finished", { items: [2], summary: "(practice run: logged only)" }),
 ]), ["item 2 of the checklist not done"],
   "practice-summary finished jobs skip 'never got reviewed' even when practice=false");
@@ -243,29 +245,29 @@ assert.deepEqual(needsOwner(G("1. a\n2. b"), [
 assert.deepEqual(needsOwner(G("1. a\n2. b"), [J(1, "conflict", { items: [1, 2] })], { practice: true }),
   ["job 1 hit a merge conflict"]);
 // "sent back" is neither open nor merged: the item stays todo and the checklist flags it.
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1)), [
   J(1, "accepted", { items: [1] }), J(2, "sent back", { items: [2] }),
 ]), ["item 2 of the checklist not done"]);
 // A job tagged with an out-of-range item owns nothing on a multi-item goal.
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1)), [
   J(1, "accepted", { items: [1] }), J(2, "accepted", { items: [99] }),
 ]), ["item 2 of the checklist not done"]);
 // goal.items overrides text parsing; an empty items array falls back to the text.
-assert.deepEqual(needsOwner(G("no list here", { items: ["x", "y"] }), [
+assert.deepEqual(needsOwner(G("no list here", { items: ["x", "y"], ...done(1) }), [
   J(1, "accepted", { items: [1] }),
 ]), ["item 2 of the checklist not done"]);
-assert.deepEqual(needsOwner(G("1. a\n2. b", { items: [] }), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", { items: [], ...done(1, 2) }), [
   J(1, "accepted", { items: [1] }), J(2, "accepted", { items: [2] }),
 ]), [], "empty items array falls back to parsing the text");
 // A single-item goal never trips the checklist, however the item is written.
 assert.deepEqual(needsOwner(G("1. only item"), []), []);
 assert.deepEqual(needsOwner(G("just do it", { items: ["only"] }), [J(1, "accepted")]), []);
 // checked ticks count even for items no job covered; out-of-range ticks are ignored.
-assert.deepEqual(needsOwner(G("1. a\n2. b", { checked: { 2: "done it myself", 9: "bogus" } }), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", { checked: { 1: "ok", 2: "done it myself", 9: "bogus" } }), [
   J(1, "accepted", { items: [1] }),
 ]), [], "hand-ticked item 2 counts; tick 9 is harmless");
 // Jobs for other goals (or with a different id type) are invisible.
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1, 2)), [
   J(1, "accepted", { items: [1] }), J(2, "accepted", { items: [2] }),
   { id: 9, goal: "other", status: "conflict" }, { id: 10, status: "running" },
 ]), [], "foreign and goal-less jobs don't count in needsOwner' own filters");
@@ -419,25 +421,25 @@ assert.throws(() => addGoal(dir, null), TypeError, "addGoal(dir,null) destructur
 // A goal-less job (no `goal` field) is invisible to needsOwner's own filters but checklist() counts
 // it (!j.goal || j.goal === goal.id): it can poison an item without ever being named in a message.
 const NGL = { id: 9, items: [2], status: "conflict" };
-assert.deepEqual(needsOwner(G("1. a\n2. b"), [J(1, "accepted", { items: [1] }), NGL]),
+assert.deepEqual(needsOwner(G("1. a\n2. b", done(1)), [J(1, "accepted", { items: [1] }), NGL]),
   ["item 2 of the checklist not done"],
   "the strict j.goal === goal.id filter and checklist's looser one disagree on goal-less jobs");
-assert.deepEqual(queueStops(G("1. a\n2. b"), [J(1, "accepted", { items: [1] }), NGL]),
+assert.deepEqual(queueStops(G("1. a\n2. b", done(1)), [J(1, "accepted", { items: [1] }), NGL]),
   { stop: [], notes: ["item 2 of the checklist not done"] }, "same divergence inside queueStops");
 // merged jobs: needsOwner passes the raw job list to checklist() (merged is not 'accepted'), while
-// queueStops maps merged -> accepted first — the same input reports differently.
-const mg = G("1. a\n2. b");
+// queueStops lists the merged job as waiting for review. Neither ticks an item.
+const mg = G("1. a\n2. b", done(1));
 const mgJobs = [J(1, "accepted", { items: [1] }), J(2, "merged", { items: [2] })];
 assert.deepEqual(needsOwner(mg, mgJobs), ["item 2 of the checklist not done"],
-  "needsOwner sees the raw jobs: a merged job does not satisfy the checklist");
+  "a merged job does not satisfy the checklist");
 assert.deepEqual(queueStops(mg, mgJobs),
-  { stop: [], notes: ["job 2 merged and still waiting for review"] },
-  "queueStops counts merged as accepted for the checklist: no item note, only the review note");
+  { stop: [], notes: ["job 2 merged and still waiting for review", "item 2 of the checklist not done"] },
+  "merged work is noted, and its item stays open until she ticks it");
 // A checked tick counts even when its note is an empty string (the test is !== undefined).
-assert.deepEqual(needsOwner(G("1. a\n2. b", { checked: { 2: "" } }), [J(1, "accepted", { items: [1] })]), [],
+assert.deepEqual(needsOwner(G("1. a\n2. b", { checked: { 1: "ok", 2: "" } }), [J(1, "accepted", { items: [1] })]), [],
   "checked[n] !== undefined: an empty-string tick still marks the item done");
 // goal.items must be a non-empty array to override the text; any other type falls back to parsing.
-assert.deepEqual(needsOwner(G("1. a\n2. b", { items: "not-an-array" }), [
+assert.deepEqual(needsOwner(G("1. a\n2. b", { items: "not-an-array", ...done(1, 2) }), [
   J(1, "accepted", { items: [1] }), J(2, "accepted", { items: [2] }),
 ]), [], "a string items field is ignored and the goal text is parsed instead");
 assert.deepEqual(needsOwner(G("1. a\n2. b"), [J(1, "accepted", { items: [1] })], { practice: 1 }), [],
@@ -453,7 +455,7 @@ assert.deepEqual(queueStops({ id: "g", text: "1. a\n2. b", status: "failed", fai
   { stop: ["job 2 hit a merge conflict"], notes: ["she couldn't finish the goal: out of ideas"] },
   "a failed goal skips the checklist entirely and reports its failure as a note beside the stop");
 // An accepted job whose summary marks it a practice run is not 'merged' for the checklist either.
-assert.deepEqual(queueStops(G("1. a\n2. b"), [
+assert.deepEqual(queueStops(G("1. a\n2. b", done(1)), [
   J(1, "accepted", { items: [1] }),
   J(2, "accepted", { items: [2], summary: "(practice run: logged only)" }),
 ]), { stop: [], notes: ["item 2 of the checklist not done"] },

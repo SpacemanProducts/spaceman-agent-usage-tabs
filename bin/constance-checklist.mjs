@@ -4,10 +4,10 @@
 // indented line right after an item continues it; any other line (a preamble, or a closing line such as
 // "Tests for each, commit.") is not an item. A goal with no list is one item: the whole goal.
 //
-// She tags each handoff with the item(s) it is for (`delegate --item 2`), and can tick an item she did
-// herself (`check 2`). An item is done when she ticked it, or when at least one of its jobs was merged
-// (accepted) and none of its jobs is still open or stuck on a merge conflict. Nothing is guessed: a job
-// with no item tag only counts when the goal has a single item.
+// She tags each handoff with the item(s) it is for (`delegate --item 2`). An item is done only when she
+// ticked it (`check 2`) after checking the whole item: one merged job is often just a part of it, so it
+// only marks the item `merged` (work landed, not confirmed). Nothing is guessed: a job with no item tag
+// only counts when the goal has a single item.
 
 const ITEM = /^(?:(\d{1,2})[.)]|[-*•])\s+(.*\S)\s*$/;
 
@@ -41,7 +41,8 @@ export function jobItems(j, count) {
   return count === 1 ? [1] : [];
 }
 
-// [{ n, text, state: done|working|review|problem|todo, by: "jobs"|"constance"|"", jobs: [ids] }] + progress.
+// [{ n, text, state: done|working|review|problem|todo, by: "jobs"|"constance"|"", merged, jobs: [ids] }]
+// + progress. by (done items only) says whether merged jobs did the work or she did it herself.
 export function checklist(goal, jobs = []) {
   if (!goal) return { items: [], done: 0, total: 0, line: "" };
   const texts = Array.isArray(goal.items) && goal.items.length ? goal.items : parseItems(goal.text);
@@ -54,12 +55,11 @@ export function checklist(goal, jobs = []) {
     let state = "todo", by = "";
     const merged = js.some((j) => j.status === "accepted" && !isPractice(j));
     const open = js.filter((j) => OPEN.has(j.status));
-    if (checked[n] !== undefined) { state = "done"; by = "constance"; }
+    if (checked[n] !== undefined) { state = "done"; by = merged ? "jobs" : "constance"; }
     else if (js.some((j) => j.status === "conflict")) state = "problem";
-    else if (merged && !open.length) { state = "done"; by = "jobs"; }
     else if (open.some((j) => j.status === "finished")) state = "review";
     else if (open.length) state = "working";
-    return { n, text, state, by, note: checked[n] ? String(checked[n]) : "", jobs: ids };
+    return { n, text, state, by, merged, note: checked[n] ? String(checked[n]) : "", jobs: ids };
   });
   const done = items.filter((x) => x.state === "done").length;
   return { items, done, total: items.length, line: `${done} of ${items.length} done` };

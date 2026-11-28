@@ -111,13 +111,13 @@ assert.deepEqual(checklist({}, []), { items: [], done: 0, total: 0, line: "0 of 
 assert.deepEqual(checklist({ id: "g", text: "" }, []).line, "0 of 0 done");
 assert.deepEqual(checklist({ id: "g", text: null }, []).total, 1, "null text stringifies to 'null', one item");
 assert.equal(checklist({ id: "g", text: "1. a\n2. b", items: [] }, []).total, 2, "an EMPTY stored items list falls back to parsing the text");
-assert.deepEqual(checklist({ id: "g", items: [1, 2] }, [{ id: "j", goal: "g", items: [2], status: "accepted" }]).items.map((x) => x.state), ["todo", "done"], "stored items need no text at all");
+assert.deepEqual(checklist({ id: "g", items: [1, 2] }, [{ id: "j", goal: "g", items: [2], status: "accepted" }]).items.map((x) => x.merged), [false, true], "stored items need no text at all");
 
 // ---------- checklist: state precedence ----------
 
 const goal2 = { id: "g", text: "1. a\n2. b\n3. c\n4. d" };
 const J = (items, status, extra = {}) => ({ id: Math.random().toString(36).slice(2), goal: "g", items, status, ...extra });
-// Every OPEN status blocks "done by jobs"; only a finished one yields "review".
+// Open jobs set the state; merged work alone never ticks an item.
 for (const st of ["waiting", "held", "running"]) {
   const c = checklist(goal2, [J([1], "accepted"), J([1], st)]);
   assert.equal(c.items[0].state, "working", `accepted + ${st} is still working`);
@@ -144,42 +144,42 @@ assert.equal(checklist({ ...goal2, checked: { 9: "ghost" } }, []).done, 0);
 // ---------- checklist: which jobs count ----------
 
 // A job with no goal field counts for every goal; an empty-string goal does too.
-assert.equal(checklist(goal2, [{ id: "j", items: [1], status: "accepted" }]).items[0].state, "done", "goal-less job counts");
-assert.equal(checklist(goal2, [{ id: "j", goal: "", items: [1], status: "accepted" }]).items[0].state, "done", "empty goal id counts for all");
-assert.equal(checklist(goal2, [{ id: "j", goal: "other", items: [1], status: "accepted" }]).items[0].state, "todo", "another goal's job does not count");
+assert.equal(checklist(goal2, [{ id: "j", items: [1], status: "accepted" }]).items[0].merged, true, "goal-less job counts");
+assert.equal(checklist(goal2, [{ id: "j", goal: "", items: [1], status: "accepted" }]).items[0].merged, true, "empty goal id counts for all");
+assert.equal(checklist(goal2, [{ id: "j", goal: "other", items: [1], status: "accepted" }]).items[0].merged, false, "another goal's job does not count");
 // Two goals' jobs side by side: only the matching goal's jobs apply.
 const c2 = checklist({ id: "gA", text: "1. a\n2. b" }, [
   { id: "j1", goal: "gA", items: [1], status: "accepted" },
   { id: "j2", goal: "gB", items: [2], status: "accepted" },
 ]);
-assert.deepEqual(c2.items.map((x) => x.state), ["done", "todo"]);
+assert.deepEqual(c2.items.map((x) => x.merged), [true, false]);
 // A job tagged for several items lands in each item's jobs list.
 const c3 = checklist(goal2, [J([1, 3], "accepted")]);
 assert.deepEqual(c3.items[0].jobs.length, 1);
 assert.deepEqual(c3.items[2].jobs.length, 1);
-assert.deepEqual(c3.items.map((x) => x.state), ["done", "todo", "done", "todo"]);
+assert.deepEqual(c3.items.map((x) => x.merged), [true, false, true, false]);
 // Untagged jobs on a multi-item goal belong to nothing.
 assert.equal(checklist(goal2, [J([], "accepted")]).done, 0);
-assert.equal(checklist({ id: "g", text: "only item" }, [J([], "accepted")]).done, 1, "single-item goal: untagged job still counts");
+assert.equal(checklist({ id: "g", text: "only item" }, [J([], "accepted")]).items[0].merged, true, "single-item goal: untagged job still counts");
 // items on a job can be a comma string, same as the delegate arg.
-assert.equal(checklist(goal2, [J("2", "accepted")]).items[1].state, "done");
+assert.equal(checklist(goal2, [J("2", "accepted")]).items[1].merged, true);
 
 // ---------- checklist: practice detection ----------
 
 // isPractice is a case-sensitive prefix match on summary starting "(practice run".
 assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "(practice run: nothing launched)" }]).done, 0);
-assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "(Practice run: capital P)" }]).done, 1, "capital P is NOT practice — it counts as merged");
-assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "practice run without paren" }]).done, 1, "no leading paren: not practice either");
-assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted" }]).done, 1, "no summary at all: a real merge");
+assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "(Practice run: capital P)" }]).items[0].merged, true, "capital P is NOT practice — it counts as merged");
+assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "practice run without paren" }]).items[0].merged, true, "no leading paren: not practice either");
+assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted" }]).items[0].merged, true, "no summary at all: a real merge");
 // A practice accepted job is not open either, so it leaves the item plain todo.
 assert.equal(checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "(practice run x)" }]).items[0].state, "todo");
 
 // ---------- checklist: result shape ----------
 
 const full = checklist({ id: "g", text: "1. a\n2. b" }, [{ id: "j1", goal: "g", items: [1], status: "accepted" }, { id: "j2", goal: "g", items: [2], status: "finished" }]);
-assert.equal(full.line, "1 of 2 done");
+assert.equal(full.line, "0 of 2 done");
 assert.equal(full.total, 2);
-assert.equal(full.done, 1);
+assert.equal(full.done, 0);
 assert.deepEqual(full.items[0].jobs, ["j1"]);
 assert.deepEqual(full.items[1].jobs, ["j2"]);
 assert.equal(full.items[1].by, "");
@@ -232,7 +232,7 @@ assert.deepEqual(checklist({ id: "g", text: "1. a\n2. b", items: "not-an-array" 
 assert.deepEqual(checklist({ id: "g", items: [5, "x"] }, []).items.map((x) => x.text), [5, "x"], "stored items are used verbatim, any type");
 // Goal id matching is strict: number 5 does not match string "5".
 assert.equal(checklist({ id: 5, text: "1. a" }, [{ id: "j", goal: "5", items: [1], status: "accepted" }]).done, 0);
-assert.equal(checklist({ id: 5, text: "1. a" }, [{ id: "j", goal: 5, items: [1], status: "accepted" }]).done, 1);
+assert.equal(checklist({ id: 5, text: "1. a" }, [{ id: "j", goal: 5, items: [1], status: "accepted" }]).items[0].merged, true);
 // checked as an ARRAY indexes by item number (checked[1] ticks item 1).
 {
   const c = checklist({ id: "g", text: "1. a\n2. b", checked: ["x", "note-for-1"] }, []);
@@ -252,10 +252,10 @@ const g3 = { id: "g", text: "1. a\n2. b" };
 assert.equal(checklist(g3, [{ id: "j", goal: "g", items: [1], status: "Accepted" }]).items[0].state, "todo", "status match is case-sensitive");
 assert.equal(checklist(g3, [{ id: "j", goal: "g", items: [1], status: "paused" }]).items[0].state, "todo", "an unknown status is neither open nor merged");
 assert.equal(checklist(g3, [{ id: "j", goal: "g", items: [1], status: "accepted", summary: "(practice run" }]).done, 0, "a bare '(practice run' prefix still counts as practice");
-// Her tick beats merged jobs for `by`, not just for state.
+// A ticked item says whether merged jobs did the work.
 {
   const c = checklist({ ...g3, checked: { 1: "mine" } }, [{ id: "j", goal: "g", items: [1], status: "accepted" }]);
-  assert.equal(c.items[0].state, "done"); assert.equal(c.items[0].by, "constance");
+  assert.equal(c.items[0].state, "done"); assert.equal(c.items[0].by, "jobs");
 }
 // jobs must be an array of objects; both bad shapes throw TypeError.
 assert.throws(() => checklist(g3, "nope"), TypeError);
@@ -273,8 +273,8 @@ assert.throws(() => checklist(g3, [undefined]), TypeError);
 // Same job object referenced by two goals still evaluates independently.
 {
   const shared = { id: "j", goal: "gA", items: [1], status: "accepted" };
-  assert.equal(checklist({ id: "gA", text: "1. a" }, [shared]).done, 1);
-  assert.equal(checklist({ id: "gB", text: "1. a" }, [shared]).done, 0);
+  assert.equal(checklist({ id: "gA", text: "1. a" }, [shared]).items[0].merged, true);
+  assert.equal(checklist({ id: "gB", text: "1. a" }, [shared]).items[0].merged, false);
 }
 
 fs.rmSync(tmp, { recursive: true, force: true });

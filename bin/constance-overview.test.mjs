@@ -15,7 +15,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "constance-overview-"));
 // ---------------------------------------------------------------- overview()
 
 const goal = {
-  id: "g1", dir: "/home/u/projects/bulk-radar", status: "running",
+  id: "g1", dir: "/home/u/projects/bulk-radar", status: "running", checked: { 1: "ok" },
   text: "Four improvements.\n1. Book page title.\n2. Top 10 pick.\n3. Trip mode savings.\n4. Rules file.",
 };
 const jobs = [
@@ -51,7 +51,7 @@ assert.equal(o.rows[0].currentItem.state, "working");
 
 // All items done -> currentItem null; goal clipped to 80 chars.
 const doneJobs = jobs.map((j) => ({ ...j, status: "accepted" }));
-o = overview({ instances: [{ id: "B", goal: { ...goal, text: "x".repeat(120) + "\n1. a\n2. b\n3. c\n4. d" }, jobs: doneJobs }] });
+o = overview({ instances: [{ id: "B", goal: { ...goal, checked: { 1: "ok", 2: "ok", 3: "ok", 4: "ok" }, text: "x".repeat(120) + "\n1. a\n2. b\n3. c\n4. d" }, jobs: doneJobs }] });
 assert.equal(o.rows[0].itemsDone, "4 of 4");
 assert.equal(o.rows[0].currentItem, null);
 assert.equal(o.rows[0].goal.length, 80);

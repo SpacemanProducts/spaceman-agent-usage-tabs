@@ -80,7 +80,7 @@ try {
   // Open tidy-up items are queued as a follow-up goal before the end bookkeeping.
   addGoal(store.dir, { text: "Already queued goal.", dir: repo });
   store.update((s) => { s.goal = { id: "gT", status: "done", dir: repo,
-    text: "Ship it.\n1. Implement the parser\n2. Run the final tests\n3. Update the changelog" };
+    text: "Ship it.\n1. Implement the parser\n2. Run the final tests\n3. Update the changelog", checked: { 1: "ok" } };
     s.jobs = [{ id: 11, goal: "gT", agent: "devin", status: "accepted", items: [1], files: [] }]; });
   assert.equal(dl.afterGoal(), true, "the pre-queued goal starts after the tidy-up check");
   assert.equal(begun.length, 1);
@@ -123,9 +123,11 @@ try {
   assert.equal(dl.openWork({ goal: null, jobs: [] }), "");
   const s1 = { goal, jobs: [job({ id: 5, status: "running" })] };
   assert.equal(dl.openWork(s1), "items 1, 2 are still open and jobs 5 are open");
-  // A single-item goal whose only job was accepted has nothing open.
+  // A merged job alone leaves the item open; her tick closes it.
   const one = { id: "g2", text: "just this", status: "running" };
-  assert.equal(dl.openWork({ goal: one, jobs: [{ id: 1, goal: "g2", status: "accepted" }] }), "");
+  const merged = [{ id: 1, goal: "g2", status: "accepted" }];
+  assert.equal(dl.openWork({ goal: one, jobs: merged }), "items 1 are still open");
+  assert.equal(dl.openWork({ goal: { ...one, checked: { 1: "ok" } }, jobs: merged }), "");
   assert.doesNotThrow(() => dl.openWork({ goal: { id: "g3" }, jobs: [{}] }));
 
   // ---- decideStep (pure nextStep over the view)

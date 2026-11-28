@@ -140,6 +140,8 @@ for i in 1 2 3 4; do
     sleep 1
   done
 done
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked" >> "${root}/brain.out" 2>&1
 echo "Report: four jobs ran, merged and were reviewed."
 `, { mode: 0o755 });
 // Quiet fakes so nothing touches the real session bus or pops real notifications.

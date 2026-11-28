@@ -98,6 +98,8 @@ $C review "$id1" accept --note ok >> "${root}/brain.out" 2>&1
 $C wait --timeout 60 > "${root}/wait2.json"
 id2=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/wait2.json")
 $C review "$id2" accept --note ok >> "${root}/brain.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Report: goal done."
 `, { mode: 0o755 });
 // A quiet fake bus and a fake notify-send, as in constance.test.mjs: nothing she

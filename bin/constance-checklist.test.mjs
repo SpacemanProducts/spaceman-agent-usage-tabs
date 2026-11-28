@@ -1,6 +1,6 @@
 // The goal checklist: a goal splits into its numbered/bulleted items (preamble and closing lines are not
-// items; indented lines continue one), jobs tag their items, and an item ticks only when one of its
-// jobs is merged and none is still open, or when she ticked it herself.
+// items; indented lines continue one), jobs tag their items, and an item ticks only when she ticked it
+// after checking the whole item: merged jobs alone mark it `merged`, never done.
 import assert from "node:assert/strict";
 import { parseItems, parseItemArg, jobItems, checklist } from "./constance-checklist.mjs";
 
@@ -28,20 +28,24 @@ assert.deepEqual(jobItems({}, 1), [1], "a one-item goal owns every job");
 const goal = { id: "g1", text: goalText };
 const job = (id, items, status, extra = {}) => ({ id, goal: "g1", items, status, ...extra });
 const jobs = [
-  job(1, [1], "accepted"),                       // merged -> item 1 done
+  job(1, [1], "accepted"),                       // merged, not ticked -> item 1 still open
   job(2, [2], "accepted"), job(3, [2], "running"), // a merged job but another still open -> working
   job(4, [3], "sent back"), job(5, [3], "finished"), // waiting for her review
   job(6, [4], "conflict"),                        // merge conflict
   job(7, [4], "accepted", { goal: "old" }),       // another goal's job doesn't count
 ];
 let c = checklist(goal, jobs);
-assert.deepEqual(c.items.map((x) => x.state), ["done", "working", "review", "problem"]);
-assert.equal(c.line, "1 of 4 done");
+assert.deepEqual(c.items.map((x) => x.state), ["todo", "working", "review", "problem"]);
+assert.equal(c.line, "0 of 4 done");
+assert.equal(c.items[0].merged, true, "landed work is flagged for her to confirm");
+assert.equal(c.items[2].merged, false);
 assert.deepEqual(c.items[1].jobs, [2, 3]);
 
-// Sent back then redone and merged: done. She ticks item 4 herself: done, by her.
-jobs[2].status = "accepted"; jobs[4].status = "accepted";
-c = checklist({ ...goal, checked: { 4: "did it myself" } }, jobs);
+// Sent back then redone and merged is still not done until she ticks it. Item 4 she did herself.
+jobs[2].status = "accepted"; jobs[4].status = "accepted"; jobs[5].status = "sent back";
+c = checklist(goal, jobs);
+assert.equal(c.line, "0 of 4 done");
+c = checklist({ ...goal, checked: { 1: "checked", 2: "checked", 3: "checked", 4: "did it myself" } }, jobs);
 assert.deepEqual(c.items.map((x) => x.state), ["done", "done", "done", "done"]);
 assert.equal(c.items[3].by, "constance"); assert.equal(c.items[0].by, "jobs");
 assert.equal(c.line, "4 of 4 done");
@@ -54,3 +58,12 @@ assert.equal(c.line, "0 of 2 done");
 assert.equal(checklist({ id: "g3", text: "ignored", items: ["x", "y", "z"] }, []).total, 3);
 assert.deepEqual(checklist(null, []), { items: [], done: 0, total: 0, line: "" });
 console.log("constance-checklist: ok");
+
+// The case that ended a goal early: one small merged job on a big item must leave it open.
+const early = checklist({ id: "g4", text: "1. Add a button and wire it in\n2. Release" }, [{ id: 1, goal: "g4", items: [1], status: "accepted" }, { id: 2, goal: "g4", items: [2], status: "accepted" }]);
+assert.equal(early.done, 0);
+const { renderHandoff } = await import("./constance-handoff.mjs");
+const shown = renderHandoff({ goal: { id: "g4", text: `1. ${"long ".repeat(80)}\n2. Release`, status: "running" }, jobs: [], items: checklist({ id: "g4", text: `1. ${"long ".repeat(80)}\n2. Release` }, [{ id: 1, goal: "g4", items: [1], status: "accepted" }]).items });
+assert.match(shown, /1\. \(work merged, NOT confirmed\) long/, "the warning survives a long item's clipping");
+assert.doesNotMatch(shown, /2\. \(work merged/);
+console.log("constance-checklist early-finish: ok");

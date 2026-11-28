@@ -20,6 +20,7 @@ $C delegate --agent devin --files p1.txt --task "add p1" >> "${root}/practice-co
 $C wait --timeout 30 > "${root}/practice-copy-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/practice-copy-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note "fine"
+$C check 1 --note "looked"
 echo "Practice copy report."
 `, { mode: 0o755 });
 writeData();
@@ -67,6 +68,7 @@ $C review "$id1" accept --note "c1 ok" > "${root}/rev-c1.txt" 2>&1
 $C wait --timeout 30 > "${root}/wait-c2.json"
 id2=$(grep -o '"id": [0-9]*' "${root}/wait-c2.json" | head -1 | grep -o '[0-9]*')
 $C review "$id2" accept --note "c2 ok" > "${root}/rev-c2.txt" 2>&1
+$C check 1 --note "looked"
 echo "Copies report: two Devins merged."
 `, { mode: 0o755 });
 writeData();
@@ -153,6 +155,7 @@ for i in $(seq 1 10); do
   id=$(grep -o '"id": [0-9]*' "${root}/ten-wait.json" | head -1 | grep -o '[0-9]*')
   $C review "$id" accept --note ok >> "${root}/ten-rev.txt" 2>&1
 done
+$C check 1 --note "looked"
 echo "Ten report: ten Devins merged."
 `, { mode: 0o755 });
 fs.rmSync(path.join(root, "go"), { force: true });
@@ -185,6 +188,7 @@ $C delegate --agent grok --files h1.txt --task "same file" >> "${root}/held.out"
 $C wait --timeout 60 > "${root}/held-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/held-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note ok > "${root}/held-rev.txt" 2>&1
+$C check 1 --note "looked"
 echo "Held report: h1 added after the machine calmed down."
 `, { mode: 0o755 });
 writeData();
@@ -252,6 +256,7 @@ did=$(node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"u
 gid=$(node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;console.log(js.find(j=>j.agent==="grok"&&j.files.includes("cover.txt")).id)' "${root}/cg-jobs.json")
 $C review "$did" send-back --note "strayed outside its list" >> "${root}/copyguard.out" 2>&1
 $C review "$gid" accept --note "cover is fine" >> "${root}/copyguard.out" 2>&1
+$C check 1 --note "looked"
 echo "Copy guard report: the copy's stray commit was flagged."
 `, { mode: 0o755 });
 writeData();

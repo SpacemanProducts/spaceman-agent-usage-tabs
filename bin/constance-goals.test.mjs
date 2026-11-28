@@ -90,6 +90,7 @@ if grep -q "build q1" <<<"$p"; then
   touch "${root}/go"
   $C wait --timeout 30 > /dev/null
   $C review $($C jobs | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const j=JSON.parse(d).jobs.at(-1);console.log(j.id)})') accept --note "q1 is in"
+  $C check 1 --note "q1 is in"
 elif grep -q "ask owner" <<<"$p"; then
   $C needs-owner "Pick a color for the button before I go on."
 fi
@@ -191,6 +192,7 @@ if grep -q "retry goal" <<<"$p"; then
   $C delegate --agent grok --files r1.txt --task "add r1 only" >> "${root}/retry.out" 2>&1 || echo "refused-split" >> "${root}/retry.out"
   $C wait --timeout 30 > /dev/null
   $C review $($C jobs | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{console.log(JSON.parse(d).jobs.at(-1).id)})') accept --note "split worked" >> "${root}/retry.out" 2>&1
+  $C check 1 --note "split worked" >> "${root}/retry.out" 2>&1
   $C backlog add --kind test --text "cover the parser edge cases" >> "${root}/retry.out" 2>&1
   $C backlog add --kind review --text "look over the guard design" >> "${root}/retry.out" 2>&1
   $C backlog add --kind nonsense --text "x" >> "${root}/retry.out" 2>&1 || echo "refused-kind" >> "${root}/retry.out"
@@ -272,6 +274,7 @@ touch "${root}/go"
 $C wait --timeout 30 > "${root}/tmpdone-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/tmpdone-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note "ok" >> "${root}/tmpdone.out" 2>&1
+$C check 1 --note "looked"
 echo "Tmpdone report: done."
 `, { mode: 0o755 });
 writeData();
@@ -317,6 +320,7 @@ $C delegate --agent devin --files sm2.txt --task "add sm2 selfmerge" >> "${root}
 $C wait --timeout 60 > "${root}/sm-wait2.json"
 id2=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/sm-wait2.json")
 $C review "$id2" accept --note "fine" >> "${root}/sm.out" 2>&1
+$C check 1 --note "looked"
 echo "SM report: done."
 `, { mode: 0o755 });
 writeData();
@@ -358,6 +362,7 @@ $C wait --timeout 60 > "${root}/gv-wait.json"
 $C jobs > "${root}/gv-jobs.json"
 id=$(node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;console.log(js.find(j=>j.files.includes("gv1.txt")&&j.status==="finished").id)' "${root}/gv-jobs.json")
 $C review "$id" accept --note "ok" >> "${root}/gv.out" 2>&1
+$C check 1 --note "looked"
 echo "GV report: done."
 `, { mode: 0o755 });
 writeData();
@@ -406,6 +411,7 @@ $C review "$id2" accept --note "ok" >> "${root}/sf.out" 2>&1
 $C wait --timeout 120 > "${root}/sf-wait3.json"
 id3=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/sf-wait3.json")
 $C review "$id3" accept --note "ok" >> "${root}/sf.out" 2>&1
+$C check 1 --note "looked"
 echo "SF report: done."
 `, { mode: 0o755 });
 writeData();
@@ -448,6 +454,7 @@ $C wait --timeout 90 > "${root}/smx-wait.json"
 id=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/smx-wait.json")
 $C reviews > "${root}/smx-reviews.json"
 $C review "$id" accept --note "fine" >> "${root}/smx.out" 2>&1
+$C check 1 --note "looked"
 echo "SMX report: done."
 `, { mode: 0o755 });
 writeData();
@@ -507,6 +514,7 @@ $C wait --timeout 30 > "${root}/wire-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/wire-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note "ok" >> "${root}/wire.out" 2>&1
 $C route plan >> "${root}/wire.out" 2>&1
+$C check 1 --note "looked"
 echo "Wire report: done."
 `, { mode: 0o755 });
 writeData();

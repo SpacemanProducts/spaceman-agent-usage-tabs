@@ -95,6 +95,8 @@ $C wait --timeout 30 > "${root}/practice-wait.json"
 $C review 4 accept --note "fine"
 $C wait --timeout 30 > "${root}/practice-wait2.json"
 $C review 5 accept --note "fine"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Practice report: two pieces planned, nothing launched."
 `, { mode: 0o755 });
 writeData();
@@ -132,6 +134,8 @@ $C delegate --agent grok --files f.txt --task "add f" >> "${root}/brain2.out" 2>
 touch "${root}/go"
 $C wait --timeout 30 > "${root}/wait-fallback.json"
 $C review 6 accept --note "ok"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Fallback report: done on sonnet."
 `, { mode: 0o755 });
 assert.equal(run("start", "--dir", repo, "--goal", "fallback goal").status, 0);
@@ -187,6 +191,8 @@ $C wait --timeout 30 > "${root}/wait-guard.json"
 $C review 7 accept --note "ok despite the stray"
 $C delegate --agent grok --files a.txt,b.txt,c.txt,d.txt --task "too big" >> "${root}/guard.out" 2>&1 || echo "refused-cap" >> "${root}/guard.out"
 $C lesson "always check for stray files before reporting" >> "${root}/guard.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Guard report: one violation caught."
 `, { mode: 0o755 });
 assert.equal(run("start", "--dir", repo, "--goal", "guard goal").status, 0);
@@ -246,6 +252,8 @@ $C review "$id2" accept --note "ok" > "${root}/review-q2.txt" 2>&1
 $C wait --timeout 30 > "${root}/wait-q3.json"
 id3=$(grep -o '"id": [0-9]*' "${root}/wait-q3.json" | head -1 | grep -o '[0-9]*')
 $C review "$id3" accept --note "ok" > "${root}/review-q3.txt" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Queue report: q, h and i all done."
 `, { mode: 0o755 });
 assert.equal(run("start", "--dir", repo, "--goal", "queue goal").status, 0);
@@ -304,6 +312,8 @@ $C delegate --agent grok --task "exit now" >> "${root}/guard2.out" 2>&1
 $C wait --timeout 30 > "${root}/wait-exit.json"
 id3=$(grep -o '"id": [0-9]*' "${root}/wait-exit.json" | head -1 | grep -o '[0-9]*')
 $C review "$id3" accept --note "ok" >> "${root}/guard2.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Guard2 report: all three checked."
 `, { mode: 0o755 });
 writeData();

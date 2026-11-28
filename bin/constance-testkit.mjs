@@ -133,6 +133,8 @@ $C wait --timeout 30 > "${root}/wait.json"
 $C review 1 accept --note "cause confirmed"
 $C wait --timeout 30 > "${root}/wait2.json"
 $C review 2 accept --note "looks right"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Report: b added by grok."
 `, { mode: 0o755 });
   // A fake home and projects folder: the guard snapshots HOME and ~/Projects, and the tests must

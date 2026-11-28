@@ -113,6 +113,8 @@ $C wait --timeout 30 > "${root}/practice-wait.json"
 $C review 4 accept --note "fine"
 $C wait --timeout 30 > "${root}/practice-wait2.json"
 $C review 5 accept --note "fine"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Practice report: two pieces planned, nothing launched."
 `, { mode: 0o755 });
 writeData();
@@ -150,6 +152,8 @@ $C delegate --agent grok --files f.txt --task "add f" >> "${root}/brain2.out" 2>
 touch "${root}/go"
 $C wait --timeout 30 > "${root}/wait-fallback.json"
 $C review 6 accept --note "ok"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Fallback report: done on sonnet."
 `, { mode: 0o755 });
 assert.equal(run("start", "--dir", repo, "--goal", "fallback goal").status, 0);
@@ -205,6 +209,8 @@ $C wait --timeout 30 > "${root}/wait-guard.json"
 $C review 7 accept --note "ok despite the stray"
 $C delegate --agent grok --files a.txt,b.txt,c.txt,d.txt --task "too big" >> "${root}/guard.out" 2>&1 || echo "refused-cap" >> "${root}/guard.out"
 $C lesson "always check for stray files before reporting" >> "${root}/guard.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Guard report: one violation caught."
 `, { mode: 0o755 });
 assert.equal(run("start", "--dir", repo, "--goal", "guard goal").status, 0);
@@ -261,6 +267,8 @@ $C wait --timeout 30 > "${root}/wait-q2.json"
 $C review 9 accept --note "h ok" > "${root}/review-q2.txt" 2>&1
 $C wait --timeout 30 > "${root}/wait-q3.json"
 $C review 10 accept --note "i ok" > "${root}/review-q3.txt" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Queue report: q, h and i all done."
 `, { mode: 0o755 });
 // Devin's copy slots would grab the agent-less queued tasks the moment they
@@ -322,6 +330,8 @@ $C delegate --agent grok --task "exit now" >> "${root}/guard2.out" 2>&1
 $C wait --timeout 30 > "${root}/wait-exit.json"
 id3=$(grep -o '"id": [0-9]*' "${root}/wait-exit.json" | head -1 | grep -o '[0-9]*')
 $C review "$id3" accept --note "ok" >> "${root}/guard2.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Guard2 report: all three checked."
 `, { mode: 0o755 });
 writeData();
@@ -462,9 +472,12 @@ if grep -q "build q1" <<<"$p"; then
   touch "${root}/go"
   $C wait --timeout 30 > /dev/null
   $C review $($C jobs | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const j=JSON.parse(d).jobs.at(-1);console.log(j.id)})') accept --note "q1 is in"
+  $C check 1 --note "looked"
 elif grep -q "ask owner" <<<"$p"; then
   $C needs-owner "Pick a color for the button before I go on."
 fi
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Report: done."
 `, { mode: 0o755 });
   const r1 = run("goals", "add", "--goal", "build q1", "--dir", repo);
@@ -570,6 +583,7 @@ if grep -q "retry goal" <<<"$p"; then
   $C delegate --agent grok --files r1.txt --task "add r1 only" >> "${root}/retry.out" 2>&1 || echo "refused-split" >> "${root}/retry.out"
   $C wait --timeout 30 > /dev/null
   $C review $($C jobs | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{console.log(JSON.parse(d).jobs.at(-1).id)})') accept --note "split worked" >> "${root}/retry.out" 2>&1
+  $C check 1 --note "looked"
   $C backlog add --kind test --text "cover the parser edge cases" >> "${root}/retry.out" 2>&1
   $C backlog add --kind review --text "look over the guard design" >> "${root}/retry.out" 2>&1
   $C backlog add --kind nonsense --text "x" >> "${root}/retry.out" 2>&1 || echo "refused-kind" >> "${root}/retry.out"
@@ -653,6 +667,8 @@ touch "${root}/go"
 $C wait --timeout 30 > "${root}/tmpdone-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/tmpdone-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note "ok" >> "${root}/tmpdone.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Tmpdone report: done."
 `, { mode: 0o755 });
 writeData();
@@ -700,6 +716,8 @@ $C delegate --agent devin --files sm2.txt --task "add sm2 selfmerge" >> "${root}
 $C wait --timeout 60 > "${root}/sm-wait2.json"
 id2=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/sm-wait2.json")
 $C review "$id2" accept --note "fine" >> "${root}/sm.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "SM report: done."
 `, { mode: 0o755 });
 writeData();
@@ -741,6 +759,8 @@ $C wait --timeout 60 > "${root}/gv-wait.json"
 $C jobs > "${root}/gv-jobs.json"
 id=$(node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;console.log(js.find(j=>j.files.includes("gv1.txt")&&j.status==="finished").id)' "${root}/gv-jobs.json")
 $C review "$id" accept --note "ok" >> "${root}/gv.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "GV report: done."
 `, { mode: 0o755 });
 writeData();
@@ -789,6 +809,8 @@ $C review "$id2" accept --note "ok" >> "${root}/sf.out" 2>&1
 $C wait --timeout 120 > "${root}/sf-wait3.json"
 id3=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/sf-wait3.json")
 $C review "$id3" accept --note "ok" >> "${root}/sf.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "SF report: done."
 `, { mode: 0o755 });
 writeData();
@@ -831,6 +853,8 @@ $C wait --timeout 90 > "${root}/smx-wait.json"
 id=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/smx-wait.json")
 $C reviews > "${root}/smx-reviews.json"
 $C review "$id" accept --note "fine" >> "${root}/smx.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "SMX report: done."
 `, { mode: 0o755 });
 writeData();
@@ -914,6 +938,8 @@ $C wait --timeout 30 > "${root}/wire-wait.json"
 id=$(grep -o '"id": [0-9]*' "${root}/wire-wait.json" | head -1 | grep -o '[0-9]*')
 $C review "$id" accept --note "ok" >> "${root}/wire.out" 2>&1
 $C route plan >> "${root}/wire.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "Wire report: done."
 `, { mode: 0o755 });
 writeData();
@@ -1004,6 +1030,8 @@ $C wait --timeout 60 > "${root}/ar-wait.json"
 $C jobs > "${root}/ar-jobs.json"
 id=$(node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;console.log(js.find(j=>j.files.includes("ar1.txt")&&j.autoRetry&&["finished","merged"].includes(j.status)).id)' "${root}/ar-jobs.json")
 $C review "$id" accept --note "ok" >> "${root}/ar.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "AR report: done."
 `, { mode: 0o755 });
 writeData();
@@ -1036,6 +1064,8 @@ $C wait --timeout 60 > "${root}/rf-wait2.json"
 id2=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/rf-wait2.json")
 $C review "$id2" accept --note "ok" >> "${root}/rf.out" 2>&1
 $C jobs > "${root}/rf-jobs.json"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "RF report: done."
 `, { mode: 0o755 });
 writeData();
@@ -1074,6 +1104,8 @@ $C batchreview > "${root}/bk-prompt.txt" 2>&1
 node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;const m=js.filter(j=>j.status==="merged").map(j=>j.id);require("fs").writeFileSync(process.argv[2],m[0]+" ok\\n"+m[1]+" fail: sloppy diff\\n")' "${root}/bk-jobs-pre.json" "${root}/bk-verdicts.txt"
 $C batchreview --apply "${root}/bk-verdicts.txt" >> "${root}/bk.out" 2>&1
 $C jobs > "${root}/bk-jobs.json"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "BK report: done."
 `, { mode: 0o755 });
 writeData();

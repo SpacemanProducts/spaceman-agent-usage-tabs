@@ -36,7 +36,7 @@ const DIRS = Object.fromEntries(INSTANCES.map((id) => [id, instStateDir(id, stor
 const proj = (name) => path.join(root, "proj", name);
 const SEED = {
   A: {
-    goal: { id: "g-a", dir: proj("alpha"), status: "running", text: "Alpha sweep.\n1. Collect.\n2. Report." },
+    goal: { id: "g-a", dir: proj("alpha"), status: "running", text: "Alpha sweep.\n1. Collect.\n2. Report.", checked: { 1: "ok" } },
     jobs: [
       { id: 1, goal: "g-a", items: [1], status: "accepted", agent: "devin", dir: proj("alpha"), files: [] },
       { id: 2, goal: "g-a", items: [2], status: "running", agent: "devin", dir: proj("alpha"), files: [], copy: true },
@@ -50,7 +50,7 @@ const SEED = {
     ],
   },
   C: {
-    goal: { id: "g-c", dir: proj("gamma"), status: "running", text: "Gamma docs.\n1. Draft.\n2. Polish." },
+    goal: { id: "g-c", dir: proj("gamma"), status: "running", text: "Gamma docs.\n1. Draft.\n2. Polish.", checked: { 1: "ok" } },
     jobs: [
       { id: 1, goal: "g-c", items: [1], status: "accepted", agent: "devin", dir: proj("gamma"), files: [] },
       { id: 2, goal: "g-c", items: [2], status: "running", agent: "devin", dir: proj("gamma"), files: [], copy: true },

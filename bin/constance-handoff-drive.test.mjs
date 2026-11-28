@@ -115,6 +115,9 @@ if (p.startsWith("Step: plan.")) {
   console.log("Planned items " + todo.join(", ") + ".");
 } else if (p.startsWith("Step: review.")) {
   for (const m of p.matchAll(/^\\{"id":(\\d+),/gm)) C("review", m[1], "accept", "--note", "looks right");
+  // A merged job never ticks its item: she checks the items off herself.
+  const jobs = JSON.parse(C("jobs").stdout).jobs, goal = jobs.at(-1).goal;
+  for (const n of new Set(jobs.filter((j) => j.goal === goal && j.status === "accepted").flatMap((j) => j.items || []))) C("check", String(n), "--note", "looked");
   C("handoff", "problem", "nothing serious, just a reminder to recheck f3");
   console.log("Report: reviewed and accepted.");
 } else {

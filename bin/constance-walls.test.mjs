@@ -94,6 +94,8 @@ $C wait --timeout 60 > "${root}/ar-wait.json"
 $C jobs > "${root}/ar-jobs.json"
 id=$(node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;console.log(js.find(j=>j.files.includes("ar1.txt")&&j.autoRetry&&["finished","merged"].includes(j.status)).id)' "${root}/ar-jobs.json")
 $C review "$id" accept --note "ok" >> "${root}/ar.out" 2>&1
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "AR report: done."
 `, { mode: 0o755 });
 writeData();
@@ -126,6 +128,8 @@ $C wait --timeout 60 > "${root}/rf-wait2.json"
 id2=$(node -e 'const w=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(w.review.id)' "${root}/rf-wait2.json")
 $C review "$id2" accept --note "ok" >> "${root}/rf.out" 2>&1
 $C jobs > "${root}/rf-jobs.json"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "RF report: done."
 `, { mode: 0o755 });
 writeData();
@@ -158,6 +162,8 @@ $C batchreview > "${root}/bk-prompt.txt" 2>&1
 node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;const m=js.filter(j=>j.status==="merged").map(j=>j.id);require("fs").writeFileSync(process.argv[2],m[0]+" ok\\n"+m[1]+" fail: sloppy diff\\n")' "${root}/bk-jobs-pre.json" "${root}/bk-verdicts.txt"
 $C batchreview --apply "${root}/bk-verdicts.txt" >> "${root}/bk.out" 2>&1
 $C jobs > "${root}/bk-jobs.json"
+# A merged job never ticks its item: she ticks it herself.
+$C check 1 --note "looked"
 echo "BK report: done."
 `, { mode: 0o755 });
 writeData();

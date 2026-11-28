@@ -39,17 +39,19 @@ assert.equal(takeNext(dir).text, "B");
 assert.equal(takeNext(dir), null, "empty");
 
 // needsOwner: what stops the queue.
-const g = { id: "g", text: "1. a\n2. b", status: "done" };
+// Item 1 is confirmed (`check 1`); item 2 is still open.
+const g = { id: "g", text: "1. a\n2. b", status: "done", checked: { 1: "ok" } };
 const j = (id, status, items, extra = {}) => ({ id, goal: "g", status, items, ...extra });
-assert.deepEqual(needsOwner(g, [j(1, "accepted", [1]), j(2, "accepted", [2]), j(3, "sent back", [2])]), [], "all merged, all reviewed: move on");
+assert.deepEqual(needsOwner({ ...g, checked: { 1: "ok", 2: "ok" } }, [j(1, "accepted", [1]), j(2, "accepted", [2]), j(3, "sent back", [2])]), [], "all confirmed, all reviewed: move on");
+assert.deepEqual(needsOwner(g, [j(1, "accepted", [1]), j(2, "accepted", [2])]), ["item 2 of the checklist not done"], "merged work alone finishes nothing");
 assert.deepEqual(needsOwner(g, [j(1, "accepted", [1])]), ["item 2 of the checklist not done"]);
 assert.deepEqual(needsOwner(g, [j(1, "accepted", [1])], { practice: true }), [], "practice merges nothing, so the checklist doesn't stop it");
-assert.deepEqual(needsOwner({ ...g, checked: { 2: "by her" } }, [j(1, "accepted", [1])]), [], "an item she ticked herself counts");
+assert.deepEqual(needsOwner({ ...g, checked: { 1: "ok", 2: "by her" } }, [j(1, "accepted", [1])]), [], "an item she ticked herself counts");
 assert.deepEqual(needsOwner(g, [j(1, "accepted", [1]), j(2, "conflict", [2])]), ["job 2 hit a merge conflict", "item 2 of the checklist not done"]);
 assert.deepEqual(needsOwner(g, [j(1, "finished", [1]), j(2, "finished", [2]), j(3, "held", [])], { practice: true }), ["jobs 1, 2 never got reviewed", "job 3 still running"]);
 assert.deepEqual(needsOwner(g, [j(1, "finished", [1], { summary: "(practice run: the prompt is in the log, nothing was launched)" })], { practice: true }), [], "unreviewed practice jobs are fine");
 assert.deepEqual(needsOwner({ ...g, status: "failed" }, [], { practice: true }), ["she couldn't finish the goal"]);
-assert.deepEqual(needsOwner({ ...g, needsOwner: "Pick a color for the button" }, [j(1, "accepted", [1, 2])]), ["Pick a color for the button"], "her own flag");
+assert.deepEqual(needsOwner({ ...g, checked: { 1: "ok", 2: "ok" }, needsOwner: "Pick a color for the button" }, [j(1, "accepted", [1, 2])]), ["Pick a color for the button"], "her own flag");
 assert.deepEqual(needsOwner({ id: "g", text: "one thing", status: "done" }, []), [], "a single-item goal with no jobs (she did it herself) moves on");
 assert.deepEqual(needsOwner(g, [j(1, "accepted", [1]), { id: 5, goal: "other", status: "conflict" }], { practice: true }), [], "another goal's jobs don't count");
 

@@ -113,6 +113,6 @@ export function stepPrompt({ kind, dir = "", handoff, handoffPath = "", lessons 
     P.push("", "Jobs to review (oldest finish first). For each: check its report against the goal; read the full diff yourself only when the change is risky or the report doesn't add up; compare with any job listed under checkAgainst. Fix small problems yourself or send it back with a new delegate (`--again ID`). Then `C review ID accept|send-back --note \"...\"`.");
     for (const j of batch) P.push("", JSON.stringify(j));
   }
-  P.push("", "Before you end: record what the next session must know — `C handoff decide \"...\"` for each decision you made, `C handoff problem \"...\"` for anything unresolved (`C handoff solved N` when one is fixed), and `C handoff next \"...\"` for notes to the next session. One line each. If the goal is finished (every item ticked, no open jobs), end with the short plain report for the owner.");
+  P.push("", "Before you end: record what the next session must know — `C handoff decide \"...\"` for each decision you made, `C handoff problem \"...\"` for anything unresolved (`C handoff solved N` when one is fixed), and `C handoff next \"...\"` for notes to the next session. One line each. For every item marked merged but NOT confirmed that has no open job, check the whole item in the code, then `C check N --note \"...\"` or delegate what is missing. If the goal is finished (every item ticked, no open jobs), end with the short plain report for the owner.");
   return P.join("\n") + lessons + (milk ? "\n" + milk : "") + rules;
 }
