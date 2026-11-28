@@ -11,9 +11,13 @@
 //                        O_EXCL lock file, seeded once from every instance's
 //                        jobs.json
 //   branchFor(id, jobId) / worktreeFor(id, jobId, env)
-//   claimRepo(id, dir, shared)     one Constance per git repository; returns
+//   claimRepo(id, dir, shared, opts)   one Constance per git repository; returns
 //                        { repo, release() }, throws when another LIVE instance
-//                        holds it. releaseRepo(id, dir, shared) releases on stop.
+//                        holds it. opts.pid (default process.pid) is the pid
+//                        recorded in the claim — pass the instance's long-lived
+//                        driver pid when claiming from a short-lived command.
+//                        releaseRepo(id, dir, shared, opts) releases on stop;
+//                        repoHolder(dir, shared, opts) reports the LIVE holder.
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
@@ -136,12 +140,14 @@ const readClaim = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf
 
 // Claim `dir`'s repository for instance `id`. Throws when another LIVE instance
 // holds it; a dead holder's claim is taken over. Returns { repo, release() }.
-export function claimRepo(id, dir, shared, { env = process.env } = {}) {
+// opts.pid is stored in the claim (default process.pid): a short-lived command
+// can record the instance's long-lived driver pid so the claim stays live.
+export function claimRepo(id, dir, shared, { env = process.env, pid = process.pid } = {}) {
   id = checkId(id);
   const repo = repoKey(dir, env);
   fs.mkdirSync(claimsDir(shared), { recursive: true });
   const file = claimFile(shared, repo);
-  const claim = { instance: id, pid: process.pid, repo, at: Date.now() };
+  const claim = { instance: id, pid, repo, at: Date.now() };
   for (;;) {
     try {
       const fd = fs.openSync(file, "wx");
@@ -159,16 +165,25 @@ export function claimRepo(id, dir, shared, { env = process.env } = {}) {
       try { fs.unlinkSync(file); } catch {}
     }
   }
-  return { repo, release: () => releaseClaim(file, id) };
+  return { repo, release: () => releaseClaim(file, id, pid) };
 }
 
-function releaseClaim(file, id) {
+function releaseClaim(file, id, pid) {
   const held = readClaim(file);
-  if (held && held.instance === id) { try { fs.unlinkSync(file); } catch {} }
+  if (held && held.instance === id && held.pid === pid) { try { fs.unlinkSync(file); } catch {} }
 }
 
-// Release on stop: removes the claim only when it is this instance's.
-export function releaseRepo(id, dir, shared, { env = process.env } = {}) {
+// Release on stop: removes the claim only when it is this instance's and was
+// recorded under opts.pid (default process.pid).
+export function releaseRepo(id, dir, shared, { env = process.env, pid = process.pid } = {}) {
   id = checkId(id);
-  releaseClaim(claimFile(shared, repoKey(dir, env)), id);
+  releaseClaim(claimFile(shared, repoKey(dir, env)), id, pid);
+}
+
+// The LIVE claim on `dir`'s repository, as { instance, pid }, or null when
+// there is none or its recorded pid is gone. Read-only.
+export function repoHolder(dir, shared, { env = process.env } = {}) {
+  const held = readClaim(claimFile(shared, repoKey(dir, env)));
+  if (held && pidAlive(held.pid)) return { instance: held.instance, pid: held.pid };
+  return null;
 }
