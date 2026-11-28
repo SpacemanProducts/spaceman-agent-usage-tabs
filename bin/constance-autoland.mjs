@@ -2,8 +2,8 @@
 // replacing the old self-merge decision (which failed every time: it demanded
 // the whole suite green for every tiny job). The gate is the guard's clean
 // bill, a diff inside the job's allowed files, and the project's AFFECTED
-// tests only — never the full suite, which runs once every FULL_SUITE_EVERY
-// landings and once at every goal end instead.
+// tests only — never the full suite, which the land-suite watchdog runs once
+// every FULL_SUITE_EVERY landings (constance-landsuite.mjs).
 //
 // Everything here is pure data or pure functions; the caller injects and runs
 // the steps planLanding returns. Nothing in this file spawns, locks or merges.
@@ -52,18 +52,4 @@ export function planLanding(job = {}) {
       onRebaseMoved: { kind: "test", tests, lock: false, sandbox: "suite" },
     },
   ];
-}
-
-// Counts landings in a plain state object the caller saves. `landed` is true
-// only for a landing that actually happened. runFullSuite is true on every
-// FULL_SUITE_EVERY-th landing so the suite still gets exercised regularly.
-export function landingCounter(state = {}, landed = false) {
-  const next = { ...(state || {}), landed: (state?.landed || 0) + (landed ? 1 : 0) };
-  return { state: next, runFullSuite: landed === true && next.landed % FULL_SUITE_EVERY === 0 };
-}
-
-// The full suite always runs once when a goal ends, whatever the landing
-// count says — a goal's last merge is the one most worth re-checking whole.
-export function fullSuiteAtGoalEnd() {
-  return true;
 }
