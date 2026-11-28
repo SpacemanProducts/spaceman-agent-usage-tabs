@@ -28,6 +28,8 @@ Item {
 
   property alias folderBrowser: folderBrowser
   property alias nameAsker: nameAsker
+  property alias repoLister: repoLister
+  property alias zenityCheck: zenityCheck
 
   property bool agentHereOpen: false
   property var folderUsageRecords: []
