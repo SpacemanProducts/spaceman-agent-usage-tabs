@@ -377,6 +377,16 @@ export function afterGoal() {
   if (notes.length) store.log({ kind: "note", text: `Goal ended with: ${notes.join("; ")}. The queue goes on.` });
   recordHistory();
   try { ratioReportFor(g); } catch (e) { store.log({ kind: "note", text: `Ratio report not written: ${e.message}` }); }
+  // The ended goal's productivity record (constance-productivity.build): pass
+  // what this file has — the rest stays null and lands in missing[]. A failure
+  // is a note, never a throw: the goal queue must still advance.
+  try {
+    const finishedAt = Number(g.finishedAt) || Date.now(), startedAt = Number(g.startedAt) || 0;
+    saveProductivity(store.dir, buildProductivity({ goalId: g.id,
+      jobs: s.jobs.filter((j) => j && j.goal === g.id),
+      durationMs: finishedAt > startedAt ? finishedAt - startedAt : null,
+      sessionPct: sessionPct(), at: finishedAt }));
+  } catch (e) { store.log({ kind: "note", text: `Productivity record not written: ${e.message}` }); }
   const q = readGoalQueue(store.dir);
   if (stop.length) {
     const text = stop.join("; ");
