@@ -1,0 +1,332 @@
+import QtQuick
+import QtQuick.Controls
+import qs.Commons
+import qs.Ui
+
+// Settings view: the gear panel's switches, tab visibility, order reset and CSV export.
+// Extracted verbatim from Panel.qml so it can be reviewed and reused on its own.
+Column {
+  id: settingsView
+
+  // The panel root, passed in by the parent (replaces the Panel.qml `root` id).
+  property var root
+  // The CSV export Process, still owned by Panel.qml (replaces the `csvExporter` id).
+  property var csvExporter
+
+  visible: root.settingsOpen
+  width: parent.width
+  spacing: Style.space(8)
+
+  PanelSectionHeader { width: parent.width; text: "START" }
+  SettingSwitch {
+    width: parent.width
+    label: "Skip permission prompts"
+    checked: root.skipPermissions
+    onToggled: root.writeSetting(["skipPermissions", String(!root.skipPermissions)])
+  }
+
+  PanelSectionHeader { width: parent.width; text: "DISPLAY" }
+  SettingSwitch {
+    width: parent.width
+    label: "Hide agents that aren't installed"
+    checked: root.hideUninstalled
+    onToggled: root.writeSetting(["hideUninstalledAgents", String(!root.hideUninstalled)])
+  }
+  SettingSwitch {
+    width: parent.width
+    label: "Show unused models"
+    checked: root.showUnusedModels
+    onToggled: root.writeSetting(["showUnusedModels", String(!root.showUnusedModels)])
+  }
+
+  PanelSectionHeader { width: parent.width; text: "ALERTS" }
+  SettingSwitch {
+    width: parent.width
+    label: "Write a handoff note near the limit"
+    checked: root.handoffNote
+    onToggled: root.writeSetting(["handoffNote", String(!root.handoffNote)])
+  }
+  SettingSwitch {
+    width: parent.width
+    label: "Angry robot when a limit is used up"
+    checked: root.angryRobot
+    onToggled: root.writeSetting(["angryRobot", String(!root.angryRobot)])
+  }
+
+  PanelSectionHeader { width: parent.width; text: "RESET CELEBRATION" }
+  SettingSwitch {
+    width: parent.width
+    label: "Reset animation"
+    checked: root.resetAnimation
+    onToggled: root.writeSetting(["resetAnimation", String(!root.resetAnimation)])
+  }
+  SettingSwitch {
+    width: parent.width
+    label: "Open panel on reset"
+    checked: root.autoOpenOnReset
+    onToggled: root.writeSetting(["autoOpenOnReset", String(!root.autoOpenOnReset)])
+  }
+  SettingSwitch {
+    width: parent.width
+    label: "Reset sound"
+    checked: root.resetSound
+    onToggled: root.writeSetting(["resetSound", String(!root.resetSound)])
+  }
+  VolumeRow {
+    width: parent.width
+    enabled: root.resetSound
+    volume: root.resetVolume
+    onStep: function(delta) { root.writeSetting(["volume", String(Math.max(0, Math.min(100, root.resetVolume + delta)))]) }
+    onPlay: root.playTest()
+  }
+  // Replays each kind of celebration on demand.
+  Flow {
+    width: parent.width
+    spacing: Style.space(8)
+    Repeater {
+      model: root.testButtons
+      Rectangle {
+        required property var modelData
+        width: testLabel.implicitWidth + Style.space(24)
+        height: testLabel.implicitHeight + Style.space(14)
+        radius: Style.cornerRadius
+        color: testArea.containsMouse ? root.track : "transparent"
+        border.width: 1
+        border.color: root.foreground
+        Text {
+          id: testLabel
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: modelData.text
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+        }
+        MouseArea {
+          id: testArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          onClicked: root.pressTest(modelData)
+        }
+      }
+    }
+  }
+
+  PanelSectionHeader { width: parent.width; text: "TABS" }
+  // One switch per agent, two to a row to keep the menu short. Reorder by dragging the chips.
+  Flow {
+    width: parent.width
+    spacing: Style.space(16)
+    Repeater {
+      model: root.allOrdered
+      SettingSwitch {
+        required property var modelData
+        width: (settingsView.width - Style.space(16)) / 2
+        label: modelData.name + (modelData.installed === false ? " (not installed)" : "")
+        // Only an installed agent can be hidden by choice; an uninstalled
+        // one follows "Hide agents that aren't installed".
+        enabled: modelData.installed !== false
+        checked: root.isShownTab(modelData)
+        onToggled: root.writeSetting(["hidden", modelData.id, String(root.isShownTab(modelData))])
+      }
+    }
+  }
+  // Restores the default order: Claude Code, Antigravity, Grok, Codex, and the rest.
+  Rectangle {
+    width: resetOrderLabel.implicitWidth + Style.space(24)
+    height: resetOrderLabel.implicitHeight + Style.space(14)
+    radius: Style.cornerRadius
+    color: resetOrderArea.containsMouse ? root.track : "transparent"
+    border.width: 1
+    border.color: root.foreground
+    Text {
+      id: resetOrderLabel
+      anchors.centerIn: parent
+      textFormat: Text.PlainText
+      text: "Reset order"
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+    }
+    MouseArea { id: resetOrderArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.resetOrder() }
+    PanelToolTip { visible: resetOrderArea.containsMouse; text: "Back to Claude Code, Antigravity, Grok, Codex, and the rest"; fontFamily: root.fontFamily }
+  }
+  Text {
+    width: parent.width
+    textFormat: Text.PlainText
+    text: "Drag a chip to reorder; the first tab becomes Omarchy's default agent. A tab you hide stays hidden until you show it again. Agents you install later appear automatically, at the end."
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
+  }
+  PanelSectionHeader { width: parent.width; text: "DATA" }
+  Column {
+    width: parent.width
+    spacing: Style.space(4)
+    Item {
+      width: parent.width
+      height: Math.max(exportLabel.implicitHeight, exportBtn.implicitHeight)
+      Text {
+        id: exportLabel
+        anchors.verticalCenter: parent.verticalCenter
+        width: parent.width - exportBtn.width - Style.space(12)
+        textFormat: Text.PlainText
+        text: "Export usage history (CSV)"
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body
+      }
+      Rectangle {
+        id: exportBtn
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        width: exportBtnLabel.implicitWidth + Style.space(24)
+        height: exportBtnLabel.implicitHeight + Style.space(12)
+        radius: Style.cornerRadius
+        color: exportArea.containsMouse && !csvExporter.running ? root.track : "transparent"
+        border.width: 1
+        border.color: root.foreground
+        Text {
+          id: exportBtnLabel
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: csvExporter.running ? "Exporting…" : "Export"
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+        MouseArea {
+          id: exportArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          enabled: !csvExporter.running
+          onClicked: root.runCsvExport()
+        }
+      }
+    }
+    Text {
+      visible: root.csvExportStatus !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: root.csvExportStatus
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+  }
+
+  Text {
+    visible: root.pluginVersion !== ""
+    width: parent.width
+    textFormat: Text.PlainText
+    text: "Cook Meter v" + root.pluginVersion
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
+
+  component SettingSwitch: Item {
+    id: sw
+    property string label: ""
+    property bool checked: false
+    property color foreground: root.foreground
+    property color trackColor: root.track
+    property color onColor: root.green
+    property string fontFamily: root.fontFamily
+    signal toggled()
+    height: Math.max(swLabel.implicitHeight, Style.space(20)) + Style.space(6)
+    opacity: enabled ? 1 : 0.4
+    Text {
+      id: swLabel
+      anchors.verticalCenter: parent.verticalCenter
+      width: parent.width - Style.space(52)
+      textFormat: Text.PlainText
+      text: sw.label
+      color: sw.foreground
+      font.family: sw.fontFamily
+      font.pixelSize: Style.font.body
+      wrapMode: Text.WordWrap
+    }
+    Rectangle {
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      width: Style.space(38)
+      height: Style.space(20)
+      radius: height / 2
+      color: sw.checked ? sw.onColor : sw.trackColor
+      border.width: 1
+      border.color: Qt.rgba(sw.foreground.r, sw.foreground.g, sw.foreground.b, 0.4)
+      Rectangle {
+        width: parent.height - Style.space(6)
+        height: width
+        radius: width / 2
+        anchors.verticalCenter: parent.verticalCenter
+        x: sw.checked ? parent.width - width - Style.space(3) : Style.space(3)
+        color: sw.foreground
+      }
+    }
+    MouseArea {
+      anchors.fill: parent
+      enabled: sw.enabled
+      cursorShape: Qt.PointingHandCursor
+      onClicked: sw.toggled()
+    }
+  }
+
+  // Sound volume: - / + in steps of 10, the level, and a play button to hear it.
+  component VolumeRow: Item {
+    id: vr
+    property int volume: 60
+    property color foreground: root.foreground
+    property color trackColor: root.track
+    property string fontFamily: root.fontFamily
+    signal step(int delta)
+    signal play()
+    height: Style.space(30)
+    opacity: enabled ? 1 : 0.4
+    Text {
+      anchors.verticalCenter: parent.verticalCenter
+      textFormat: Text.PlainText
+      text: "Sound volume"
+      color: vr.foreground
+      font.family: vr.fontFamily
+      font.pixelSize: Style.font.body
+    }
+    Row {
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(6)
+      Repeater {
+        model: [{ glyph: "\u2212", delta: -10 }, { glyph: "+", delta: 10 }]
+        Rectangle {
+          required property var modelData
+          width: Style.space(26); height: Style.space(24); radius: Style.cornerRadius
+          color: vr.trackColor
+          Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: modelData.glyph; color: vr.foreground; font.family: vr.fontFamily; font.pixelSize: Style.font.body }
+          MouseArea { anchors.fill: parent; enabled: vr.enabled; cursorShape: Qt.PointingHandCursor; onClicked: vr.step(modelData.delta) }
+        }
+      }
+      Text {
+        width: Style.space(42)
+        anchors.verticalCenter: parent.verticalCenter
+        horizontalAlignment: Text.AlignHCenter
+        textFormat: Text.PlainText
+        text: vr.volume + "%"
+        color: vr.foreground
+        font.family: vr.fontFamily
+        font.pixelSize: Style.font.body
+        font.bold: true
+      }
+      Rectangle {
+        width: Style.space(26); height: Style.space(24); radius: Style.cornerRadius
+        color: vr.trackColor
+        Text { anchors.centerIn: parent; textFormat: Text.PlainText; text: "\u25b6"; color: vr.foreground; font.family: vr.fontFamily; font.pixelSize: Style.font.caption }
+        MouseArea { anchors.fill: parent; enabled: vr.enabled; cursorShape: Qt.PointingHandCursor; onClicked: vr.play() }
+      }
+    }
+  }
+}
