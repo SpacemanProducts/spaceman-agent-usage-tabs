@@ -289,8 +289,13 @@ you give her a goal.
   and a plan step waits when the next free Devin slot belongs to a sibling (`poolPlanGate` in `constance-driverloop.mjs`).
   Two instances never work one repo folder at once — a project-folder job claims its repo first (`claimRepo` in
   `constance-handouts.mjs`). The panel's overview lists one row per instance above the goal box and its switcher arrows between
-  them; every Constance command the panel runs carries `CONSTANCE_INSTANCE`. Still groundwork: the pool's own session
-  acquire/release and memory gate have no callers, and there is no launcher beyond the env var.
+  them; every Constance command the panel runs carries `CONSTANCE_INSTANCE`. The pool file is
+  now only a lock target: the earlier session acquire/release and memory gate are gone, and
+  `constance-pool.mjs` keeps just the planning decisions (`nextInstance`/`planningAllowed`,
+  used by `poolPlanGate` in `constance-driverloop.mjs`); the 10-session cap lives in
+  `copySlotsEverywhere`/`claimCopy` under the shared lock. `add-instance` provisions a missing
+  B or C state dir without a terminal, but launching still goes through `CONSTANCE_INSTANCE` —
+  there is no separate launcher.
 - **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
   agent — Devin's ceiling is 10, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
