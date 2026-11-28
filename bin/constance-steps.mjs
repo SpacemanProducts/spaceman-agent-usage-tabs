@@ -19,6 +19,7 @@
 // carries `nudge: true`; past MAX_NUDGES of those the goal ends, as before.
 
 import { shouldPlan } from "./constance-slots.mjs";
+import { parseItemArg } from "./constance-checklist.mjs";
 
 export const MAX_NUDGES = 3;
 export const REVIEW_BATCH = 3;              // this many waiting reviews start a batch at once
@@ -63,9 +64,17 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
   if (inFlight.length) {
     // Jobs in flight don't idle a free agent slot: shouldPlan() (constance-slots.mjs)
     // plans while a session slot is free, the ready queue is under READY_MAX and
-    // items are still open. A due review batch above still wins over plan, and a
-    // stalled plan keeps the same nudge cap as any other step.
-    if (shouldPlan({ freeSlots, readyTasks, openItems, planning })) {
+    // items are still open. Only items no open job is tagged to count: an item
+    // whose jobs are all running, queued or awaiting review has nothing new to
+    // plan, and counting it would plan a step that moves nothing. Coverage
+    // comes from the jobs' own --item tags (inFlight/reviewable carry them);
+    // an untagged job claims no item, so a single-item goal's copies still
+    // leave the item plannable. A due review batch above still wins over plan,
+    // and a stalled plan keeps the same nudge cap as any other step.
+    const covered = new Set();
+    for (const j of [...inFlight, ...reviewable]) for (const n of parseItemArg(j.items)) covered.add(n);
+    const unplanned = openItems.filter((i) => !covered.has(i.n));
+    if (shouldPlan({ freeSlots, readyTasks, openItems: unplanned, planning })) {
       if (stalled && nudges >= MAX_NUDGES) return { action: "done", why: "no progress after the nudges" };
       return { action: "plan", ...nudge };
     }
