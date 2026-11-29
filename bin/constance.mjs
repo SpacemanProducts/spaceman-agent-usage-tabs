@@ -20,6 +20,10 @@
 //   check N [--note TEXT]       tick checklist item N that she did herself
 //   needs-owner TEXT            the goal ends needing the owner: the goal queue stops instead of moving on
 //   job ID                      one job in full (prompt, report, review, its log lines) for the panel's card
+//   joblog [--format jsonl|csv] [--since ISO-DATE] [--export FILE]
+//                               her per-job launch log (already redacted, never tokens):
+//                               print it, or write the same text to FILE — never inside the
+//                               plugin folder, where a write would reload the shell
 //   goals [add --goal T --dir D | rm ID | edit ID [--goal T] [--dir D] | move ID up|down|top|N | next]
 //                               the owner's goal queue (the panel's GOAL QUEUE); no subcommand lists it
 //   note TEXT                   a line in the owner's log
@@ -71,6 +75,7 @@ import { dispatch } from "./constance-commands.mjs";
 import { doctor, formatReport, redact } from "./constance-doctor.mjs";
 import { realProbes } from "./constance-doctor-probes.mjs";
 import { main as uninstallMain } from "./constance-uninstall.mjs";
+import { exportLog } from "./constance-joblog.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
@@ -859,6 +864,26 @@ function uninstallCmd() {
   process.exit(uninstallMain(rest));
 }
 
+// `joblog`: her per-job launch log (bin/constance-joblog.mjs's job-log.jsonl —
+// records are already redacted there, so nothing here can print a token).
+// Prints jsonl to stdout by default; --format csv, --since DATE and
+// --export FILE (a write inside the plugin folder would reload the shell, so
+// it is refused) are the only options.
+function joblogCmd() {
+  const format = arg("--format") || "jsonl";
+  if (format !== "jsonl" && format !== "csv") fail("Usage: joblog [--format jsonl|csv] [--since ISO-DATE] [--export FILE]");
+  const since = arg("--since") || null;
+  const file = arg("--export");
+  const text = exportLog(store.dir, { format, since });
+  if (!file) { process.stdout.write(text); return; }
+  const target = path.resolve(file);
+  const plugins = path.join(process.env.HOME || "", ".config", "omarchy", "plugins");
+  if (plugins && (target === plugins || target.startsWith(plugins + path.sep)))
+    fail(`Refusing to write inside the plugin folder (${plugins}): a write there reloads the shell.`);
+  try { writeAtomic(target, text); } catch (e) { fail(`could not write ${target}: ${e && e.message ? e.message : e}`); }
+  out(`wrote ${target}`);
+}
+
 const cmd = process.argv[2];
 if (process.argv[1] === SELF) {
   // A closed pipe (e.g. `status | head -1`) must end quietly, not with an 'write EPIPE' stack trace.
@@ -869,6 +894,7 @@ if (process.argv[1] === SELF) {
   if (cmd === "fullsuite") await fullSuiteRun();
   else if (cmd === "doctor") doctorCmd();
   else if (cmd === "uninstall") uninstallCmd();
+  else if (cmd === "joblog") joblogCmd();
   else await dispatch(cmd, {
     start: startGoal, drive, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
