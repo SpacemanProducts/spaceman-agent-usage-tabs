@@ -9,6 +9,7 @@
 // own limit bars, not Claude's "hit your limit" exit.
 import { limitWall } from "./constance-wall.mjs";
 import { loadCatalog, rankModels } from "./model-catalog.mjs";
+import { EFFORTS, DEFAULT_TIMEOUT_SEC } from "./agy-headless.mjs";
 
 export const BRAINS = {
   claude: { id: "claude", name: "Claude Code", cli: "claude" },
@@ -144,14 +145,24 @@ export const LEAD_RULES = Object.freeze({
 
 // The argv for one run of her brain. claude gets the role as a system prompt and can resume a
 // session; the other brains have no system-prompt flag, so the role is folded into the prompt
-// (agy always starts fresh; grok/copilot resume with -r, codex with `exec resume`).
-export function brainCommand({ brain, model, role, prompt, session, resume } = {}) {
+// (agy always starts fresh; grok/copilot resume with -r, codex with `exec resume`). agy also
+// gets --print-timeout (default 1800s; agy's 0s "wait forever" is never emitted — a brain step
+// must not hang) and --effort only when the caller passes a known level (an `effort` option,
+// a `constanceBrainEffort` option, or settings.constanceBrainEffort; anything unset or not in
+// EFFORTS omits the flag — never guess a level).
+export function brainCommand({ brain, model, role, prompt, session, resume, effort, constanceBrainEffort, timeoutSec, settings } = {}) {
   const id = typeof brain === "string" ? brain : brain?.id;
   const text = `${role}\n\n${prompt}`;
   if (id === "antigravity") {
+    const sec = Number(timeoutSec);
+    const timeout = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : DEFAULT_TIMEOUT_SEC;
+    const wantEffort = effort ?? constanceBrainEffort ?? settings?.constanceBrainEffort;
+    const e = wantEffort == null || wantEffort === "" ? null : String(wantEffort).toLowerCase();
     return {
       cmd: "agy",
       args: ["--dangerously-skip-permissions", "--output-format", "json",
+        "--print-timeout", `${timeout}s`,
+        ...(e && EFFORTS.includes(e) ? ["--effort", e] : []),
         ...(model ? ["--model", model] : []), "-p", text],
     };
   }
