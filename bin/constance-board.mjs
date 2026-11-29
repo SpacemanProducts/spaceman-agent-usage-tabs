@@ -50,10 +50,11 @@ export function cards({ jobs = [], goal = null, queue = [], live = {}, names = (
       canTakeOver: j.status === "running" && !j.handedFrom && j.agent !== "claude",
       handedFrom: j.handedFrom ? String(j.handedFrom.worker || names(j.handedFrom.agent)) : "",
       sandboxLevel: j.sandboxLevel || "strict", host: j.sandboxLevel === "host", levelWhy: j.levelWhy || "",
+      routeWhy: String(j.routeWhy || "").trim().slice(0, 200),
     };
   });
   for (const q of queue) out.push({ id: null, key: `queue-${q.id}`, worker: q.agent ? names(q.agent) : "next free agent", agent: q.agent || "", status: "queued",
-    title: clip(firstLine(q.task), 60), files: q.files || [], tokens: null, tokensText: "", startedAt: null, endedAt: null, createdAt: q.at || null, result: "", items: [] });
+    title: clip(firstLine(q.task), 60), files: q.files || [], tokens: null, tokensText: "", startedAt: null, endedAt: null, createdAt: q.at || null, result: "", items: [], routeWhy: "" });
   return out;
 }
 
