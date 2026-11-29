@@ -37,6 +37,7 @@ import { milkLabel } from "./constance-brain.mjs";
 import { tiles, isLargePlan } from "./constance-tiles.mjs";
 import { loadCatalog, plansFor } from "./model-catalog.mjs";
 import { firstRunCard } from "./constance-firstrun.mjs";
+import { resolveLevel, describe as describeLevel, validateEntry } from "./constance-levels.mjs";
 
 // The pieces of statusPayload() that stayed in constance.mjs (the sweep, slot
 // filling and the copies view): bound once by constance.mjs at startup.
@@ -343,6 +344,32 @@ export function ratioReportFor(g) {
   for (const l of saveReport(store.dir, report)) addLesson(l, store.dir);
 }
 
+// The red host-level banner's feed (PanelHostBanner.qml `levels`): every
+// constanceSandboxLevels entry at level "host" that is still in force — the
+// same resolveLevel/validateEntry rules the launcher uses decide "active", so
+// an expired or malformed entry never reaches the panel. Each row is
+// {agent, folder, expiresAt, exposes, promisesLost}; `promisesLost` is
+// describe()'s brokenPromises under the name the QML reads.
+function hostLevelsView(settings) {
+  const list = Array.isArray(settings?.constanceSandboxLevels) ? settings.constanceSandboxLevels : [];
+  const now = Date.now();
+  const rows = [];
+  for (const e of list) {
+    if (!e || typeof e !== "object" || e.level !== "host") continue;
+    const agent = typeof e.agent === "string" ? e.agent.trim() : "";
+    const project = typeof e.project === "string" ? e.project.trim() : "";
+    if (!agent || agent === "*" || !project || project === "*") continue;
+    const opts = { home: ENV.HOME, project };
+    let r;
+    try { r = resolveLevel(settings, agent, project, now, opts); } catch { continue; }
+    if (r?.level !== "host" || validateEntry(e, now, opts).length) continue;
+    const d = describeLevel(e);
+    rows.push({ agent, folder: project, expiresAt: r.expiresAt ?? e.expiresAt ?? null,
+      exposes: d.exposes, promisesLost: d.brokenPromises });
+  }
+  return rows;
+}
+
 // status.milk: the slider's policy plus the step it sits on (name, one-line
 // description) and the five steps themselves, so the panel can caption the
 // knob without duplicating bin/constance-milk.mjs. Additive fields only.
@@ -394,8 +421,14 @@ export function statusPayload() {
   const brain = { id: b.id, name: b.name, wanted: b.wanted, ok: b.ok, why: b.why || "",
     model: b.id !== "claude" ? (brainTop(d, b)?.name || "") : modelName(s.goal?.model || "opus"),
     milkLabel: milkLabel(b.id), lead };
+  // Active host-level entries for PanelHostBanner; a read failure is a calm
+  // empty list plus hostLevelsError, never a thrown status.
+  let hostLevels = [], hostLevelsError = null;
+  try { hostLevels = hostLevelsView(readSettings()); }
+  catch (e) { hostLevelsError = String(e?.message || e); }
   return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
     leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
+    hostLevels, hostLevelsError,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
 }
 
