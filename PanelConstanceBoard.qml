@@ -460,6 +460,18 @@ Column {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
+            // Host-level job (no sandbox): why, in red, one line, open or closed.
+            Text {
+              visible: !!jobCard.modelData.host
+              width: parent.width
+              textFormat: Text.PlainText
+              maximumLineCount: 1
+              elide: Text.ElideRight
+              text: "Host: no sandbox for this job — " + (jobCard.modelData.levelWhy || "no reason given")
+              color: root.red
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
             // Give it to the Lead Chef: on every running card the Lead Chef doesn't already have; filled orange when stuck.
             MiniChip {
               visible: !!jobCard.modelData.canTakeOver && !root.constance.practice
