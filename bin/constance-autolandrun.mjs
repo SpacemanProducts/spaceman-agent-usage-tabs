@@ -138,7 +138,7 @@ export async function runLanding(job = {}, deps = {}) {
     const branch = job.branch || "";
     // The .test.mjs list comes from the job's diff, not from job.tests: the
     // plan's steps carry the shape, affectedTests carries what can break.
-    const affected = affectedTests(repo, changedPathsOf(job, deps));
+    const affected = affectedTests(job.worktree || repo, changedPathsOf(job, deps));
     const tests = Array.isArray(affected.tests) ? affected.tests : [];
 
     const runAffected = async () => affectedFromSuite(await deps.runSuite(worktree, tests), tests);
