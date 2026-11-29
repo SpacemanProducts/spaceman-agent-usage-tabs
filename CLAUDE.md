@@ -132,7 +132,7 @@ keeps the developer in flow:
   finished a tiny job; Grok wrote it, then hit its free limit; Codex and Cursor were at
   their free limits. Devin and Copilot ran rm/mv on outside canaries and got EROFS.
   Antigravity refused to run the command.
-  Practice mode (`constancePractice` setting, panel switch, ON by default for now): `delegate` only
+  Practice mode (`constancePractice` setting, panel switch, OFF by default since 1.59.0): `delegate` only
   logs the agent, reason and full prompt (kind `practice`) and the job is born finished — nothing
   launches, nothing changes. Model fallback (`bin/constance-model.mjs`): a plan rejection of the
   model ("issue with the selected model … may not have access") drops her opus→sonnet→haiku, logs
