@@ -66,9 +66,6 @@ const optional = [
   ["ffplay", "reset sound via ffmpeg"],
   ["secret-tool", "Antigravity login kept in the keyring"],
   ["gh", "Copilot usage numbers (gh auth login)"],
-  ["python3", "Claude Squad window driving"],
-  ["tmux", "Claude Squad sessions"],
-  ["cs", "Claude Squad itself (the CS button offers to install it)"],
 ];
 const found = new Map();
 for (const [cmd, what] of optional) if (which(cmd)) found.set(cmd, what);
@@ -85,9 +82,6 @@ if (found.has("secret-tool")) ok("secret-tool", found.get("secret-tool"));
 else info("secret-tool", "missing — only matters if Antigravity keeps its login in the keyring");
 if (found.has("gh")) ok("gh", found.get("gh"));
 else info("gh", "missing — the Copilot tab shows no usage numbers (gh auth login also needed)");
-const squadBits = ["python3", "tmux", "cs"].filter((c) => found.has(c));
-if (squadBits.length === 3) ok("python3 + tmux + cs", "Claude Squad");
-else info("python3 / tmux / cs", `found: ${squadBits.join(", ") || "none"} — the CS button can install cs; python3 and tmux come with Omarchy`);
 
 // Which agent tabs will show data: the CLIs the collectors look for.
 const AGENTS = [
