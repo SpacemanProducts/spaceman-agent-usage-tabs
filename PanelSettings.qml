@@ -184,6 +184,17 @@ Column {
     font.pixelSize: Style.font.caption
     wrapMode: Text.WordWrap
   }
+  // Each agent's detected plan, one line each; when detection can't tell the
+  // tiers apart the candidates get chips that save constancePlanPick.
+  Repeater {
+    model: root.allOrdered.filter(function(a) { return a && a.planDetect && typeof a.planDetect === "object" })
+    PanelPlanPick {
+      required property var modelData
+      width: settingsView.width
+      root: settingsView.root
+      agent: modelData
+    }
+  }
   PanelSectionHeader { width: parent.width; text: "SANDBOX ACCESS" }
   // Constance's sandbox escapes, all off until the owner flips one: a keyring
   // agent's login lives in the desktop keyring (the secrets-only D-Bus proxy can
