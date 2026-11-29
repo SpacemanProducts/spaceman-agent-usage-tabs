@@ -21,6 +21,7 @@ import { sample as slotSample, append as slotAppend } from "./constance-slotsamp
 import { memoryOf } from "./constance-handoff.mjs";
 import { readWeekState, writeWeekState, weekStatus } from "./constance-weekwire.mjs";
 import { scoreRows, readScorecard, sizeHint, scoreLine } from "./constance-scorecard.mjs";
+import { scoreboard, RANGES, RANGE_LABELS } from "./constance-scoreboard.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
 import { addSample, readSamples, sessionSpent, leverage, TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { readMilk, milkPolicy, milkStep, MILK_STEPS } from "./constance-milk.mjs";
@@ -182,6 +183,7 @@ function boardView(s, d, records, p, agents) {
     history: history({ records: readHistory(), log, goal: s.goal, jobs: s.jobs, live }),
     goalQueue: gq,
     scorecard: scorecardView(name, s.goal?.dir, agents),
+    scoreboard: scoreboardView(s),
   };
 }
 
@@ -203,6 +205,18 @@ function scorecardView(name, dir, agents = []) {
   let spare = "";
   if (spareOn && dir) { try { const p = sparePlan(dir, readData()); spare = p.picks.length ? p.reason : ""; } catch {} }
   return { rows, idle, spareOn, spare };
+}
+
+// The panel's SCOREBOARD: per-range (goal/today/week) per-agent job outcomes
+// from constance-scoreboard.mjs. A bad jobs list must never take status down:
+// the failure keeps its message instead of throwing.
+function scoreboardView(s) {
+  try {
+    return { ranges: RANGES.map((r) => ({ range: r, label: RANGE_LABELS[r],
+      ...scoreboard(s.jobs, { range: r, goalId: s.goal?.id, now: Date.now() }) })) };
+  } catch (e) {
+    return { ranges: [], error: e?.message || String(e) };
+  }
 }
 
 // ---------------------------------------------------------------- leverage, remote
