@@ -793,6 +793,8 @@ Panel {
             width: parent.width
             spacing: Style.space(14)
 
+            PanelFirstRunCard { root: root; width: parent.width }
+
             // First half: the tiles, instance switcher, Brain/Milk, goal box, goal
             // line, report, Now/progress, leverage and Rev tiles (PanelConstance.qml).
             PanelConstance {
