@@ -133,16 +133,16 @@ export const judged = (d) => {
   return list;
 };
 
-// Practice mode (the panel's switch, on by default for now): a dry run. She still plans the goal and
+// Practice mode (the panel's switch, off unless the owner turns it on): a dry run. She still plans the goal and
 // picks agents, but delegate() only writes each handoff's agent, reason and full prompt into the log —
-// nothing launches and nothing changes. Missing settings.json means practice is on.
+// nothing launches and nothing changes. Missing or unreadable settings.json means practice is off.
 export function readSettings() {
   try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")) || {}; } catch { return {}; }
 }
 export const limitOf = (agent) => copyLimit(agent, readSettings());
 export function practiceMode() {
-  try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")).constancePractice !== false; }
-  catch { return true; }
+  try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")).constancePractice === true; }
+  catch { return false; }
 }
 
 // The folder the agent actually worked in: a copy job's worktree, or the repo

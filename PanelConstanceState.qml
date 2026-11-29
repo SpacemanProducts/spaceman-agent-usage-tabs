@@ -113,9 +113,9 @@ Item {
     root.constanceAdder.command = ["node", script, "add-instance"]
     root.constanceAdder.running = true
   }
-  // Practice mode (on by default for now): she plans and logs every handoff prompt but launches nothing.
+  // Practice mode (off unless the owner turns it on): she plans and logs every handoff prompt but launches nothing.
   readonly property bool constancePractice: root.userSettings.constancePractice !== undefined
-    ? root.userSettings.constancePractice !== false : root.setting("constancePractice", true) !== false
+    ? root.userSettings.constancePractice === true : root.setting("constancePractice", false) === true
   // The model she is actually running on (Opus unless the plan made her drop to a fallback).
   readonly property string constanceModel: {
     var m = root.constance.goal && root.constance.goal.model ? String(root.constance.goal.model) : "opus"

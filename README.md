@@ -265,7 +265,7 @@ you give her a goal.
   after a shell restart.
 - **Goal checklist:** a goal's checklist item is ticked only when she runs `C check N --note "..."` after checking the whole item
   in the code; a merged job never ticks one, because one job is often just part of it.
-- **Practice mode** (on by default, switch beside the Give button): she still plans the goal, picks the agents and writes every
+- **Practice mode** (off by default, switch beside the Give button): she still plans the goal, picks the agents and writes every
   handoff prompt — the log shows which agent she'd pick, why, and the full prompt — but she launches nothing and changes no files.
   It is a dry run for trying a goal before trusting it.
 - **Model fallback:** if Opus isn't allowed on your Claude plan, she uses the best model that is (Sonnet, then Haiku) and says so in
