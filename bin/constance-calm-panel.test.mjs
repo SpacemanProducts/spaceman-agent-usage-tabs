@@ -34,7 +34,7 @@ assert.ok(qml.includes("visible: root.constanceLogOpen"), "the log body only sho
 
 // The big-number tiles are still the header of her screen.
 assert.ok(qml.includes("id: constanceHead"), "tile row exists");
-for (const label of ['label: "done"', 'label: "copies"', 'label: "session"', 'label: "per 1%"'])
+for (const label of ['label: "done"', 'label: "running"', 'label: "session"', 'label: "per 1%"'])
   assert.ok(qml.includes(label), `tile ${label} exists`);
 
 // Short labels: the long section names and button are gone.

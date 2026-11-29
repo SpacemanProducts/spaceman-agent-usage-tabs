@@ -65,11 +65,22 @@ Column {
         out.push({
           label: t.label !== undefined && t.label !== null && t.label !== "" ? String(t.label) : m[i].label,
           text: t.value !== undefined && t.value !== null && t.value !== "" ? String(t.value) : m[i].text,
-          color: m[i].color,
+          color: constanceHead.tileColor(i, t, m[i]),
           hint: t.hint !== undefined && t.hint !== null ? String(t.hint) : ""
         })
       }
       return out
+    }
+    // A tile the board swapped (the binding limit in place of "session",
+    // accepted/hour in place of "per 1%") is coloured from its own value, not
+    // from the session/per-1% numbers it replaced; "unknown" stays dim.
+    function tileColor(i, t, fallback) {
+      if (i === 2 && t.id !== "session") {
+        var pct = /^(\d+)%$/.exec(String(t.value || ""))
+        return pct ? root.meterColor(Number(pct[1]) / 100) : root.dim
+      }
+      if (i === 3 && t.id !== "per 1%") return String(t.value || "") === "unknown" ? root.dim : root.foreground
+      return fallback.color
     }
     Repeater {
       model: constanceHead.tileModels

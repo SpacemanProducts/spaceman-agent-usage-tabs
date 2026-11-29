@@ -44,7 +44,7 @@ const mjs = ["constance.mjs", "constance-statusview.mjs", "constance-ctx.mjs"]
   .join("\n");
 
 // The four tiles: labels, values and their color rules.
-for (const label of ['label: "done"', 'label: "copies"', 'label: "session"', 'label: "per 1%"'])
+for (const label of ['label: "done"', 'label: "running"', 'label: "session"', 'label: "per 1%"'])
   assert.ok(qml.includes(label), `tile ${label} exists`);
 assert.ok(qml.includes("id: constanceHead"), "header row exists");
 assert.match(qml, /readonly property int constanceChecklistDone/, "done tile reads the checklist");
