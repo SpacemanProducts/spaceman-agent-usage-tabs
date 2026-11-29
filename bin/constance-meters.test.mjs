@@ -54,6 +54,11 @@ assert.equal(leadTokens(g, [rec({ start: now - 1 }), rec({ start: now + 11 * min
 assert.equal(leadTokens(g, [rec({ amount: -5 }), rec({ amount: NaN })], "grok"), null, "bad amounts don't count");
 assert.equal(leadTokens({ ...g, finishedAt: undefined }, [rec({ start: now + 99 * min })], "grok"), 100, "an open goal counts later starts");
 assert.equal(leadTokens(g, [], "grok"), null);
+// The goal.leadTokens fallback: only when the records give nothing, never added to them.
+assert.equal(leadTokens({ ...g, leadTokens: 42 }, [], "grok"), 42, "empty records fall back to the goal's own total");
+assert.equal(leadTokens({ ...g, leadTokens: 42 }, [rec({ amount: 7 })], "grok"), 7, "a real record wins over the fallback");
+assert.equal(leadTokens({ ...g, leadTokens: 5 }, [rec({ amount: 0 })], "grok"), 5, "a zero record gives nothing, so the fallback is used");
+for (const bad of ["5", NaN, -1]) assert.equal(leadTokens({ ...g, leadTokens: bad }, [], "grok"), null, `leadTokens ${bad} is not a count`);
 assert.equal(leadTokens(g, [rec({})]), null, "no agentId");
 assert.equal(leadTokens(null, [rec({})], "grok"), null);
 assert.equal(leadTokens({ ...g, dir: "" }, [rec({})], "grok"), null);
