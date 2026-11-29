@@ -14,6 +14,18 @@ Column {
   // The CSV export Process, still owned by Panel.qml (replaces the `csvExporter` id).
   property var csvExporter
 
+  // Sandbox access switches read the raw settings.json arrays (constanceKeyringAgents,
+  // constanceBrainUnsandboxed); the FileView reloads userSettings after each write.
+  function keyringAgents() { var l = root.userSettings.constanceKeyringAgents; return Array.isArray(l) ? l : [] }
+  function unsandboxedBrains() { var l = root.userSettings.constanceBrainUnsandboxed; return Array.isArray(l) ? l : [] }
+  function toggleKeyringAgent(id) { root.writeSetting(["constanceKeyringAgent", id, keyringAgents().indexOf(id) >= 0 ? "false" : "true"]) }
+  function toggleBrainUnsandboxed(id) {
+    var l = unsandboxedBrains().slice()
+    var i = l.indexOf(id)
+    if (i >= 0) l.splice(i, 1); else l.push(id)
+    root.writeSetting(["constanceBrainUnsandboxed", JSON.stringify(l)])
+  }
+
   visible: root.settingsOpen
   width: parent.width
   spacing: Style.space(8)
@@ -172,6 +184,41 @@ Column {
     font.pixelSize: Style.font.caption
     wrapMode: Text.WordWrap
   }
+  PanelSectionHeader { width: parent.width; text: "SANDBOX ACCESS" }
+  // Constance's sandbox escapes, all off until the owner flips one: a keyring
+  // agent's login lives in the desktop keyring (the secrets-only D-Bus proxy can
+  // read every stored secret), and a brain agent's steps would run on the host.
+  Repeater {
+    model: [
+      { agent: "copilot", label: "Copilot may use the desktop keyring" },
+      { agent: "cursor", label: "Cursor may use the desktop keyring" },
+      { agent: "antigravity", label: "Antigravity may use the desktop keyring" }
+    ]
+    SettingSwitch {
+      required property var modelData
+      width: settingsView.width
+      label: modelData.label
+      subtitle: "Opens every stored secret to that agent's sandbox. Off by default."
+      checked: settingsView.keyringAgents().indexOf(modelData.agent) >= 0
+      onToggled: settingsView.toggleKeyringAgent(modelData.agent)
+    }
+  }
+  Repeater {
+    model: [
+      { agent: "grok", label: "Grok brain may run outside the sandbox" },
+      { agent: "codex", label: "Codex brain may run outside the sandbox" },
+      { agent: "copilot", label: "Copilot brain may run outside the sandbox" }
+    ]
+    SettingSwitch {
+      required property var modelData
+      width: settingsView.width
+      label: modelData.label
+      subtitle: "Runs Constance's brain steps for that agent on the host, outside the sandbox. Off by default."
+      checked: settingsView.unsandboxedBrains().indexOf(modelData.agent) >= 0
+      onToggled: settingsView.toggleBrainUnsandboxed(modelData.agent)
+    }
+  }
+
   PanelSectionHeader { width: parent.width; text: "DATA" }
   Column {
     width: parent.width
@@ -243,24 +290,45 @@ Column {
   component SettingSwitch: Item {
     id: sw
     property string label: ""
+    property string subtitle: ""
     property bool checked: false
     property color foreground: root.foreground
+    property color dimColor: root.dim
     property color trackColor: root.track
     property color onColor: root.green
     property string fontFamily: root.fontFamily
     signal toggled()
-    height: Math.max(swLabel.implicitHeight, Style.space(20)) + Style.space(6)
+    height: Math.max(swText.height, Style.space(20)) + Style.space(6)
     opacity: enabled ? 1 : 0.4
-    Text {
-      id: swLabel
+    Item {
+      id: swText
       anchors.verticalCenter: parent.verticalCenter
       width: parent.width - Style.space(52)
-      textFormat: Text.PlainText
-      text: sw.label
-      color: sw.foreground
-      font.family: sw.fontFamily
-      font.pixelSize: Style.font.body
-      wrapMode: Text.WordWrap
+      height: swLabel.implicitHeight + (swSub.visible ? swSub.implicitHeight + Style.space(2) : 0)
+      Text {
+        id: swLabel
+        anchors.top: parent.top
+        width: parent.width
+        textFormat: Text.PlainText
+        text: sw.label
+        color: sw.foreground
+        font.family: sw.fontFamily
+        font.pixelSize: Style.font.body
+        wrapMode: Text.WordWrap
+      }
+      Text {
+        id: swSub
+        anchors.top: swLabel.bottom
+        anchors.topMargin: Style.space(2)
+        width: parent.width
+        visible: sw.subtitle !== ""
+        textFormat: Text.PlainText
+        text: sw.subtitle
+        color: sw.dimColor
+        font.family: sw.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
     }
     Rectangle {
       anchors.right: parent.right
