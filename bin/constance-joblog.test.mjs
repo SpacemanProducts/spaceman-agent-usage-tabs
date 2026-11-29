@@ -145,4 +145,5 @@ assert.ok(e1row.includes('"say ""hi"""'), "embedded quotes are doubled");
 assert.ok(e1row.includes('"[""a"",""b""]"'), "command array is JSON-encoded");
 assert.ok(lines[2].includes('""'), "null fields render as an empty quoted cell");
 
+fs.rmSync(dir, { recursive: true, force: true });
 console.log("constance-joblog: tests passed");
