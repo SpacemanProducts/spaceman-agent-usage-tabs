@@ -292,6 +292,7 @@ export function copyRoom(s, agent, machine) {
 // held — its files and number stay reserved — and releaseHeld() starts it later.
 // Throws with a human reason on any refusal; returns { job, who, verdict, practice, held }.
 export function handOut({ agent, task, files = [], preferCopy = 0, items = [], title = "", againOf = null, routing = null, model = "" }) {
+  if (!routing) routing = routeFor(agent, files);
   const g = store.read().goal;
   if (!g || g.status !== "running") throw new Error("No goal is running (stopped or paused), so nothing is handed out.");
   if (!agent || !task) throw new Error("delegate needs --agent ID and --task TEXT");
@@ -363,7 +364,7 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
       : handoffPrompt(j, promptExtra);
     const body = built.split(doneFile(asCopy ? wt : dir, id)).join(doneFile("/tmp", id));
     j.prompt = brief ? `Repo brief:\n${brief}\n\n${body}` : body;
-    // Plan-aware routing advice (delegate() only): why the job went where it
+    // Plan-aware routing advice (routeFor, on every handoff path): why the job went where it
     // did. Advice, never a decision — it rides on the job for the panel.
     if (routing) { if (routing.route) j.route = routing.route; j.routeWhy = routing.why; }
     s.jobs.push(j);
@@ -594,7 +595,7 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   // the prompt masked, the sandbox level and the model (null = unknown, never
   // guessed). A failed write is a log line, never a launch failure.
   try {
-    appendRecord(store.dir || stateDir(), jobRecord({ ...job, status: "running" }, { cmd: box.cmd, sandboxLevel: lvl.level, cwd: rd, model: null }));
+    appendRecord(store.dir || stateDir(), jobRecord({ ...job, status: "running" }, { cmd: box.cmd, sandboxLevel: lvl.level, cwd: rd, model: typeof job.model === "string" && job.model.trim() ? job.model.trim() : null }));
   } catch (e) {
     store.log({ kind: "note", job: job.id, text: `job log not written: ${e.message}` });
   }
@@ -649,14 +650,26 @@ export function launchModelFor(agent, explicit, route, liveText = () => "") {
   return { model: "", note: `routed model ${name} not in agy's live list (${chk.why}), agy default used` };
 }
 
-export function delegate() {
-  const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
-  const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
-  // Plan-aware routing advice (constance-planroute.routeJob): recorded on the
-  // job so the panel can show why it went where it did. It is advice only —
-  // it never changes who gets the job — and a routing error must never block
-  // a handoff, so the whole block is inside try/catch.
-  let routing = null;
+// Live model names per agent from the collector's live-models.json (the file
+// agyModelsText() reads): { <agent>: [names and ids] }. Any read or parse
+// error gives {} plus a note, so routing says it could not prove a model live.
+function liveModelLists() {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(STATE, "live-models.json"), "utf8"));
+    const live = {};
+    for (const [a, v] of Object.entries(d && typeof d === "object" && !Array.isArray(d) ? d : {})) {
+      const ms = Array.isArray(v?.models) ? v.models : [];
+      live[a] = [...new Set(ms.flatMap((m) => [m?.name, m?.id]).filter((x) => typeof x === "string" && x.trim()))];
+    }
+    return { live, note: "" };
+  } catch { return { live: {}, note: "live list unreadable" }; }
+}
+
+// Plan-aware routing advice (constance-planroute.routeJob) for every handoff
+// path — delegate, the ready queue, auto-retries: recorded on the job so the
+// panel can show why it went where it did. It is advice only — it never
+// changes who gets the job — and a routing error must never block a handoff.
+export function routeFor(agent, files = []) {
   try {
     const d = readData(), brain = brainNow(), leadAgent = agentOf(d, brain.id);
     const leadPlan = leadAgent && leadAgent.plan && typeof leadAgent.plan === "object" && !Array.isArray(leadAgent.plan) ? leadAgent.plan : null;
@@ -667,21 +680,26 @@ export function delegate() {
       if (typeof l.window === "string" && l.window.trim()) e.window = l.window.trim();
       return [e];
     });
+    const { live, note } = liveModelLists();
     const pick = routeJob({ kind: "routine", files }, {
       lead: { agent: brain.id, model: brainTop(d, brain)?.name || null, plan: leadPlan },
       pools,
       catalog: loadCatalog(),
       freeAgents: [{ agent, free: true, slotsFree: 1 }],
-      live: {},
+      live,
     }, Date.now());
     const suggested = typeof pick?.agent === "string" && pick.agent ? pick.agent : null;
-    routing = {
-      route: { agent: suggested, model: pick?.model ?? null, pool: pick?.pool ?? null, why: pick?.why || "" },
-      why: `Went to ${agent}: ${pick?.why || ""}` + (suggested && suggested !== agent ? `; the lead picked ${agent} by hand` : ""),
-    };
+    const why = `Went to ${agent}: ${pick?.why || ""}` + (suggested && suggested !== agent ? `; the lead picked ${agent} by hand` : "") + (note ? `; ${note}` : "");
+    return { route: { agent: suggested, model: pick?.model ?? null, pool: pick?.pool ?? null, why: pick?.why || "" }, why };
   } catch (e) {
-    routing = { route: null, why: `unknown: ${e.message}` };
+    return { route: null, why: `unknown: ${e.message}` };
   }
+}
+
+export function delegate() {
+  const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
+  const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
+  const routing = routeFor(agent, files);
   // The model that launches: an explicit --model, else the routed one when the
   // route names this same agent. Only Antigravity launches with a picked model
   // today (jobLaunchOpts); a model its live list doesn't show is dropped here

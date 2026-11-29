@@ -179,17 +179,19 @@ export function readLog(stateDir) {
     if (r.kind === "finish") {
       const key = r.jobId ?? r.id ?? null;
       if (key == null) { keyless.push(r); continue; }
-      if (!finishes.has(key)) finishes.set(key, []);
-      finishes.get(key).push(r);
+      // Ids match as strings: a launch line's numeric id 7 and a finish line's "7" are one job.
+      const k = String(key);
+      if (!finishes.has(k)) finishes.set(k, []);
+      finishes.get(k).push(r);
     } else {
       launches.push(r);
     }
   }
   const records = launches.map((l) => {
-    const list = finishes.get(l.id);
+    const list = l.id == null ? null : finishes.get(String(l.id));
     return list ? list.reduce(mergeFinish, l) : l;
   });
-  const launched = new Set(launches.map((l) => l.id));
+  const launched = new Set(launches.filter((l) => l.id != null).map((l) => String(l.id)));
   for (const [key, list] of finishes) if (!launched.has(key)) records.push(...list);
   records.push(...keyless);
   return { records, skipped };
