@@ -34,6 +34,12 @@
 //   split [--goal TEXT] [--dir D]   autosplit a goal into delegate-ready jobs, as JSON
 //   spec KIND --what ... --files ... --accept ...   fill a job-spec template, as text
 //   drive                       (internal) the background loop that runs her and paces her
+//   doctor [--json]             agent setup check: installed, signed in, limits readable,
+//                               plan, models, sandbox — plain words with a fix per failure
+//   uninstall [--reset|--uninstall] [--yes]
+//                               dry-run plan of the plugin/Constance state that would go
+//                               (--reset keeps settings and meter data; --uninstall takes
+//                               the whole plugin state dir); --yes really removes
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -62,10 +68,13 @@ import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
+import { doctor, formatReport, redact } from "./constance-doctor.mjs";
+import { realProbes } from "./constance-doctor-probes.mjs";
+import { main as uninstallMain } from "./constance-uninstall.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
-import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory } from "./constance-ctx.mjs";
+import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
 // constance-atomic.test.mjs imports this file for writeAtomic/alive.
@@ -825,6 +834,31 @@ const remoteFile = () => path.join(store.dir, "remote-status.txt");
 // commands also use, the handoff re-render, and the owner-facing notices.
 bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir, beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile });
 
+// `doctor`: the plain-words setup check for the agents she may hand work to
+// (constance-doctor.mjs's rows over constance-doctor-probes.mjs's real probes).
+// Read-only and offline: the probes stat PATH, run `<bin> --version` under a
+// 5 s cap and read the data.json/settings.json records already on disk —
+// nothing is collected fresh, no credential file is opened. The report (and
+// the --json rows) always go through redact() before printing.
+function doctorCmd() {
+  const rows = doctor(realProbes({ data: readData(), settings: readSettings() }));
+  if (process.argv.includes("--json")) return out(redact(JSON.stringify(rows, null, 2)));
+  out(redact(formatReport(rows)));
+}
+
+// `uninstall`: constance-uninstall.mjs's plan/run/main. Its own flags pass
+// through (--yes really removes, dry run otherwise); the command's --reset and
+// --uninstall spellings become its --scope values.
+function uninstallCmd() {
+  const rest = [];
+  for (let i = 3; i < process.argv.length; i++) {
+    const a = process.argv[i];
+    if (a === "--reset" || a === "--uninstall") rest.push("--scope", a.slice(2));
+    else rest.push(a);
+  }
+  process.exit(uninstallMain(rest));
+}
+
 const cmd = process.argv[2];
 if (process.argv[1] === SELF) {
   // A closed pipe (e.g. `status | head -1`) must end quietly, not with an 'write EPIPE' stack trace.
@@ -833,6 +867,8 @@ if (process.argv[1] === SELF) {
   // (spawned by maybeFullSuite). The command table lives in
   // constance-commands.mjs, which doesn't know it, so it is intercepted here.
   if (cmd === "fullsuite") await fullSuiteRun();
+  else if (cmd === "doctor") doctorCmd();
+  else if (cmd === "uninstall") uninstallCmd();
   else await dispatch(cmd, {
     start: startGoal, drive, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
