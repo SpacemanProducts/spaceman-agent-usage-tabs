@@ -104,7 +104,7 @@ export function weekBoard(s, d) {
 // constance-pace.mjs); any other title keeps no kind and tiles falls back.
 const PACE_KIND = { Session: "5h", Weekly: "weekly" };
 
-function boardView(s, d, records, p) {
+function boardView(s, d, records, p, agents) {
   const names = Object.fromEntries((d.agents || []).filter((a) => a.name).map((a) => [a.id, a.name]));
   const name = (id) => names[id] || (id ? id[0].toUpperCase() + id.slice(1) : id);
   const live = matchJobs(s.jobs, records);
@@ -156,20 +156,28 @@ function boardView(s, d, records, p) {
     now: nowLine({ goal: s.goal, jobs: s.jobs.map((j) => (j.status === "merged" ? { ...j, status: "finished" } : j)), names: name, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }),
     history: history({ records: readHistory(), log, goal: s.goal, jobs: s.jobs, live }),
     goalQueue: gq,
-    scorecard: scorecardView(name, s.goal?.dir),
+    scorecard: scorecardView(name, s.goal?.dir, agents),
   };
 }
 
 // The panel's SCORECARD: one line per agent with a size hint, and the use-it-or-lose-it state.
-function scorecardView(name, dir) {
-  const rows = scoreRows(readScorecard(store.dir), name).map((r) => {
-    const h = sizeHint(r);
-    return { agent: r.agent, name: r.name, line: scoreLine(r), hint: `${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job` };
-  });
+// Zero-job rows (seeded agents like Freebuff/Kilo that never ran) leave `rows` and
+// show up in `idle` instead, with the judge() reason they sat out when one is known.
+function scorecardView(name, dir, agents = []) {
+  const judgedById = new Map((Array.isArray(agents) ? agents : []).map((a) => [a && a.id, a]));
+  const rows = [], idle = [];
+  for (const r of scoreRows(readScorecard(store.dir), name)) {
+    if (r.jobs > 0) {
+      const h = sizeHint(r);
+      rows.push({ agent: r.agent, name: r.name, line: scoreLine(r), hint: `${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job` });
+    } else {
+      idle.push({ agent: r.agent, reason: judgedById.get(r.agent)?.reason || "no jobs yet" });
+    }
+  }
   const spareOn = useItOrLoseItOn(readSettings());
   let spare = "";
   if (spareOn && dir) { try { const p = sparePlan(dir, readData()); spare = p.picks.length ? p.reason : ""; } catch {} }
-  return { rows, spareOn, spare };
+  return { rows, idle, spareOn, spare };
 }
 
 // ---------------------------------------------------------------- leverage, remote
@@ -298,7 +306,8 @@ export function statusPayload() {
   sampleLeverage(p);
   const tv = tokensView(s, d, records);
   const pargs = progressArgs(s, p, tv);
-  const board = boardView(s, d, records, p);
+  const agents = judged(d);
+  const board = boardView(s, d, records, p, agents);
   const pline = pargs ? progressLine({ ...pargs, target: TARGET_PER_PCT }) : "";
   if (pline) board.now += ` · ${pline}`;
   lastProgressArgs = pargs;
@@ -325,7 +334,7 @@ export function statusPayload() {
   const brain = { id: b.id, name: b.name, wanted: b.wanted, ok: b.ok, why: b.why || "",
     model: b.id !== "claude" ? (brainTop(d, b)?.name || "") : modelName(s.goal?.model || "opus"),
     milkLabel: milkLabel(b.id) };
-  return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents: judged(d), pace: p, brain,
+  return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
     leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
 }
