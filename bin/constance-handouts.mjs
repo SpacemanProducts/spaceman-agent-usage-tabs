@@ -33,7 +33,7 @@ import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
 import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
-import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop } from "./constance-ctx.mjs";
+import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, devinPickNow } from "./constance-ctx.mjs";
 import { routeJob } from "./constance-planroute.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
 
@@ -415,7 +415,18 @@ function agyModelsText() {
 // agent's live list proves it through checkModel; an unproven model throws,
 // so the job is refused with a clear reason instead of launched into agy's
 // exit-1 unknown-model path. Every other agent gets {} — unchanged launches.
-export function jobLaunchOpts(job) {
+// Devin: pickDevinModel's verdict (devinPickNow) decides the model. No cached
+// live list means nothing to check, so today's free-model pin stays ({}). An
+// open free window pins its confirmed id; on: true with no model means the
+// owner allowed plan quota and Devin runs its own default (model null drops
+// --model). Anything else (window ended, no opt-in) refuses the launch with why.
+export function jobLaunchOpts(job, pick = devinPickNow) {
+  if (job?.agent === "devin") {
+    const p = pick();
+    if (p === undefined) return {};
+    if (p && p.on === true) return { model: typeof p.model === "string" && p.model ? p.model : null };
+    throw new Error(`Devin has no free model right now (${(p && p.why) || "unknown"}); not launched`);
+  }
   if (job?.agent !== "antigravity") return {};
   const opts = {};
   const effort = String(readSettings().constanceWorkerEffort ?? "").trim().toLowerCase();
