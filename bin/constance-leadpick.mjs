@@ -23,7 +23,6 @@
 // "Gemini 4 Neon", "Orchestrator"] — the second entry is the pick while the Claude/GPT
 // pool is low, and Orchestrator stays in the options for the picker. claude/copilot lead =
 // ["Opus 5.5"], codex = ["GPT-6.2 Astra"], grok = ["Grok 4.7"].
-import { poolOf } from "./constance-brain.mjs";
 
 // Only these agents can hold her brain; order is the tie-break order (claude first).
 const LEAD_CANDIDATES = ["claude", "codex", "grok", "antigravity", "copilot"];
