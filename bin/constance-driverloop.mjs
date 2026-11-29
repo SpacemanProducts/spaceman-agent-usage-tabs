@@ -37,6 +37,7 @@ import { canResume, keptGoing, readKeepGoing, keepGoingFile } from "./constance-
 import { resumePlan } from "./constance-resume.mjs";
 import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
+import { judgeResult } from "./agy-headless.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { handOut } from "./constance-handouts.mjs";
@@ -615,6 +616,18 @@ Your toolbox is \`node ${SELF} <command>\` (call it C below). Work only in ${dir
 - You work in steps, each a fresh session: a planning step (delegate everything that can start now, queue the rest) or a review batch (review the jobs it lists, delegate follow-ups). Do the step, record what the next session needs with \`C handoff\`, and end your turn; the controller waits for the jobs and starts the next step. Never write the final report while checklist items are still todo or jobs are open.
 Before you edit anything, run \`git status\`; commit only your own changes, never push or deploy. When the goal is done and every job is reviewed, finish with a short plain report for the owner: what was done, by whom, the commits, anything left open.`;
 
+// True when the brain's report is the JSON result object `agy --output-format
+// json` writes: a whole-document parse, with a first-{-to-last-} retry that
+// tolerates stderr noise sharing the report fd. Plain text returns false.
+function jsonReport(text) {
+  const t = String(text ?? "").trim();
+  if (!t.includes("{")) return false;
+  const ok = (s) => { try { const v = JSON.parse(s); return !!v && typeof v === "object" && !Array.isArray(v); } catch { return false; } };
+  if (ok(t)) return true;
+  const a = t.indexOf("{"), z = t.lastIndexOf("}");
+  return a >= 0 && z > a && ok(t.slice(a, z + 1));
+}
+
 // The driver's loop: run her brain one step at a time (constance-steps.mjs
 // decides which), sweeping jobs and filling slots while workers work, and
 // following a goal that hits her own limit wall to its reset. The helpers it
@@ -772,17 +785,33 @@ export async function drive() {
     }, 30e3);
     const code = await new Promise((r) => brain.on("exit", (c) => r(c)));
     clearInterval(watch);
-    const report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
+    let report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
+    // An antigravity brain run with --output-format json leaves one JSON result
+    // object in the report file: judgeResult reads its status, text and wall.
+    // stdout and stderr share the report fd (the spawn's stdio below), so there
+    // is no separate stderr to pass — a denial still fails via the JSON status.
+    let judged = null;
+    if (b.id === "antigravity" && jsonReport(report)) {
+      judged = judgeResult({ code, stdout: report });
+      report = judged.text;
+      // The goal's final report is read back from this file: keep the text,
+      // not the JSON envelope.
+      try { fs.writeFileSync(reportPath, judged.text); } catch {}
+    }
     const close = (outcome) => store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome, code: code ?? -1, outChars: report.length }); x.goal.handoff = m; } });
     const now = store.read().goal;
     if (!now || now.status === "stopped") { close("stopped by the owner"); try { renderHandoffNow(); } catch {} return; }
     if (pausedByUs) { close("paused for her limits"); continue; }
-    if (code === 0) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
+    if (code === 0 && !(judged && !judged.ok)) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
     // Her brain said it hit its limit (Claude's "You've hit your 5-hour limit · resets 5:50pm
     // (America/New_York)", or agy's quota text): a pause until the time it stated, never a
     // failure. pace() reads wall.json and stops her until then.
     const hitLimits = brainOf(freshData()).limits || [];
-    const wall = brainWall(b.id, report, Date.now(), hitLimits);
+    // judgeResult's wall flag can fire on JSON fields that never reach the
+    // report text; fall back to the same one-hour wait brainWall uses when no
+    // limit bar gives a reset time.
+    const wall = brainWall(b.id, report, Date.now(), hitLimits)
+      || (judged?.wall ? { until: Date.now() + 60 * 60e3, stated: false, text: (judged.text || judged.why || "agy reported a limit").slice(0, 200) } : null);
     if (wall && (code !== 0 || report.length < 400)) {
       writeWall(store.dir, { ...wall, seen: hitLimits.map((l) => ({ title: l.title, percent: Number(l.percent) })) });
       close("her limit wall");
@@ -805,10 +834,14 @@ export async function drive() {
       store.log({ kind: "model", text: `${modelName(cur.model || "opus")} isn't allowed on this Claude plan; Constance switched to ${modelName(next)} and started the step over.` });
       continue;
     }
-    close(`a failed run (exit ${code})`);
+    // A judged agy run that isn't ok (a denied approval exits 0) fails here
+    // with judgeResult's reason, never silently.
+    close(judged ? `a failed run (${judged.why || `exit ${code}`})` : `a failed run (exit ${code})`);
     if (++failures >= 3) {
       const last = report.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) || "";
-      const reason = `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
+      const reason = judged
+        ? `${brainName(freshData(), b)} failed three times: ${judged.why}${last ? ` Last output: ${last.slice(0, 200)}` : ""}`
+        : `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
       store.update((s) => { s.goal.status = "failed"; s.goal.finishedAt = Date.now(); s.goal.failReason = reason; });
       logStepTotals();
       store.log({ kind: "failed", text: reason });
@@ -817,7 +850,9 @@ export async function drive() {
       if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
       return;
     }
-    store.log({ kind: "note", text: `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
+    store.log({ kind: "note", text: judged
+      ? `${brainName(freshData(), b)} run failed: ${judged.why}; retrying in a minute.`
+      : `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
     await sleep(60e3);
   }
 }
