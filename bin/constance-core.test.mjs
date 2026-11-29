@@ -9,6 +9,10 @@ import { makeWorld } from "./constance-testkit.mjs";
 
 const { CLI, root, state, bin, repo, tabs, fakeHome, worktrees, proc, env, run, status, until, writeData, git, soon, setLoad, setMem } = makeWorld("constance-core-");
 
+// The testkit's settings.json predates the first-run gate; mark it done so the
+// first real delegate isn't refused. Every later rewrite keeps the key too.
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+
 assert.equal(run("start", "--dir", repo, "--goal", "add b").status, 0);
 assert.match(run("start", "--dir", repo, "--goal", "other").stderr, /already on a goal/, "one goal at a time");
 assert.ok(await until(() => status().goal.status === "done"), "the goal finishes: " + JSON.stringify(status().goal));
@@ -86,7 +90,7 @@ run("stop");
 // Practice mode (the panel switch, on by default): she plans and delegates as usual, but nothing
 // launches and nothing changes — each handoff lands in the log with the agent, the reason and the
 // full prompt, and the job is born finished so she can still review it.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 $C delegate --agent grok --files z.txt --task "add z" >> "${root}/practice.out" 2>&1
@@ -122,7 +126,7 @@ assert.ok(await until(() => status().goal && status().goal.status === "done"), "
 
 // Model fallback: Opus isn't allowed on this plan, so she drops to Sonnet, says so in the log and
 // starts the goal over on the new model instead of failing.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 if [[ "$*" == *"--model opus"* && "$*" == *"fallback goal"* ]]; then
   echo "There's an issue with the selected model (opus). It may not exist or you may not have access to it." >&2
