@@ -34,6 +34,7 @@ import { progressLine } from "./constance-progress.mjs";
 import { modelName } from "./constance-model.mjs";
 import { milkLabel } from "./constance-brain.mjs";
 import { tiles, isLargePlan } from "./constance-tiles.mjs";
+import { loadCatalog, plansFor } from "./model-catalog.mjs";
 
 // The pieces of statusPayload() that stayed in constance.mjs (the sweep, slot
 // filling and the copies view): bound once by constance.mjs at startup.
@@ -104,6 +105,30 @@ export function weekBoard(s, d) {
 // constance-pace.mjs); any other title keeps no kind and tiles falls back.
 const PACE_KIND = { Session: "5h", Weekly: "weekly" };
 
+// Whether the brain agent's plan counts as "large" for the tiles' rate tile.
+// data.json's `plan` is a display string, so the answer comes from the catalog
+// via the record's planDetect (collect.mjs): a known detection's plan id picks
+// its catalog entry; otherwise candidates count only when every id resolves
+// and each entry is large (agy reports "ultra" for both Ultra 5x and 20x, and
+// both are large anyway); a record whose `plan` is already an object keeps the
+// old direct check. A plan name string is never guessed at.
+export function leadPlanIsLarge(record, catalog, agentId) {
+  const byId = new Map();
+  for (const p of plansFor(agentId, catalog)) if (p && typeof p === "object" && p.id != null) byId.set(p.id, p);
+  const pd = record?.planDetect && typeof record.planDetect === "object" ? record.planDetect : null;
+  if (pd?.known === true) {
+    const entry = byId.get(pd.plan);
+    if (entry) return isLargePlan(entry);
+  }
+  const cands = Array.isArray(pd?.candidates) ? pd.candidates : [];
+  if (cands.length) {
+    const entries = cands.map((id) => byId.get(id));
+    if (entries.every(Boolean) && entries.every((e) => isLargePlan(e))) return true;
+  }
+  const plan = record?.plan;
+  return isLargePlan(plan && typeof plan === "object" ? plan : null);
+}
+
 function boardView(s, d, records, p, agents) {
   const names = Object.fromEntries((d.agents || []).filter((a) => a.name).map((a) => [a.id, a.name]));
   const name = (id) => names[id] || (id ? id[0].toUpperCase() + id.slice(1) : id);
@@ -132,14 +157,14 @@ function boardView(s, d, records, p, agents) {
   try {
     const g = s.goal;
     const started = g && Number.isFinite(g.startedAt) ? g.startedAt : null;
-    const plan = agentOf(d, brainNow().id)?.plan;
+    const brainRec = agentOf(d, brainNow().id);
     tilesView = tiles({
       done: g && cl.total ? `${cl.done}/${cl.total}` : null,
       running: g ? running : null,
       maxRunning: g ? freeSlots + running : null,
       leadWindows: (p?.windows || []).map((w) => ({ ...w, kind: w?.kind || PACE_KIND[w?.title] || null })),
       leverageTokensPer1: lev.perPct ?? null,
-      largePlan: isLargePlan(plan && typeof plan === "object" ? plan : null),
+      largePlan: leadPlanIsLarge(brainRec, loadCatalog(), brainNow().id),
       acceptedJobs: g ? asAccepted(s.jobs).filter((j) => (!j.goal || j.goal === g.id) && j.status === "accepted").length : null,
       hours: started === null ? null : (Date.now() - started) / 3600000,
     });
