@@ -315,6 +315,7 @@ Column {
   Column {
     visible: root.showDetail && root.allModelRows(root.agent).length > 0
     width: parent.width
+    id: modelsSection
     spacing: Style.space(6)
 
     // One calm line when a refresh fails; cleared by the next try or a good exit.
@@ -325,7 +326,7 @@ Column {
       id: modelsRefresh
       running: false
       onExited: function(code) {
-        modelsRefreshError = code === 0 ? "" : "Refresh didn't work (exit " + code + ")."
+        modelsSection.modelsRefreshError = code === 0 ? "" : "Refresh didn't work (exit " + code + ")."
       }
     }
 
@@ -359,7 +360,7 @@ Column {
           cursorShape: Qt.PointingHandCursor
           enabled: !modelsRefresh.running
           onClicked: {
-            modelsRefreshError = ""
+            modelsSection.modelsRefreshError = ""
             modelsRefresh.command = ["node", root.pluginDir + "/bin/refresh-models.mjs", String(root.agent.id), "--notify", String(root.setting("notifyThreshold", 95)), "--volume", String(root.resetSound ? root.resetVolume : 0)]
             modelsRefresh.running = true
           }
@@ -380,10 +381,10 @@ Column {
     }
 
     Text {
-      visible: modelsRefreshError !== ""
+      visible: modelsSection.modelsRefreshError !== ""
       width: parent.width
       textFormat: Text.PlainText
-      text: modelsRefreshError
+      text: modelsSection.modelsRefreshError
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption

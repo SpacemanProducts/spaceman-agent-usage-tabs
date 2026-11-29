@@ -268,10 +268,10 @@ assert.deepEqual(cxResume.args, ["exec", "resume", "s2", "R\n\nP"]);
 const cp = brainCommand({ brain: "copilot", model: "gpt-5", role: "ROLE", prompt: "do it", session: "s3", resume: true });
 assert.deepEqual(cp, {
   cmd: "copilot",
-  args: ["--allow-all", "--no-ask-user", "-s", "--model", "gpt-5", "-r", "s3", "-p", "ROLE\n\ndo it"],
+  args: ["--allow-tool=shell(node:*)", "--allow-tool=shell(git:*)", "--allow-tool=write", "--deny-tool=shell(git push)", "--deny-tool=shell(rm:*)", "--no-ask-user", "-s", "--model", "gpt-5", "-r", "s3", "-p", "ROLE\n\ndo it"],
 });
 const cpFresh = brainCommand({ brain: BRAINS.copilot, role: "R", prompt: "P" });
-assert.deepEqual(cpFresh.args, ["--allow-all", "--no-ask-user", "-s", "-p", "R\n\nP"]);
+assert.deepEqual(cpFresh.args, ["--allow-tool=shell(node:*)", "--allow-tool=shell(git:*)", "--allow-tool=write", "--deny-tool=shell(git push)", "--deny-tool=shell(rm:*)", "--no-ask-user", "-s", "-p", "R\n\nP"]);
 
 // brainWall for the new brains: copilot's own limit lines, and a generic
 // limit/quota line for grok and codex — same hot-reset wait logic as agy.
