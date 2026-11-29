@@ -152,10 +152,13 @@ export function protectedBinds(proj, exists = (p) => fs.existsSync(p)) {
 }
 
 // The bwrap argv (without the command) for one job. `extraRw` takes absolute
-// folders that also belong to the agent (a non-seated account's login home).
+// folders that also belong to the agent (a non-seated account's login home);
+// `extraRead` takes absolute paths bound read-only on top of the home binds —
+// after the empty-home tmpfs and the toolchain binds, before the project and
+// its protected read-only binds, so it can never shadow them.
 // Order matters: bwrap applies mounts in order, so the empty home comes first
 // and every bind on top of it after.
-export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], keyringAgents = [], busSock = "", readOnly = [] }) {
+export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], extraRead = [], keyringAgents = [], busSock = "", readOnly = [] }) {
   const problem = sandboxProblem(agent, keyringAgents);
   if (problem) throw new Error(`${agent} can't run sandboxed: ${problem}`);
   assertProjectDir(dir, env);
@@ -193,6 +196,17 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     const p = path.resolve(raw);
     if (p === "/" || under(home, p) || roPaths.some((r) => under(r, p)) || prot.some((r) => under(r, p) || under(p, r))) {
       throw new Error(`extraRw ${p} would reopen the home folder or cover the project's git data or another read-only bind`);
+    }
+  }
+  // extraRead is bound verbatim read-only, so the same refusals apply as for
+  // extraRw — and each path must be absolute (a relative one would resolve
+  // against the caller's cwd, not anything the sandbox means).
+  const reads = extraRead.filter((p) => typeof p === "string" && p.trim() !== "");
+  for (const raw of reads) {
+    if (!path.isAbsolute(raw)) throw new Error(`extraRead ${raw} is not an absolute path`);
+    const p = path.resolve(raw);
+    if (p === "/" || under(home, p) || under(p, proj) || under(proj, p) || prot.some((r) => under(r, p) || under(p, r))) {
+      throw new Error(`extraRead ${p} would reopen the home folder or cover the project dir or the project's git data`);
     }
   }
   for (const rel of HOME_RO) {
@@ -238,6 +252,11 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     const p = path.join(home, rel);
     if (exists(p)) a.push("--ro-bind", p, p);
   }
+  // extraRead sits on top of the home/toolchain binds but below the project
+  // bind and its protected read-only binds: readable inside, never writable,
+  // and never able to shadow .git or .constance. --ro-bind-try so a path that
+  // vanished since the check still launches.
+  for (const p of reads) a.push("--ro-bind-try", p, p);
   a.push("--bind", proj, proj);
   a.push(...protectedBinds(proj, exists));
   // Folders inside the project that only the controller writes (her
