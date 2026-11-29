@@ -103,6 +103,11 @@ function limitsOf(rec, id) {
 // a plan is never guessed.
 function planOf(rec, id) {
   if (!rec) return { name: "", why: `no data.json record for ${id}` };
+  // The collector's plan detection (planDetect) wins: a known plan by name,
+  // or its own reason when the tier can't be told. Never guessed.
+  const pd = rec.planDetect && typeof rec.planDetect === "object" ? rec.planDetect : null;
+  if (pd && pd.known === true && (str(pd.name) || str(pd.plan))) return { name: str(pd.name) || str(pd.plan), why: pd.pickedByYou ? "picked by you" : "" };
+  if (pd && str(pd.why)) return { name: "", why: str(pd.why) };
   const plan = str(rec.plan);
   if (plan) return { name: plan, why: "" };
   if (rec.usageType === "byok_no_limits") return { name: "", why: "bring-your-own-key agent — no plan is reported" };
