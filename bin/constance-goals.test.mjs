@@ -9,6 +9,16 @@ import { makeWorld } from "./constance-testkit.mjs";
 
 const { CLI, root, state, bin, repo, tabs, fakeHome, worktrees, proc, env, run, status, until, writeData, git, soon, setLoad, setMem } = makeWorld("constance-goals-");
 
+// First-run gate prep: the settings.json makeWorld just wrote must mark the
+// first-run card done, or the first real delegate is refused. Later rewrites
+// that read, change and write it back keep the key on their own.
+{
+  const settingsFile = path.join(tabs, "settings.json");
+  const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+  settings.constanceFirstRunDone = true;
+  fs.writeFileSync(settingsFile, JSON.stringify(settings));
+}
+
 // Self-merge needs a real test command for the project: .constance/rules.md
 // names one up front (the self-merge blocks below rely on it; in
 // constance.test.mjs an earlier block created the file and appended the line).
@@ -73,7 +83,7 @@ watcher.kill("SIGKILL");
 // their turn (reordered and edited meanwhile) and start by themselves when the one before ends well.
 // A goal that ends needing the owner stops the queue and tells them; "goals next" starts it again.
 {
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
   writeData();
   try { fs.rmSync(path.join(root, "go")); } catch {}
   try { fs.rmSync(path.join(root, "notified.txt")); } catch {}
@@ -235,7 +245,7 @@ echo "Report: done."
   assert.deepEqual(spareUsed.map((k) => k.split(":").slice(0, 2).join(":")), ["devin:Daily"], "only one spare window was used");
   const spareReport = fs.readFileSync(path.join(tabs, "constance", "morning-report.md"), "utf8");
   assert.equal(spareReport.split("\n").filter((l) => /^- Use it or lose it/.test(l)).length, 1, "the morning report lists the spare goal once");
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
   writeData();
 }
 // "Never stop to ask": an exit-0 step that leaves open checklist items and moved
