@@ -771,12 +771,13 @@ export async function drive() {
     // The week's drifted intensity is the level she runs on; the owner's Milk
     // Opus slider stays the setting it drifts from (board.week is null without a weekly reading).
     const week = weekBoard(st, dNow);
-    const milkLevel = week?.effective ?? readMilk(readSettings());
+    const settings = readSettings();
+    const milkLevel = week?.effective ?? readMilk(settings);
     const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" }) + (firstPlan ? improveFollowUp(st.goal) : "");
     const session = randomUUID();
     const mark = stepView(st).mark;
     store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
-    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false });
+    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false, settings });
     const reportPath = path.join(store.dir, `report-${g.id}.txt`);
     const fd = fs.openSync(reportPath, "w");
     const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: ["ignore", fd, fd] });
