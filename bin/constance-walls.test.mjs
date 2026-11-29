@@ -41,6 +41,7 @@ fs.writeFileSync(path.join(repo, ".constance", "rules.md"), "Never touch generat
   const settingsFile = path.join(tabs, "settings.json");
   const settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
   settings.constanceAutoLand = false;
+  settings.constanceFirstRunDone = true;
   fs.writeFileSync(settingsFile, JSON.stringify(settings));
 }
 
