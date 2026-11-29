@@ -207,6 +207,14 @@ function scorecardView(name, dir, agents = []) {
       idle.push({ agent: r.agent, reason: judgedById.get(r.agent)?.reason || "no jobs yet" });
     }
   }
+  // A judged agent that never ran has no scorecard row at all, so the loop
+  // above misses it; it still belongs in `idle` with its judge() reason.
+  // Agents with jobs already sit in `rows` (or `idle` for zero-job rows) and
+  // are skipped.
+  const listed = new Set([...rows, ...idle].map((x) => x.agent));
+  for (const a of judgedById.values()) {
+    if (a && a.id && !listed.has(a.id)) idle.push({ agent: a.id, reason: a.reason || "no jobs yet" });
+  }
   const spareOn = useItOrLoseItOn(readSettings());
   let spare = "", sparePlanError = null;
   if (spareOn && dir) {
