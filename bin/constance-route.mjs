@@ -33,14 +33,14 @@ export function routeModel(step, opts) {
   const m = Number.isFinite(milk) ? Math.min(100, Math.max(0, milk)) : DEFAULT_MILK;
   let model, why;
   if (OPUS_STEPS.has(step)) {
-    model = "opus"; why = `${step} always runs on Opus`;
+    model = "opus"; why = `${step} always runs on the Lead Chef`;
   } else if (step === "summary") {
     model = "haiku"; why = "summary always runs on Haiku";
   } else if (MILK_STEPS.has(step)) {
     model = m >= THRESHOLDS.opus ? "opus" : m >= THRESHOLDS.sonnet ? "sonnet" : "haiku";
     why = `milk ${Math.round(m)} picks ${model[0].toUpperCase() + model.slice(1)}`;
   } else {
-    model = "opus"; why = `unknown step "${step}": Opus`;
+    model = "opus"; why = `unknown step "${step}": the Lead Chef`;
   }
   if (failedBefore) {
     const up = TIERS[Math.min(TIERS.indexOf(model) + 1, TIERS.length - 1)];
