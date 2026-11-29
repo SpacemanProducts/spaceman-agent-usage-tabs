@@ -101,13 +101,38 @@ Column {
       visible: !root.subView
       anchors.verticalCenter: parent.verticalCenter
       spacing: 0
-      Text {
-        textFormat: Text.PlainText
-        text: "Cook Meter"
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.title
-        font.bold: true
+      Item {
+        id: cookMeterTitle
+        width: cookMeterLabel.implicitWidth + Style.space(14)
+        height: cookMeterLabel.implicitHeight + Style.space(8)
+        Rectangle {
+          anchors.fill: parent
+          radius: Style.space(4)
+          clip: true
+          color: "transparent"
+          Repeater {
+            model: 6
+            Rectangle {
+              x: 0
+              y: index * parent.height / 6
+              width: parent.width
+              height: parent.height / 6
+              color: root.meterColor(index / 5)
+            }
+          }
+        }
+        Text {
+          id: cookMeterLabel
+          anchors.centerIn: parent
+          textFormat: Text.PlainText
+          text: "Cook Meter"
+          color: "#ffffff"
+          style: Text.Outline
+          styleColor: Qt.rgba(0, 0, 0, 0.65)
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.title
+          font.bold: true
+        }
       }
       Text {
         textFormat: Text.PlainText
