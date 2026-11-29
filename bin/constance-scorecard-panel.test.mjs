@@ -29,9 +29,13 @@ assert.ok(qml.includes('text: "SCORECARD"'), "SCORECARD header exists");
 assert.match(qml, /readonly property var constanceScorecard: constanceBoard\.scorecard/, "constanceScorecard property exists");
 assert.match(qml, /readonly property bool constanceSpareOn: (?:root\.)?userSettings\.constanceUseItOrLoseIt/, "constanceSpareOn property exists");
 assert.ok(qml.includes('root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])'), "toggle writes constanceUseItOrLoseIt");
-assert.ok(qml.includes('text: "Use it or lose it"'), "toggle label exists");
 assert.ok(qml.includes("No reviewed jobs yet."), "empty-rows line exists");
-assert.ok(qml.includes("id: spareToggle") && qml.includes("id: spareText") && qml.includes("id: spareArea"), "toggle ids are unique");
+// Item 14: the toggle lives once, as a chip in the top row of PanelConstance.qml.
+const top = fs.readFileSync(path.join(pluginRoot, "PanelConstance.qml"), "utf8");
+const board = fs.readFileSync(path.join(pluginRoot, "PanelConstanceBoard.qml"), "utf8");
+assert.ok(top.includes('label: "Use it or lose it"'), "toggle chip is in the top row");
+assert.equal((qml.match(/"constanceUseItOrLoseIt", String\(!root\.constanceSpareOn\)/g) || []).length, 1, "toggle exists exactly once");
+assert.ok(!board.includes("Use it or lose it"), "old scorecard switch removed");
 
 const opens = (qml.match(/\{/g) || []).length;
 const closes = (qml.match(/\}/g) || []).length;

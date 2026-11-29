@@ -599,47 +599,6 @@ Column {
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
     }
-    Item {
-      id: spareToggle
-      width: spareText.implicitWidth + Style.space(10) + Style.space(38)
-      height: Math.max(spareText.implicitHeight + Style.space(8), Style.space(24))
-      Text {
-        id: spareText
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
-        text: "Use it or lose it"
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-      Rectangle {
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(38)
-        height: Style.space(20)
-        radius: height / 2
-        color: root.constanceSpareOn ? root.green : root.track
-        border.width: 1
-        border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.4)
-        Rectangle {
-          width: parent.height - Style.space(6)
-          height: width
-          radius: width / 2
-          anchors.verticalCenter: parent.verticalCenter
-          x: root.constanceSpareOn ? parent.width - width - Style.space(3) : Style.space(3)
-          color: root.foreground
-        }
-      }
-      MouseArea {
-        id: spareArea
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])
-      }
-      PanelToolTip { visible: spareArea.containsMouse; text: "When a reset is close and an agent has room it won't use in time, she spends it on worthwhile work from the project's backlog (.constance/backlog.md), never just to burn it. Off: leftover room is left alone."; fontFamily: root.fontFamily }
-    }
     Text {
       visible: text !== ""
       width: parent.width
