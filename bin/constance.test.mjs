@@ -27,6 +27,10 @@ globalThis.setInterval = patch(si);
 env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${timeScale}`].filter(Boolean).join(" ");
 env.CONSTANCE_WAIT_TICK_MS = "2000";
 
+// The first-run gate (constance-firstrun.mjs) refuses the first real delegate
+// until the owner confirms the setup card; these fake settings mark it done.
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+
 assert.equal(run("start", "--dir", repo, "--goal", "add b").status, 0);
 assert.match(run("start", "--dir", repo, "--goal", "other").stderr, /already on a goal/, "one goal at a time");
 assert.ok(await until(() => status().goal.status === "done"), "the goal finishes: " + JSON.stringify(status().goal));
@@ -104,7 +108,7 @@ run("stop");
 // Practice mode (the panel switch, on by default): she plans and delegates as usual, but nothing
 // launches and nothing changes — each handoff lands in the log with the agent, the reason and the
 // full prompt, and the job is born finished so she can still review it.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 $C delegate --agent grok --files z.txt --task "add z" >> "${root}/practice.out" 2>&1
@@ -140,7 +144,7 @@ assert.ok(await until(() => status().goal && status().goal.status === "done"), "
 
 // Model fallback: Opus isn't allowed on this plan, so she drops to Sonnet, says so in the log and
 // starts the goal over on the new model instead of failing.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 if [[ "$*" == *"--model opus"* && "$*" == *"fallback goal"* ]]; then
   echo "There's an issue with the selected model (opus). It may not exist or you may not have access to it." >&2
@@ -455,7 +459,7 @@ watcher.kill("SIGKILL");
 // their turn (reordered and edited meanwhile) and start by themselves when the one before ends well.
 // A goal that ends needing the owner stops the queue and tells them; "goals next" starts it again.
 {
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
   writeData();
   try { fs.rmSync(path.join(root, "go")); } catch {}
   try { fs.rmSync(path.join(root, "notified.txt")); } catch {}
@@ -628,7 +632,7 @@ echo "Report: done."
   assert.ok(await until(() => fs.existsSync(path.join(root, "notified.txt")) && /morning report/.test(fs.readFileSync(path.join(root, "notified.txt"), "utf8")), 10000), "the morning report went out after the backlog goal");
   await new Promise((r) => setTimeout(r, 1500));
   assert.equal(fs.readFileSync(path.join(root, "retry-goals.txt"), "utf8").trim().split("\n").filter((l) => /Use it or lose it/.test(l)).length, 1, "only one backlog goal for that window");
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceAutoLand: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceAutoLand: false }));
   writeData();
 }
 // "Never stop to ask": an exit-0 step that leaves open checklist items and moved
