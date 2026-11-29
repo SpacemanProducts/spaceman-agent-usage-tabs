@@ -64,7 +64,7 @@ case "$*" in
 esac
 C="node ${CLI}"
 $C check 1 --note "done" >> "${root}/agy.out" 2>&1
-echo "Report: agy done."; exit 0
+echo '{"status":"success","text":"Report: agy done."}'; exit 0
 `, { mode: 0o755 });
 // A fake home and projects folder, a quiet fake busctl so no watcher hears the real
 // session bus, and a fake notify-send so nothing pops a real notification.
