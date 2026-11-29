@@ -195,7 +195,9 @@ export const judged = (d) => {
     if (liveModels && liveModels.length)
       devinPick = pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
   } catch { devinPick = undefined; }
-  const list = judgeAll(d, now, { sandbox: boxProblem, devinPick });
+  let claudeWorker = false;
+  try { claudeWorker = readSettings().constanceClaudeWorker === true; } catch {}
+  const list = judgeAll(d, now, { sandbox: boxProblem, devinPick, claudeWorker });
   // While a non-Claude agent is her brain it doubles as a worker only when its detected plan is large
   // (planIsLarge, catalog/plan data only) and none of its limits is at 60% or more (a reserve for the lead).
   const brainId = brainNow().id;
