@@ -45,6 +45,7 @@ import { readKiloUsage } from "./kilo-usage.mjs";
 import { readFreebuffUsage } from "./freebuff-usage.mjs";
 import { detectAll } from "./plan-signals.mjs";
 import { loadCatalog as loadModelCatalog } from "./model-catalog.mjs";
+import { modelsNote } from "./models-note.mjs";
 
 const HOME = os.homedir();
 const STATE = path.join(process.env.XDG_STATE_HOME || path.join(HOME, ".local/state"), "omarchy");
@@ -278,6 +279,13 @@ const installed = AGENTS.filter((a) => installedIds.has(a.id));
 // then carries every account's limits (bin/refresh-targets.mjs).
 refreshBuiltins(refreshTargets([...new Set(installed.map((a) => a.builtin).filter(Boolean))], path.join(STATE, "agents", "accounts")));
 
+// The models-panel freshness note (bin/models-note.mjs): the model catalog and each
+// agent's last live-models check time are read once per run. A missing or bad file
+// just means no note — never a failed collect.
+const modelCatalog = (() => { try { return loadModelCatalog(); } catch { return null; } })();
+const liveCache = readJson(path.join(OUT_DIR, "live-models.json")) || {};
+const now = Date.now();
+
 const agents = [];
 for (const a of AGENTS) {
   // Every agent is emitted so the panel can offer a "show uninstalled agents"
@@ -379,6 +387,8 @@ for (const a of AGENTS) {
     live,
     config: modelsConfig()?.agents?.[a.id]?.models || [],
   }), a.name);
+  const note = modelsNote({ catalog: modelCatalog, liveAt: liveCache[a.id]?.at, now });
+  if (note) out.modelsNote = note;
   for (const m of checkAgentData({ ...out, installed: true })) diag.add(a.id, m);
   out.dataWarning = diag.summary(a.id);
   out.today = out.days.length ? out.days[out.days.length - 1].tokens : 0;
