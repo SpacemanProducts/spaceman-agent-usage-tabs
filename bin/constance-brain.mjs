@@ -118,6 +118,15 @@ export function brainLimits(data, brain, model) {
   return entry || { id: own, limits: [], unsure: true };
 }
 
+// What each host-run brain is allowed to do, for the README "what runs where" table.
+export const LEAD_RULES = Object.freeze({
+  claude: { where: "host", how: "Claude Code --dangerously-skip-permissions (her own CLI)" },
+  copilot: { where: "host", how: "narrow allow rules: node, git, file writes; git push and rm denied" },
+  codex: { where: "host", how: "approvals and sandbox bypassed: codex exec has no allow rules, and its OS sandbox is inherited by the workers she launches, which would block their own logins" },
+  grok: { where: "host", how: "bypassPermissions: grok --allow rule syntax is not documented in its --help, so narrow rules are unverified" },
+  antigravity: { where: "host", how: "--dangerously-skip-permissions" },
+});
+
 // The argv for one run of her brain. claude gets the role as a system prompt and can resume a
 // session; the other brains have no system-prompt flag, so the role is folded into the prompt
 // (agy always starts fresh; grok/copilot resume with -r, codex with `exec resume`).
@@ -151,7 +160,8 @@ export function brainCommand({ brain, model, role, prompt, session, resume } = {
   if (id === "copilot") {
     return {
       cmd: "copilot",
-      args: ["--allow-all", "--no-ask-user", "-s",
+      args: ["--allow-tool=shell(node:*)", "--allow-tool=shell(git:*)", "--allow-tool=write",
+        "--deny-tool=shell(git push)", "--deny-tool=shell(rm:*)", "--no-ask-user", "-s",
         ...(model ? ["--model", model] : []),
         ...(resume && session ? ["-r", session] : []), "-p", text],
     };
