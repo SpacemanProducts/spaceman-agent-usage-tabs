@@ -6,7 +6,7 @@
 // constance.mjs; they are bound once by bindStatusDeps() before any command runs.
 import fs from "node:fs";
 import path from "node:path";
-import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, writeAtomic, out } from "./constance-ctx.mjs";
+import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, leadInfo, writeAtomic, out } from "./constance-ctx.mjs";
 import { tokenMeter, matchJobs, snapshots, readRecords, usageFile, refreshInBackground, refreshNow } from "./constance-tokens.mjs";
 import { checklist } from "./constance-checklist.mjs";
 import { cards, nowLine, history, meters } from "./constance-board.mjs";
@@ -356,9 +356,13 @@ export function statusPayload() {
   // The brain picker the panel shows: the live pick (wanted vs ok), the model it
   // would run on (the non-Claude brain's top model name, else her Claude model) and its milk label.
   const b = brainNow();
+  let lead;
+  try { lead = leadInfo(d); } catch (e) {
+    lead = { needsConfirm: false, leadWhy: "", model: { id: null, name: null, why: `unknown: lead pick failed: ${e?.message || e}` }, options: [] };
+  }
   const brain = { id: b.id, name: b.name, wanted: b.wanted, ok: b.ok, why: b.why || "",
     model: b.id !== "claude" ? (brainTop(d, b)?.name || "") : modelName(s.goal?.model || "opus"),
-    milkLabel: milkLabel(b.id) };
+    milkLabel: milkLabel(b.id), lead };
   return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
     leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
