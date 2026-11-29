@@ -8,6 +8,7 @@
 // the role rides inside the prompt; their walls are read off the report text plus the agent's
 // own limit bars, not Claude's "hit your limit" exit.
 import { limitWall } from "./constance-wall.mjs";
+import { loadCatalog, rankModels } from "./model-catalog.mjs";
 
 export const BRAINS = {
   claude: { id: "claude", name: "Claude Code", cli: "claude" },
@@ -51,13 +52,17 @@ export function pickBrain(settings = {}) {
   return { ...BRAINS[wanted], wanted, ok: true, why: "" };
 }
 
-// agy model preference, best first. A live model agy no longer lists (state "unavailable")
-// never wins, no matter where it sits.
-export const AGY_RANK = [
-  "Claude Opus 5.5", "Gemini 4 Carbon", "Orchestrator Carbon", "Gemini 4 Argon",
-  "Claude Sonnet 5.5", "Claude Opus 4.6", "Gemini 4 Hydrogen", "Claude Sonnet 4.6",
-  "Gemini 3.8 Flash",
-];
+// agy model preference, best first, kept for old importers: the catalog's antigravity
+// preference lists flattened (lead, then hard, then routine, no duplicates), [] when the
+// catalog can't load. A live model agy no longer lists (state "unavailable") never wins,
+// no matter where it sits.
+const AGY_CATALOG = loadCatalog();
+const AGY_AGENT = AGY_CATALOG?.agents?.antigravity;
+export const AGY_RANK = AGY_CATALOG?.error || !AGY_AGENT
+  ? []
+  : [...new Set(["lead", "hard", "routine"].flatMap((role) =>
+      (Array.isArray(AGY_AGENT.preference?.[role]) ? AGY_AGENT.preference[role] : [])
+        .filter((m) => typeof m === "string")))];
 
 // Brains with no curated rank list: the model comes straight from the agent's own live
 // models in data.json — the owner's constanceBrainModel override first, then a model the
@@ -79,6 +84,16 @@ export function topModel(agent, settings = {}) {
   if (LIVE_LIST_BRAINS.has(agent?.id)) {
     const pick = models.find(isFlagged) || models[0];
     return { id: pick.id, name: pick.name };
+  }
+  // Antigravity ranks against the model catalog: the live list wins, vanished models drop
+  // out, and newer unknown family versions rank above their catalog family. On a catalog
+  // error or an empty ranking the AGY_RANK loop / first-usable fallback below still applies.
+  if (agent?.id === "antigravity" && !AGY_CATALOG?.error) {
+    const ranked = rankModels("antigravity", models, AGY_CATALOG, { role: "lead" });
+    if (ranked.length) {
+      const pick = ranked[0];
+      return { id: pick.id, name: pick.name };
+    }
   }
   for (const rank of AGY_RANK) {
     const hit = models.find((m) => same(m.name, rank));
