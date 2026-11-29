@@ -7,6 +7,8 @@
 //        |   settings-set.mjs constanceBrain <claude|antigravity|grok|codex|copilot>   (alias: brain)
 //        |   settings-set.mjs constanceBrainModel <id|empty>   |   settings-set.mjs constanceBrainConfirmed <true|false>
 //        |   settings-set.mjs constancePlanPick <agent> <planId|empty>
+//        |   settings-set.mjs constanceKeyringAgent <agent> <true|false>
+//        |   settings-set.mjs constanceBrainUnsandboxed <json-array-of-agent-ids>
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -99,6 +101,48 @@ export function applyPlanPick(current, agent, planId) {
   if (plan) nextPicks[id] = { plan, at: Date.now() };
   else delete nextPicks[id];
   return { ...base, constancePlanPicks: nextPicks };
+}
+
+// The agents whose login lives in the desktop keyring (PROFILES `keyring: true`
+// in bin/constance-sandbox.mjs). Naming one in settings.json
+// `constanceKeyringAgents` lets it run sandboxed through the secrets-only D-Bus
+// proxy — which can read EVERY keyring secret, so it is strictly opt-in.
+export const KEYRING_AGENTS = ["copilot", "cursor", "antigravity"];
+
+// Toggle one keyring agent in constanceKeyringAgents: on adds it once, off
+// removes it, and an empty list deletes the key entirely.
+export function applyKeyringAgent(current, agent, on) {
+  const id = String(agent ?? "").trim().toLowerCase();
+  if (!KEYRING_AGENTS.includes(id)) throw new Error(`agent must be one of ${KEYRING_AGENTS.join(", ")}: ${agent}`);
+  if (on !== "true" && on !== "false") throw new Error(`value must be true or false: ${on}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const list = Array.isArray(base.constanceKeyringAgents) ? base.constanceKeyringAgents.filter((x) => typeof x === "string") : [];
+  const next = on === "true" ? [...new Set([...list, id])] : list.filter((x) => x !== id);
+  const out = { ...base };
+  if (next.length) out.constanceKeyringAgents = next;
+  else delete out.constanceKeyringAgents;
+  return out;
+}
+
+// The brains whose steps may run on the host, outside bubblewrap — the agents
+// bin/constance-brain.mjs's BRAIN_NEEDS lists under constanceBrainUnsandboxed.
+export const BRAIN_UNSANDBOXED_AGENTS = ["grok", "codex", "copilot"];
+
+// Set constanceBrainUnsandboxed wholesale: `value` must be a JSON array of
+// those agent ids (e.g. '["grok","codex"]'). Anything else throws; an empty
+// array deletes the key.
+export function applyBrainUnsandboxed(current, value) {
+  let list;
+  try { list = JSON.parse(String(value)); } catch { throw new Error(`constanceBrainUnsandboxed must be a JSON array of agent ids: ${value}`); }
+  if (!Array.isArray(list)) throw new Error(`constanceBrainUnsandboxed must be a JSON array of agent ids: ${value}`);
+  const ids = [...new Set(list.map((x) => String(x).trim().toLowerCase()))];
+  const bad = ids.find((id) => !BRAIN_UNSANDBOXED_AGENTS.includes(id));
+  if (bad !== undefined) throw new Error(`constanceBrainUnsandboxed agent must be one of ${BRAIN_UNSANDBOXED_AGENTS.join(", ")}: ${bad}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const out = { ...base };
+  if (ids.length) out.constanceBrainUnsandboxed = ids;
+  else delete out.constanceBrainUnsandboxed;
+  return out;
 }
 
 // A tab the user hides stays hidden (by agent id) until they unhide it, even
@@ -224,6 +268,8 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "constanceBrainModel" ? applyBrainModel(current, process.argv[3])
       : process.argv[2] === "constanceBrainConfirmed" ? applyBrainConfirmed(current, process.argv[3])
       : process.argv[2] === "constancePlanPick" ? applyPlanPick(current, process.argv[3], process.argv[4])
+      : process.argv[2] === "constanceKeyringAgent" ? applyKeyringAgent(current, process.argv[3], process.argv[4])
+      : process.argv[2] === "constanceBrainUnsandboxed" ? applyBrainUnsandboxed(current, process.argv[3])
       : applySetting(current, process.argv[2], process.argv[3]);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next) + "\n", { mode: 0o600 });
