@@ -195,7 +195,7 @@ an account for that agent.
 
 ### Start the default agent in a folder
 
-The **>_** button opens a screen with the same folder picker as **CS**: your recent git repos first (the last one used is
+The **>_** button opens a screen with a folder picker: your recent git repos first (the last one used is
 preselected), then **+ New project** (made in `~/Projects` with git set up), then **Browse...** (any folder; a plain folder is used as it
 is, no `git init`). **Start** opens your default agent (the first tab) in a normal tiled terminal in that folder, the same window
 Omarchy's own launcher uses. The two buttons share one list, so a repo you open from either becomes the last one in both.
@@ -209,7 +209,7 @@ Dark and light:
 
 ### Constance, the quarterback
 
-The big **C** button next to **CS** opens **Constance**. Tell her a goal once, in plain words ("add a dark mode switch"), pick
+The big **C** button opens **Constance**. Tell her a goal once, in plain words ("add a dark mode switch"), pick
 the folder, and press **Give it to Constance**. She runs in the background as Claude Code (Opus) on your Claude plan, breaks the goal
 into pieces, hands the routine ones to free agents, reviews everything that comes back, and writes a short report. She only runs when
 you give her a goal.
