@@ -36,6 +36,7 @@ import { modelName } from "./constance-model.mjs";
 import { milkLabel } from "./constance-brain.mjs";
 import { tiles, isLargePlan } from "./constance-tiles.mjs";
 import { loadCatalog, plansFor } from "./model-catalog.mjs";
+import { firstRunCard } from "./constance-firstrun.mjs";
 
 // The pieces of statusPayload() that stayed in constance.mjs (the sweep, slot
 // filling and the copies view): bound once by constance.mjs at startup.
@@ -170,6 +171,9 @@ function boardView(s, d, records, p, agents) {
       hours: started === null ? null : (Date.now() - started) / 3600000,
     });
   } catch {}
+  let firstRun;
+  try { firstRun = firstRunCard({ settings: readSettings(), data: d, catalog: loadCatalog() }); }
+  catch (e) { firstRun = { needed: false, error: String(e.message || e) }; }
   return {
     ...meters({ goal: s.goal, items: cl.items, jobs: s.jobs, steps: memoryOf(s.goal).steps.length,
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
@@ -184,6 +188,7 @@ function boardView(s, d, records, p, agents) {
     goalQueue: gq,
     scorecard: scorecardView(name, s.goal?.dir, agents),
     scoreboard: scoreboardView(s),
+    firstRun,
   };
 }
 
