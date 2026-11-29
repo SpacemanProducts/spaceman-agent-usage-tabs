@@ -839,7 +839,7 @@ Column {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.writeSetting(["maxCopies", String(Math.max(1, Math.min(10, Number(copiesStep.parent.modelData.limit) + modelData.delta))), copiesStep.parent.modelData.agent])
               }
-              PanelToolTip { visible: stepArea.containsMouse; text: "Most copies she may run at once (1–10; 10 is Devin's published limit). New copies start one at a time, only when the machine's load and free memory allow."; fontFamily: root.fontFamily }
+              PanelToolTip { visible: stepArea.containsMouse; text: "Most copies she may run at once (1–10; 10 is Devin's published limit). New copies start a few seconds apart, as soon as the machine has enough free memory."; fontFamily: root.fontFamily }
             }
           }
         }
