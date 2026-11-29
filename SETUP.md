@@ -96,7 +96,8 @@ her a goal.
   button.
 - The sandbox is bubblewrap with fixed rules by default (Strict: writable =
   the project, the agent's own config/login folders and a per-job `/tmp`; git
-  data and `.constance/` read-only; no network, no bus). Per agent and project
+  data and `.constance/` read-only; network on so each agent can reach its own
+  API; no D-Bus, ssh-agent or display). Per agent and project
   levels live in settings.json `constanceSandboxLevels` (`bin/constance-levels.mjs`):
   Extended adds named read-only paths and/or network, Host drops the sandbox
   for one agent and one folder for at most 24 h. Both are opt-in and never set
@@ -105,6 +106,8 @@ her a goal.
 - Keyring-login agents (Copilot, Cursor, Antigravity) need
   `constanceKeyringAgents` in settings.json. Warning: the Linux keyring has no
   per-app rules, so such an agent can read every secret in it.
+- The lead (her brain) runs on the host, not in the sandbox; see README "What
+  runs where" for how each lead is limited.
 - **Practice mode is off by default**: only `"constancePractice": true` in
   settings.json (or the Practice switch beside Start) turns it on. In practice
   she plans and logs every handoff prompt but launches nothing.
