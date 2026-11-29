@@ -503,9 +503,14 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       // The owner relaxed this one agent+folder to no sandbox at all (a timed,
       // bannered level — constance-levels.mjs): the agent runs on the host with
       // the full session, and every such run is logged.
-      const hostArgv = launchCommand(agent, job.prompt);
+      // No sandbox means no /tmp mapping: the prompt's done-file path
+      // (/tmp/.constance/done-N.json) would land in the real /tmp, where the
+      // controller never looks. Point it at the job tmp and set TMPDIR to it,
+      // so a host run reports exactly like a sandboxed one.
+      const hostPrompt = job.prompt.split(doneFile("/tmp", job.id)).join(doneFile(doneDir, job.id));
+      const hostArgv = launchCommand(agent, hostPrompt);
       if (!hostArgv) throw new Error(`${agent} has no launch command`);
-      box = { cmd: hostArgv, env: { ...ENV, ...acctEnv } };
+      box = { cmd: hostArgv, env: { ...ENV, ...acctEnv, TMPDIR: tmp } };
       store.log({ kind: "host", job: job.id, agent, worker: job.worker, text: `Job ${job.id} ran on the host with no sandbox: ${lvl.why}` });
     } else if (lvl.level === "extended") {
       box = sandboxLaunch(launchCommand(agent, job.prompt), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly, extraRead: lvl.extraRead });
