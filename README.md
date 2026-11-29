@@ -366,7 +366,7 @@ worked on, what's done, what's next and any open problems, built from recent git
 **It asks first.** The first time, nothing is written: a card at the top of the panel (and a notification) asks **Allow**, **Not now**
 or **Never**. This has its own fixed 90% rule, separate from the alert threshold, and it fires **once per usage window**: held at 100%
 it still does not repeat, and it can only come back after that window resets. The active repo is the one the most recent Claude Code
-session worked in, else the last folder used for Claude Squad. `handoff/` is added to the repo's local `.git/info/exclude`, so it stays
+session worked in, else the last folder picked in the folder picker. `handoff/` is added to the repo's local `.git/info/exclude`, so it stays
 on your machine unless you choose to commit it. You can also switch it under **Alerts** in the settings.
 
 ### Tab order and the default agent
@@ -511,7 +511,7 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   [agyresets.com](https://agyresets.com/); please credit it if you reuse that data.
 - Everything the plugin keeps is in `~/.local/state/omarchy/agent-usage-tabs/`, with two exceptions it is told to make: the
   handoff note (`handoff/` and one line in `AGENTS.md`, in the repo you are working in; off switch in the gear settings) and
-  `~/.claude-squad/config.json` and `~/.config/omarchy/defaults/agent`, which Claude Squad and the default-agent link write.
+  `~/.config/omarchy/defaults/agent`, which the default-agent link writes.
 - The sounds (the cha-ching and the surprise jackpot) and the notification pictures (the
   cash-burst and the surprise lightning-burst) are self-made (see `sounds/make-*.py` and
   `notify/*.svg`) and released to the public domain.
@@ -581,7 +581,7 @@ rm -r ~/.local/state/omarchy/agent-usage-tabs
 
 That removes the plugin folder and its state folder (usage data, settings, Constance's
 jobs and log). It leaves nothing else behind: the handoff note it may have written stays in
-your repo unless you delete it, and Claude Squad's own config is untouched.
+your repo unless you delete it.
 
 ## Support
 
