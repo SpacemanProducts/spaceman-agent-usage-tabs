@@ -239,14 +239,14 @@ Item {
   }
 
   // Folder picker: shared state for picking where an agent runs — recent repos
-  // (bin/squad.sh --repos finds them), a picked repo folder, or a new project name.
+  // (bin/list-repos.sh finds them), a picked repo folder, or a new project name.
   property var squadRepos: []
   property string squadRepo: ""
   property string squadNewName: ""
   property bool squadZenity: false
   Process {
     id: repoLister
-    command: ["bash", root.pluginDir + "/bin/squad.sh", "--repos"]
+    command: ["bash", root.pluginDir + "/bin/list-repos.sh"]
     stdout: StdioCollector {
       onStreamFinished: {
         var list = String(text).split("\n").filter(function(l) { return l.trim() !== "" })
