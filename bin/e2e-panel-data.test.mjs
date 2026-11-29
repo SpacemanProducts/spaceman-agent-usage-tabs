@@ -81,7 +81,7 @@ const writeDataJson = () => {
   fs.renameSync(tmp, dataPath);
 };
 writeDataJson();
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 
 // ---- fake agents -----------------------------------------------------------
 // Fake devin: a careful copy worker — pwd and done-file checks first, waits for
