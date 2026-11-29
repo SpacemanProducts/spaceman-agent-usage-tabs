@@ -165,10 +165,21 @@ assert.equal(brainCommand({ brain: "Antigravity" }).cmd, "claude", "brain id is 
 assert.deepEqual(brainCommand({ brain: "claude", model: "", role: "R", prompt: "P", session: "s" }).args[2], "opus",
   "empty-string model falls back to opus");
 assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P" }).args,
-  ["--dangerously-skip-permissions", "--output-format", "json", "-p", "R\n\nP"],
-  "agy omits --model for an empty-string model");
+  ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "-p", "R\n\nP"],
+  "agy omits --model for an empty-string model and defaults --print-timeout to 1800s");
 assert.deepEqual(brainCommand({ brain: "antigravity", model: 0, role: "R", prompt: "P" }).args.includes("--model"), false,
   "agy omits --model for a falsy model");
+// agy's --print-timeout: 0/negative/unset -> 1800s, a positive timeoutSec wins.
+assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P", timeoutSec: 0 }).args.slice(3, 5),
+  ["--print-timeout", "1800s"], "timeoutSec 0 -> 1800s");
+assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P", timeoutSec: 600 }).args.slice(3, 5),
+  ["--print-timeout", "600s"], "timeoutSec 600 -> 600s");
+// --effort: case-insensitive valid level is lowercased; bogus values omit the flag.
+assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P", effort: "HIGH" }).args,
+  ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--effort", "high", "-p", "R\n\nP"],
+  "effort 'HIGH' -> '--effort','high'");
+assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P", effort: "bogus" }).args.includes("--effort"), false,
+  "effort 'bogus' -> no --effort");
 assert.ok(brainCommand({ brain: "claude", model: "m", role: "R", prompt: "P", session: "s", resume: 1 }).args.includes("--resume"),
   "any truthy resume value resumes");
 assert.ok(brainCommand({ brain: "claude", model: "m", role: "R", prompt: "P", session: "s", resume: "yes" }).args.includes("--resume"));
