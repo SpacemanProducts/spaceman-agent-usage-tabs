@@ -33,8 +33,8 @@ export const LAUNCH = {
   // same headless flags as bin/constance-takeover.mjs's sandboxed worker.
   claude: { cli: "claude", args: (p, o = {}) => [...(o.model ? ["--model", o.model] : []), "--dangerously-skip-permissions", "-p", p], skip: "--dangerously-skip-permissions" },
   antigravity: { cli: "agy", args: (p, o = {}) => ["--dangerously-skip-permissions", ...agyArgs({ prompt: p, model: o.model, effort: o.effort, timeoutSec: o.timeoutSec })], skip: "--dangerously-skip-permissions" },
-  grok: { cli: "grok", args: (p) => ["--permission-mode", "bypassPermissions", "-p", p], skip: "--permission-mode bypassPermissions" },
-  copilot: { cli: "copilot", args: (p) => ["--allow-all", "--no-ask-user", "-p", p], skip: "--allow-all" },
+  grok: { cli: "grok", args: (p, o = {}) => ["--permission-mode", "bypassPermissions", ...(o.model ? ["-m", o.model] : []), "-p", p], skip: "--permission-mode bypassPermissions" },
+  copilot: { cli: "copilot", args: (p, o = {}) => ["--allow-all", "--no-ask-user", ...(o.model ? ["--model", o.model] : []), "-p", p], skip: "--allow-all" },
   devin: { cli: "devin", freeOnly: true, args: (p, o = {}) => {
     const a = ["--permission-mode", "dangerous", "--respect-workspace-trust", "false"];
     // o.model: a string is pinned via --model, null means no --model flag at
@@ -43,8 +43,8 @@ export const LAUNCH = {
     if (model !== null) a.push("--model", model);
     return [...a, "-p", p];
   }, skip: "--permission-mode dangerous --respect-workspace-trust false" },
-  codex: { cli: "codex", args: (p) => ["exec", "--dangerously-bypass-approvals-and-sandbox", p], skip: "--dangerously-bypass-approvals-and-sandbox" },
-  cursor: { cli: "cursor-agent", args: (p) => ["-p", "--yolo", "--trust", p], skip: "--yolo --trust" },
+  codex: { cli: "codex", args: (p, o = {}) => ["exec", "--dangerously-bypass-approvals-and-sandbox", ...(o.model ? ["-m", o.model] : []), p], skip: "--dangerously-bypass-approvals-and-sandbox" },
+  cursor: { cli: "cursor-agent", args: (p, o = {}) => ["-p", "--yolo", "--trust", ...(o.model ? ["--model", o.model] : []), p], skip: "--yolo --trust" },
   // kilo run is already inside its worktree (spawn cwd), so no --dir; the model
   // is pinned to the free router and costCheck fails the job if it ever bills.
   kilo: { cli: "kilo", freeOnly: true, args: (p) => kiloArgs(p, "kilo/kilo-auto/free"), skip: "--auto" },
