@@ -70,7 +70,7 @@ assert.deepEqual(readData(), { agents: [{ id: "grok" }], extra: 1 }, "non-object
 fs.writeFileSync(path.join(STATE, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [{ id: "claude" }] }));
 assert.equal(freshData().agents[0].id, "claude", "fresh data.json returned without a collector run");
 assert.deepEqual(readSettings(), {}, "missing settings.json");
-assert.equal(practiceMode(), true, "practice defaults on");
+assert.equal(practiceMode(), false, "practice defaults off");
 assert.deepEqual(keyringAgents(), []);
 fs.writeFileSync(path.join(STATE, "settings.json"), JSON.stringify({ constancePractice: false, constanceKeyringAgents: ["copilot", 7] }));
 assert.equal(practiceMode(), false); assert.deepEqual(keyringAgents(), ["copilot", "7"]);
