@@ -624,6 +624,17 @@ Column {
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption
   }
+  Text {
+    visible: String(root.constanceReadError || '') !== ''
+    width: parent.width
+    textFormat: Text.PlainText
+    elide: Text.ElideRight
+    maximumLineCount: 1
+    text: root.constanceReadError
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
 
   // Last goal: a finished goal folded into one line (dot, status · checklist · when,
   // its first line). Show report unfolds everything below, report included.
