@@ -63,13 +63,13 @@ Panel {
   readonly property color unsureColor: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.45)
   function tintFor(p, unsure) { return unsure && p < 0.6 ? unsureColor : meterColor(p) }
   // Constance's stage bar (board.stage.hue, bin/constance-meters.mjs): 0 red while
-  // preparing, 55 yellow on the checklist, 120 green in review/done. The color is
-  // built from the hue and kept readable on the panel's own background.
+  // preparing, 55 yellow on the checklist, 120 green in review/done. The hue maps
+  // onto the same OKLCH usage ramp the meters use: hue 0 -> p 1 (red end),
+  // hue 120 -> p 0 (green end).
   function stageColor(hue) {
     var h = Number(hue)
-    if (!isFinite(h)) h = 120
-    var hh = (((h % 360) + 360) % 360) / 360
-    return UsageColors.ensure(UsageColors.hslToRgb({ h: hh, s: 0.85, l: 0.55 }), panelUsage.bg || panelBackground)
+    var p = isFinite(h) ? 1 - Math.min(120, Math.max(0, h)) / 120 : 0
+    return UsageColors.gradient(p, panelUsage)
   }
   // The Rev Meter's grade picks the needle color: idle gray, warming amber,
   // cooking green, redline red.
