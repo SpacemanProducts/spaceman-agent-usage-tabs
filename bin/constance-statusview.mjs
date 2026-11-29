@@ -155,7 +155,7 @@ function boardView(s, d, records, p, agents) {
   // rate tile — per-1% leverage, or accepted/hour on a large plan. Anything
   // not reported goes in as null (never 0) so the tile says "unknown"/"—".
   // A failure here must never take status down with it.
-  let tilesView = null;
+  let tilesView = null, tilesError = null;
   try {
     const g = s.goal;
     const started = g && Number.isFinite(g.startedAt) ? g.startedAt : null;
@@ -170,7 +170,7 @@ function boardView(s, d, records, p, agents) {
       acceptedJobs: g ? asAccepted(s.jobs).filter((j) => (!j.goal || j.goal === g.id) && j.status === "accepted").length : null,
       hours: started === null ? null : (Date.now() - started) / 3600000,
     });
-  } catch {}
+  } catch (e) { tilesError = { error: String(e?.message || e) }; }
   let firstRun;
   try { firstRun = firstRunCard({ settings: readSettings(), data: d, catalog: loadCatalog() }); }
   catch (e) { firstRun = { needed: false, error: String(e.message || e) }; }
@@ -179,6 +179,7 @@ function boardView(s, d, records, p, agents) {
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
       perPct: lev.perPct, workerTokens, leadTokens, log }),
     tiles: tilesView,
+    tilesError,
     checklist: cl,
     week: weekBoard(s, d),
     cards: cards({ jobs: s.jobs, goal: s.goal, queue: s.goal && ["running", "paused"].includes(s.goal.status) ? queueView(s.goal.dir, store.dir, s.goal.id) : [], live, names: name }),
@@ -207,9 +208,12 @@ function scorecardView(name, dir, agents = []) {
     }
   }
   const spareOn = useItOrLoseItOn(readSettings());
-  let spare = "";
-  if (spareOn && dir) { try { const p = sparePlan(dir, readData()); spare = p.picks.length ? p.reason : ""; } catch {} }
-  return { rows, idle, spareOn, spare };
+  let spare = "", sparePlanError = null;
+  if (spareOn && dir) {
+    try { const p = sparePlan(dir, readData()); spare = p.picks.length ? p.reason : ""; }
+    catch (e) { sparePlanError = { error: String(e?.message || e) }; }
+  }
+  return { rows, idle, spareOn, spare, sparePlanError };
 }
 
 // The panel's SCOREBOARD: per-range (goal/today/week) per-agent job outcomes
