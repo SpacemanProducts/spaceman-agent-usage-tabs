@@ -126,9 +126,6 @@ try {
 
   // (6) No live model list for the brain: never a guessed model — id stays null
   // and why says why.
-  // FAILS: brainTop() drops leadModel's "no live model list for antigravity"
-  // reason when it falls back to topModel(), which is also null with no models,
-  // so leadInfo(d).model.why comes back "" instead of explaining the null id.
   writeSettings(AGY_OPTS);
   writeData([agyAgent("google-ai-ultra-20x", []), claudeAgent()]);
   {

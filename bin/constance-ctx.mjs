@@ -134,7 +134,8 @@ export const brainTop = (d, b) => {
     catalog: loadCatalog(),
     pools: (a?.limits || []).map((l) => ({ title: l?.title, percent: l?.percent })),
   });
-  return lead.id != null ? lead : topModel(a, readSettings());
+  // No lead model: fall back to topModel, but keep leadModel's honest "why" when that is empty too.
+  return lead.id != null ? lead : (topModel(a, readSettings()) || (lead.why ? { id: null, name: null, why: lead.why, options: lead.options || [] } : null));
 };
 // What statusview needs for the smart lead pick: whether the automatic brain choice still
 // waits on the owner's confirmation, why it was picked, and the model/options leadModel chose.
