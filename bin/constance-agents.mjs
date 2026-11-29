@@ -93,7 +93,7 @@ function statsOf(limits) {
 // { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
 // `account`/`accountId` name the login she would use ("" / null for a
 // single-account agent, so those look exactly as before).
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null } = {}) {
+export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
   // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present
@@ -102,7 +102,7 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   const dp = a.id === "devin" && devinPick && typeof devinPick === "object" ? devinPick : null;
   if (dp && dp.on === true) { base.devinModel = dp.model ?? null; base.devinModelWhy = dp.why ?? null; }
   const no = (reason) => ({ ...base, reason });
-  if (a.id === "claude") return no("Constance herself (the paid plan)");
+  if (a.id === "claude" && claudeWorker !== true) return no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
   if (a.installed === false) return no("not installed");
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
   if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)");
@@ -148,10 +148,10 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` };
 }
 
-export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null } = {}) {
+export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false } = {}) {
   const generatedAt = Number(data?.generatedAt) || 0;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
-  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick }));
+  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker }));
 }
 
 // The env that pins a CLI to a registered account's home, or {} when the job
