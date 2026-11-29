@@ -14,7 +14,9 @@ const ag = (id, extra = {}) => ({ id, name: id, installed: true, signedIn: true,
 // ---- Reason precedence: the first failing rule wins, in this order.
 {
   // claude loses to nothing, not even "not installed".
-  assert.equal(judge(ag("claude", { installed: false }), at).reason, "Constance herself (the paid plan)");
+  assert.equal(judge(ag("claude", { installed: false }), at).reason, 'Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
+  // with the opt-in, claude is judged like any other agent (no LAUNCH entry yet).
+  assert.equal(judge(ag("claude", { installed: false }), { ...at, claudeWorker: true }).reason, "not installed");
   // "not installed" is checked before "no headless launch known".
   assert.equal(judge(ag("kimi", { installed: false }), at).reason, "not installed");
   assert.equal(judge(ag("kimi"), at).reason, "no headless launch known");
