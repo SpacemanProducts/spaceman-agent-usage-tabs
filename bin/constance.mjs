@@ -69,6 +69,7 @@ import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
+import { judgeResult } from "./agy-headless.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
@@ -151,6 +152,7 @@ function sweep() {
     try {
       // A kilo run that billed fails on the spot: no guard, commit, retry or self-merge.
       if (kiloPaidFail(j)) { dropJobTmp(j); continue; }
+      if (agyJudgeFail(j)) { dropJobTmp(j); continue; }
       guardFinished(j); commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
     finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
@@ -343,6 +345,28 @@ function kiloPaidFail(j) {
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished") { x.status = "failed"; x.reviewNote = v.note; } });
   store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} failed: ${v.note}` });
   return v;
+}
+
+// An antigravity worker that exited without a done file gets its job log judged
+// like the driver's brain runs (judgeResult in agy-headless.mjs): a denied
+// approval exits 0 with a non-ok JSON status — or no JSON at all — which the
+// exit path alone reads as a plain crash. stdout and stderr share the job log's
+// fd, so only stdout is passed (same as the brain run): a denial still fails
+// via the JSON status. A failed verdict marks the job failed with the judge's
+// reason, and reported token counts are kept on the job for the token meter.
+// Returns the verdict, or null when the job isn't a judged antigravity exit.
+function agyJudgeFail(j) {
+  if (j.agent !== "antigravity" || j.doneSource !== "exit") return null;
+  let text = "";
+  try { text = fs.readFileSync(j.log, "utf8"); } catch { text = tailFile(j.log, 65536); }
+  const judged = judgeResult({ code: 0, stdout: text });
+  const t = judged.tokens;
+  const n = t && (Number.isFinite(t.total) ? t.total : Number.isFinite(t.input) && Number.isFinite(t.output) ? t.input + t.output : null);
+  if (n !== null) store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.tokens = { ...(x.tokens || {}), n, at: Date.now() }; });
+  if (judged.ok) return null;
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished") { x.status = "failed"; x.reviewNote = judged.why; } });
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} failed: ${judged.why}` });
+  return judged;
 }
 
 // After a delegated run ends, check it stayed inside its guardrails: only its
