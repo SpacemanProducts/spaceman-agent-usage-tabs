@@ -624,6 +624,111 @@ Column {
     }
   }
 
+  // Scoreboard: job outcomes per agent (and per agent+model) over this goal, today or this
+  // week, straight from status.board.scoreboard (bin/constance-scoreboard.mjs). Null numbers
+  // are honest gaps — "n/a" with a note, never zeroed.
+  Column {
+    id: scoreboardBlock
+    readonly property var ranges: (root.constanceBoard && root.constanceBoard.scoreboard && root.constanceBoard.scoreboard.ranges) || []
+    property string scoreboardRange: "goal"
+    readonly property var range: {
+      for (var i = 0; i < ranges.length; i++) if (String(ranges[i].range) === scoreboardRange) return ranges[i]
+      return ranges.length ? ranges[0] : null
+    }
+    visible: ranges.length > 0
+    width: parent.width
+    spacing: Style.space(6)
+    function num(v) { return (typeof v === "number" && isFinite(v)) ? v : "n/a" }
+    function rowLine(r) {
+      var head = (r.agent === null || r.agent === undefined) ? "Total" : String(r.agent)
+      if (r.agent !== null && r.agent !== undefined) head += " · " + (r.model === null || r.model === undefined ? "all models" : String(r.model))
+      return head + " · " + num(r.jobs) + " jobs · " + num(r.accepted) + " accepted · " + num(r.sentBack) + " sent back"
+        + " · " + (r.timeMs === null || r.timeMs === undefined ? "n/a" : root.constanceTook(r.timeMs))
+        + " · " + (r.tokens === null || r.tokens === undefined ? "n/a" : root.fmtTokens(r.tokens)) + " tokens"
+    }
+    function rowTip(r) {
+      var notes = Array.isArray(r.notes) ? r.notes.join("; ") : ""
+      var missing = r.timeMs === null || r.timeMs === undefined || r.tokens === null || r.tokens === undefined
+      return missing ? "not recorded for this job" + (notes ? ": " + notes : "") : notes
+    }
+    Item {
+      width: parent.width
+      height: Math.max(sbHeader.implicitHeight, sbChips.height)
+      PanelSectionHeader { id: sbHeader; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "SCOREBOARD" }
+      Row {
+        id: sbChips
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(4)
+        Repeater {
+          model: scoreboardBlock.ranges
+          MiniChip {
+            required property var modelData
+            root: panelRoot
+            label: modelData.label || String(modelData.range || "")
+            on: scoreboardBlock.scoreboardRange === String(modelData.range)
+            onClicked: scoreboardBlock.scoreboardRange = String(modelData.range)
+          }
+        }
+      }
+    }
+    Text {
+      visible: !!scoreboardBlock.range && (scoreboardBlock.range.rows || []).length === 0
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: "No jobs in this range yet."
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    Repeater {
+      model: scoreboardBlock.range && scoreboardBlock.range.rows ? scoreboardBlock.range.rows : []
+      Item {
+        id: sbRow
+        required property var modelData
+        readonly property string tipText: scoreboardBlock.rowTip(modelData)
+        width: parent.width
+        height: sbRowText.implicitHeight
+        Text {
+          id: sbRowText
+          anchors.left: parent.left
+          anchors.right: parent.right
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: scoreboardBlock.rowLine(sbRow.modelData)
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        MouseArea {
+          id: sbRowArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: sbRow.tipText !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+        }
+        PanelToolTip { visible: sbRowArea.containsMouse && sbRow.tipText !== ""; text: sbRow.tipText; fontFamily: root.fontFamily }
+      }
+    }
+    Item {
+      visible: !!scoreboardBlock.range && !!scoreboardBlock.range.totals && (scoreboardBlock.range.rows || []).length > 0
+      width: parent.width
+      height: sbTotalsText.implicitHeight
+      Text {
+        id: sbTotalsText
+        anchors.left: parent.left
+        anchors.right: parent.right
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: scoreboardBlock.range && scoreboardBlock.range.totals ? scoreboardBlock.rowLine(scoreboardBlock.range.totals) : ""
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+    }
+  }
+
   // History: past goals over the days, newest first.
   Column {
     visible: (root.constanceBoard.history || []).length > 0
