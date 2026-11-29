@@ -37,7 +37,7 @@ export function buildArgs({ prompt, model, effort, timeoutSec, jsonSchema, mode,
   const argv = ["--print", "--output-format", "json"];
   const notes = [];
   const timeout = Number.isFinite(timeoutSec) && timeoutSec >= 0 ? Math.floor(timeoutSec) : DEFAULT_TIMEOUT_SEC;
-  if (!Number.isFinite(timeoutSec) || timeoutSec < 0) notes.push(`timeoutSec ${timeoutSec} invalid, using ${DEFAULT_TIMEOUT_SEC}s`);
+  if (timeoutSec != null && (!Number.isFinite(timeoutSec) || timeoutSec < 0)) notes.push(`timeoutSec ${timeoutSec} invalid, using ${DEFAULT_TIMEOUT_SEC}s`);
   argv.push("--print-timeout", `${timeout}s`);
   if (effort != null && effort !== "") {
     const e = String(effort).toLowerCase();
@@ -181,7 +181,13 @@ export function judgeResult({ code, stdout, stderr } = {}) {
   const tokens = obj ? readTokens(obj.usage ?? obj.tokens) : null;
   const deniedLine = err.split("\n").find((l) => DENIED_RE.test(l));
   const denied = deniedLine != null;
-  const wall = WALL_RE.test(out) || WALL_RE.test(err);
+  // Quota wording counts only where agy reports errors: stderr, a failed
+  // result's error/message, or non-JSON stdout of a failed run. The model's
+  // own answer text on a successful run never counts (a job about quotas
+  // would otherwise look like a wall).
+  const failedObj = obj && !OK_STATUSES.has(status);
+  const errFields = failedObj ? [obj.error, obj.message, obj.result, obj.text].map((v) => (typeof v === "string" ? v : v ? JSON.stringify(v) : "")).join("\n") : "";
+  const wall = WALL_RE.test(err) || WALL_RE.test(errFields) || (!obj && code !== 0 && WALL_RE.test(out));
   const base = { ok: false, status, text, tokens, denied, wall, why: "" };
 
   if (code !== 0) {
