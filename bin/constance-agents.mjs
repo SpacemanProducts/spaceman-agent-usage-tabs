@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { kiloArgs, costCheck } from "./kilo-free.mjs";
+import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
 
@@ -28,7 +29,7 @@ export const DEVIN_FREE_UNTIL = Date.UTC(2026, 11, 4, 18, 0);
 // Headless launches with each agent's skip-permissions flag, the same flags as bin/agent-here.sh
 // (the test checks they match). The prompt is the last argument. Devin is pinned to its free model.
 export const LAUNCH = {
-  antigravity: { cli: "agy", args: (p) => ["--dangerously-skip-permissions", "-p", p], skip: "--dangerously-skip-permissions" },
+  antigravity: { cli: "agy", args: (p, o = {}) => ["--dangerously-skip-permissions", ...agyArgs({ prompt: p, model: o.model, effort: o.effort, timeoutSec: o.timeoutSec })], skip: "--dangerously-skip-permissions" },
   grok: { cli: "grok", args: (p) => ["--permission-mode", "bypassPermissions", "-p", p], skip: "--permission-mode bypassPermissions" },
   copilot: { cli: "copilot", args: (p) => ["--allow-all", "--no-ask-user", "-p", p], skip: "--allow-all" },
   devin: { cli: "devin", freeOnly: true, args: (p, o = {}) => {
