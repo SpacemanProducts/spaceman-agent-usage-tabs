@@ -49,6 +49,7 @@ export function cards({ jobs = [], goal = null, queue = [], live = {}, names = (
       stuck: j.status === "running" && j.stuck ? String(j.stuck.reason || "stuck") : "",
       canTakeOver: j.status === "running" && !j.handedFrom && j.agent !== "claude",
       handedFrom: j.handedFrom ? String(j.handedFrom.worker || names(j.handedFrom.agent)) : "",
+      sandboxLevel: j.sandboxLevel || "strict", host: j.sandboxLevel === "host", levelWhy: j.levelWhy || "",
     };
   });
   for (const q of queue) out.push({ id: null, key: `queue-${q.id}`, worker: q.agent ? names(q.agent) : "next free agent", agent: q.agent || "", status: "queued",
