@@ -246,21 +246,48 @@ Item {
     if (h.practice) parts.push("practice")
     return parts.filter(function(p) { return p !== "" }).join(" · ")
   }
+  // One calm line when `constance.mjs status` fails: the last good board stays
+  // up and this says why nothing new arrived. "" after the next good read.
+  property string constanceReadError: ""
   Process {
     id: constanceReader
     // The instance this run started with: the switcher can move while status is
     // still running, and that run's result belongs to the old instance.
     property int startedInstance: -1
+    // A run counts as read only once both its exit code and its stdout parse are in.
+    property int lastExit: -1
+    property bool lastStdoutDone: false
+    property bool lastStdoutBad: false
     command: ["node", root.pluginDir + "/bin/constance.mjs", "status"]
     environment: root.constanceInstanceEnv()
-    onRunningChanged: if (running) startedInstance = root.constanceInstance
-    onExited: if (startedInstance !== root.constanceInstance) root.refreshConstance()
+    stderr: StdioCollector { id: constanceReaderErr }
+    onRunningChanged: if (running) { startedInstance = root.constanceInstance; lastExit = -1; lastStdoutDone = false; lastStdoutBad = false }
+    onExited: function(code) {
+      lastExit = code
+      if (startedInstance !== root.constanceInstance) { root.refreshConstance(); return }
+      constanceReader.constanceFinishRead()
+    }
+    function constanceFinishRead() {
+      if (startedInstance !== root.constanceInstance) return
+      if (lastExit === -1 || !lastStdoutDone) return
+      if (lastExit === 0 && !lastStdoutBad) { constanceRunners.constanceReadError = ""; return }
+      var first = String(constanceReaderErr.text || "").split("\n")[0].trim().slice(0, 120)
+      constanceRunners.constanceReadError = first !== "" ? "Constance status didn't load: " + first
+                                                         : "Constance status didn't load (exit " + lastExit + ")."
+    }
     stdout: StdioCollector {
       onStreamFinished: {
+        var ok = false
         try {
           var d = JSON.parse(String(text || ""))
-          if (d && typeof d === "object" && constanceReader.startedInstance === root.constanceInstance) root.constance = d
+          if (d && typeof d === "object") {
+            ok = true
+            if (constanceReader.startedInstance === root.constanceInstance) root.constance = d
+          }
         } catch (e) {}
+        constanceReader.lastStdoutDone = true
+        constanceReader.lastStdoutBad = !ok
+        constanceReader.constanceFinishRead()
       }
     }
   }
