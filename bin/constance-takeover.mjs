@@ -13,7 +13,7 @@ import { STOP_AT, LEAN_AT } from "./constance-pace.mjs";
 // How Opus runs as a worker: Claude Code headless, prompts off (it only ever runs sandboxed).
 export const OPUS = {
   agent: "claude",
-  worker: "Opus",
+  worker: "Lead Chef",
   cli: "claude",
   args: (p) => ["-p", "--model", "opus", "--dangerously-skip-permissions", p],
 };
@@ -32,7 +32,7 @@ export const autoTakeoverOn = (milk) => Number(milk) >= AUTO_FROM;
 export function takeoverProblem(job) {
   if (!job) return "no such job";
   if (job.status !== "running") return `job ${job.id} is ${job.status}, not running`;
-  if (job.handedFrom || job.agent === OPUS.agent) return `job ${job.id} is already Opus's`;
+  if (job.handedFrom || job.agent === OPUS.agent) return `job ${job.id} is already the Lead Chef's`;
   return "";
 }
 
@@ -92,7 +92,7 @@ export function takeoverPrompt({ prompt, from, reason = "", diff = "", untracked
   return [
     String(prompt || "").trim(),
     "",
-    `Taking over: ${from} started this job and was stopped${reason ? ` (${reason})` : ""}. You are Opus and you finish it, in this same folder, under every rule above.`,
+    `Taking over: ${from} started this job and was stopped${reason ? ` (${reason})` : ""}. You are the Lead Chef and you finish it, in this same folder, under every rule above.`,
     "Its partial work is still here. Read it first: keep what is right, fix or finish the rest, and stay inside the same file list. If its work is wrong, undo only its changes to those files, never anything else.",
     "",
     `Its changes so far (git diff against where the job started):`,

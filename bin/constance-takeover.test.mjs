@@ -11,7 +11,7 @@ import { judge } from "./constance-agents.mjs";
 
 // Opus runs as the real Claude Code CLI, headless, model opus, prompt as one argument.
 assert.deepEqual(opusCommand("do it; rm -rf x"), ["claude", "-p", "--model", "opus", "--dangerously-skip-permissions", "do it; rm -rf x"]);
-assert.equal(OPUS.worker, "Opus");
+assert.equal(OPUS.worker, "Lead Chef");
 // It has its own sandbox profile, and is still never picked as a free worker.
 assert.ok(PROFILES.claude, "claude has a sandbox profile");
 assert.equal(sandboxProblem("claude"), "");
@@ -46,7 +46,7 @@ assert.equal(autoTakeoverOn("nope"), false);
 assert.equal(takeoverProblem({ id: 3, status: "running", agent: "devin" }), "");
 assert.match(takeoverProblem(null), /no such job/);
 assert.match(takeoverProblem({ id: 3, status: "finished", agent: "devin" }), /finished, not running/);
-assert.match(takeoverProblem({ id: 3, status: "running", agent: "claude", handedFrom: { agent: "devin" } }), /already Opus's/);
+assert.match(takeoverProblem({ id: 3, status: "running", agent: "claude", handedFrom: { agent: "devin" } }), /already the Lead Chef's/);
 
 // Claude's own limits gate it: the click at her stop line (90%), the automatic handoff at the lean line (70%).
 const claude = (pct, extra = {}) => ({ id: "claude", limits: [{ title: "Session", percent: pct, ...extra }, { title: "Weekly", percent: 0.1 }] });
@@ -107,7 +107,7 @@ assert.match(opusBlocked({ limits: [{ title: "Session", percent: null }] }), /ca
   const p = takeoverPrompt({ prompt: "ORIGINAL PROMPT\nwrite the file /tmp/.constance/done-4.json", from: "Devin 2", reason: "it looked stuck", diff: "+half", untracked: ["n.txt"], logTail: "last words" });
   assert.ok(p.startsWith("ORIGINAL PROMPT"));
   assert.match(p, /done-4\.json/);
-  assert.match(p, /Taking over: Devin 2 started this job and was stopped \(it looked stuck\)\. You are Opus/);
+  assert.match(p, /Taking over: Devin 2 started this job and was stopped \(it looked stuck\)\. You are the Lead Chef/);
   assert.match(p, /stay inside the same file list/);
   assert.match(p, /git diff against where the job started\):\n\+half/);
   assert.match(p, /New files it created: n\.txt/);
