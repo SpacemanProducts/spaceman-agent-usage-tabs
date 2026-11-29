@@ -98,7 +98,7 @@ if [[ " $* " == *" --append-system-prompt "* ]]; then
   for i in $(seq 1 40); do
     out=$($C wait --timeout 15)
     id=$(node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write(j.review?String(j.review.id):"")}catch{}})' <<<"$out")
-    if [[ -n "$id" ]]; then $C review "$id" accept --note "opus finished it" >> "${root}/brain.out" 2>&1; break; fi
+    if [[ -n "$id" ]]; then $C review "$id" accept --note "opus finished it" >> "${root}/brain.out" 2>&1 && $C check 1 --note "opus finished it" >> "${root}/brain.out" 2>&1; break; fi
   done
   echo "Report: done."
   exit 0

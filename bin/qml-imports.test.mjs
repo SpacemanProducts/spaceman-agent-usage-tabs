@@ -4,13 +4,35 @@
 // every binding logged "Property 'bars' of object UsageChart is not a function"
 // and the 30-day chart never drew.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
-import { checkQml, checkPlugin, codeOnly, jsExports } from "./qml-imports.mjs";
+import { checkQml, codeOnly, jsExports } from "./qml-imports.mjs";
 
 const plugin = path.dirname(path.dirname(new URL(import.meta.url).pathname));
 
+// Every *.qml under dir, recursively; .git, node_modules, .constance and .tmp-test
+// are skipped. A helper import resolves against the importing file's own folder.
+const SKIP = new Set([".git", "node_modules", ".constance", ".tmp-test"]);
+function* walkQml(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) { if (!SKIP.has(e.name)) yield* walkQml(p); }
+    else if (e.name.endsWith(".qml")) yield p;
+  }
+}
+function checkTree(dir) {
+  const problems = [];
+  for (const file of walkQml(dir)) {
+    const text = fs.readFileSync(file, "utf8");
+    const folder = path.dirname(file);
+    const readJs = (rel) => { try { return fs.readFileSync(path.resolve(folder, rel), "utf8"); } catch { return null; } };
+    problems.push(...checkQml(text, { name: path.basename(file, ".qml"), readJs }).map((p) => `${path.relative(dir, file)}: ${p}`));
+  }
+  return problems;
+}
+
 // The real plugin is clean.
-assert.deepEqual(checkPlugin(plugin), [], "every QML helper call is imported and defined");
+assert.deepEqual(checkTree(plugin), [], "every QML helper call is imported and defined");
 
 const helper = "function bars(s, h) { return []; }\nfunction hasData(s) { return false; }\nvar peakLabel = function (s) { return ''; };\n";
 const readJs = (rel) => (rel === "usage-chart.js" ? helper : null);

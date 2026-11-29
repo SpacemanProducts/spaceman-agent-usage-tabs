@@ -11,7 +11,7 @@ import { spawn } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
 import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { handoffPrompt, doneFile, conflicts, stateDir } from "./constance-jobs.mjs";
-import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor, claimRepo } from "./constance-instances.mjs";
+import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor, claimRepo, repoHolder } from "./constance-instances.mjs";
 import { POOL_FILE } from "./constance-pool.mjs";
 import { withLock } from "./constance-mergelock.mjs";
 import { holdsSession } from "./constance-slots.mjs";
@@ -397,6 +397,22 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
     store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); if (j) { j.status = "stopped"; j.summary = `(not launched: ${noDir})`; } });
     store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${noDir}` });
     throw new Error(`refusing to launch a worker: ${noDir}`);
+  }
+  // A copy job works in its own worktree but still shares the project's repo
+  // with every instance, so before the worktree is created the repo is
+  // checked for another LIVE instance's claim. repoHolder is read-only: the
+  // goal's own claim belongs to this instance, so a copy job never takes it —
+  // it is refused only when a sibling holds it. A folder that is no git repo
+  // has no repo key and nothing to check.
+  if (job.worktree && poolLockNeeded()) {
+    let held = null;
+    try { held = repoHolder(dir, sharedDir(stateDir())); } catch {}
+    if (held && held.instance !== (instId || "A")) {
+      const why = `repo is claimed by instance ${held.instance}`;
+      store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); if (j) { j.status = "stopped"; j.summary = `(not launched: ${why})`; } });
+      store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${why}` });
+      throw new Error(why);
+    }
   }
   // A copy job gets its worktree before anything else: no worktree, no launch.
   if (job.worktree) {

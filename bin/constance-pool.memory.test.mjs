@@ -1,7 +1,13 @@
-// This file used to test the memoryOk gate and slot acquire/release in
-// bin/constance-pool.mjs through a fake /proc. Those functions are dead code
-// pending deletion, so every check here was removed. The live pool checks
-// (nextInstance, planningAllowed, PLANNING_STOP, POOL_FILE) live in
-// constance-pool.test.mjs; copy-slot counting lives in
-// constance-handouts.pool.test.mjs. Nothing left to test here.
-console.log("constance-pool.memory: nothing to test");
+// Smoke test for bin/constance-pool.mjs. This file used to cover the
+// memoryOk gate and the acquire slot path; those had no production caller
+// and are being deleted, so their tests were removed. What remains must
+// keep the module loadable and exporting its surviving surface.
+//
+// Note: the shared pool lock is constance-mergelock's withLock, wrapped by
+// constance-handouts.mjs's private withPoolLock — constance-pool.mjs itself
+// exports no lock helper. POOL_FILE is the surviving export that names the
+// pool lock file ("${POOL_FILE}.lock"), so it is the canary asserted here.
+import assert from "node:assert/strict";
+import * as pool from "./constance-pool.mjs";
+
+assert.equal(pool.POOL_FILE, "devin-pool.json");

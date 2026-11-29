@@ -1,7 +1,6 @@
-// Tests for constance-autoland.mjs: the land gate, the landing plan's shape
-// and lock boundaries, the every-10-landings full-suite counter and the
-// goal-end rule. Everything is pure functions, so no HOME is touched at all —
-// a fake one is set anyway per the suite's convention.
+// Tests for constance-autoland.mjs: the land gate and the landing plan's shape
+// and lock boundaries. Everything is pure functions, so no HOME is touched at
+// all — a fake one is set anyway per the suite's convention.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -10,7 +9,7 @@ import path from "node:path";
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "constance-autoland-home-"));
 
 const {
-  autoLandEnabled, landDecision, planLanding, landingCounter, fullSuiteAtGoalEnd, FULL_SUITE_EVERY,
+  autoLandEnabled, landDecision, planLanding,
 } = await import("./constance-autoland.mjs");
 
 // autoLandEnabled: on by default, off only on an explicit false.
@@ -65,33 +64,5 @@ assert.deepEqual(plan[1].onRebaseMoved.tests, ["node bin/x.test.mjs"]);
 assert.equal(plan[1].onRebaseMoved.sandbox, "suite");
 assert.deepEqual(planLanding({}).map((s) => s.name), ["affected-tests", "rebase-and-merge"], "empty job still plans, tests empty");
 assert.deepEqual(planLanding({ affectedTests: ["t"] })[0].tests, ["t"], "affectedTests is accepted too");
-
-// landingCounter: counts only real landings; full suite every FULL_SUITE_EVERY.
-let c = landingCounter(undefined, false);
-assert.deepEqual(c.state, { landed: 0 });
-assert.equal(c.runFullSuite, false);
-c = landingCounter(c.state, true);
-assert.equal(c.state.landed, 1);
-assert.equal(c.runFullSuite, false);
-for (let i = 2; i <= FULL_SUITE_EVERY; i++) c = landingCounter(c.state, true);
-assert.equal(c.state.landed, FULL_SUITE_EVERY);
-assert.equal(c.runFullSuite, true, "the 10th landing asks for the full suite");
-c = landingCounter(c.state, true);
-assert.equal(c.state.landed, FULL_SUITE_EVERY + 1);
-assert.equal(c.runFullSuite, false);
-for (let i = FULL_SUITE_EVERY + 2; i <= 2 * FULL_SUITE_EVERY; i++) c = landingCounter(c.state, true);
-assert.equal(c.runFullSuite, true, "and again at 20");
-// A non-landing call never triggers it and never loses the count.
-const keep = landingCounter(c.state, false);
-assert.equal(keep.state.landed, 2 * FULL_SUITE_EVERY);
-assert.equal(keep.runFullSuite, false);
-// Other state fields the caller keeps survive the update.
-const mixed = landingCounter({ landed: 9, note: "x" }, true);
-assert.deepEqual(mixed.state, { landed: 10, note: "x" });
-assert.equal(mixed.runFullSuite, true);
-
-// fullSuiteAtGoalEnd: always true — the suite runs once per goal end.
-assert.equal(fullSuiteAtGoalEnd(), true);
-assert.equal(FULL_SUITE_EVERY, 10);
 
 console.log("constance-autoland.test.mjs: all assertions passed");

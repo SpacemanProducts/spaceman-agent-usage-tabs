@@ -4,20 +4,24 @@ import Quickshell
 import qs.Commons
 import qs.Ui
 
-// Constance instance switcher: ‹ Constance A · folder ›. One click (or the
+// Constance instance switcher: ‹ Constance A · folder › (+ B). One click (or the
 // left/right keys, which call prev()/next()) moves between her instances;
 // `moved` carries the new index so the panel can switch what it shows.
+// When `canAdd` and `addLabel` are set, a trailing button emits `addClicked()`.
 Item {
   id: switcher
 
   property var ids: ["A", "B", "C"]
   property int index: 0
   property string folder: ""
+  property bool canAdd: false
+  property string addLabel: ""
   // Theme colors from the panel: foreground/dim text and the UI font.
   property color foreground: "white"
   property color dim: foreground
   property string fontFamily: ""
   signal moved(int index)
+  signal addClicked()
 
   function soft(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
   function count() { return (ids && ids.length) ? ids.length : 0 }
@@ -86,5 +90,6 @@ Item {
       anchors.verticalCenter: parent.verticalCenter
     }
     ArrowButton { glyph: "›"; onClicked: switcher.next() }
+    ArrowButton { glyph: switcher.addLabel; visible: switcher.canAdd && switcher.addLabel !== ""; onClicked: switcher.addClicked() }
   }
 }

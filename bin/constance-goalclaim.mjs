@@ -6,8 +6,9 @@
 //   claimForGoal({ instance, dir, shared, pid, env })
 //       -> { ok: true, repo }               repo claimed (or null: not a repo)
 //       -> { ok: false, holder, message }   another LIVE instance holds it
-//   releaseForGoal({ instance, dir, shared, env })
-//       releases this instance's claim; never throws.
+//   releaseForGoal({ instance, dir, shared, pid, env })
+//       releases this instance's claim; never throws. Pass the same pid the
+//       claim recorded (the driver pid) so the release matches it.
 import { claimRepo, releaseRepo } from "./constance-instances.mjs";
 
 const NOT_A_REPO = /not a git repository|could not resolve the git dir/;
@@ -32,6 +33,6 @@ export function claimForGoal({ instance, dir, shared, pid, env } = {}) {
   }
 }
 
-export function releaseForGoal({ instance, dir, shared, env } = {}) {
-  try { releaseRepo(instance, dir, shared, { env }); } catch {}
+export function releaseForGoal({ instance, dir, shared, pid, env } = {}) {
+  try { releaseRepo(instance, dir, shared, { pid, env }); } catch {}
 }

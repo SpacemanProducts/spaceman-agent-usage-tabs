@@ -1,9 +1,17 @@
-// Item 10: Constance's A/B/C instances in Panel.qml. The instance switcher and
+// Item 10: Constance's A/B/C instances in the panel QML. The instance switcher and
 // the all-instances overview sit above the goal/setup items, constanceInstanceIds
 // is ["A", "B", "C"], the env helper sets CONSTANCE_INSTANCE only for B/C, every
 // Process whose command runs constance.mjs binds environment: root.constanceInstanceEnv(),
 // and no HoverHandler is a direct child of KeyboardPanel (the QML pitfall that
 // already broke the plugin once). Pure text checks — no QML runtime, no real home.
+//
+// Every check reads the combined source of Panel.qml plus every *.qml under the
+// plugin folder (recursively, skipping .git, node_modules, .constance and
+// .tmp-test), so it holds both while constanceView is still inline in Panel.qml
+// and after it moves into PanelConstance.qml/PanelConstanceBoard.qml. Panel.qml
+// is concatenated first and the rest sort by path — PanelConstance.qml before
+// PanelConstanceBoard.qml — so "comes before" assertions keep their meaning in
+// both layouts (see section A).
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,7 +28,26 @@ process.env.HOME = home;
 process.env.XDG_STATE_HOME = path.join(home, "state");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const panelQml = fs.readFileSync(path.join(here, "..", "Panel.qml"), "utf8");
+const pluginDir = path.join(here, "..");
+
+// Panel.qml first (the panel root; the ordering checks rely on its content
+// preceding the split-out PanelConstance*.qml files), then every other *.qml
+// under the plugin folder in sorted path order.
+const SKIP_DIRS = new Set([".git", "node_modules", ".constance", ".tmp-test"]);
+function collectQml(dir, out = []) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      if (!SKIP_DIRS.has(e.name)) collectQml(p, out);
+    } else if (e.isFile() && e.name.endsWith(".qml")) out.push(p);
+  }
+  return out;
+}
+const panelQmlPath = path.join(pluginDir, "Panel.qml");
+const qmlFiles = [panelQmlPath, ...collectQml(pluginDir).filter((f) => f !== panelQmlPath)];
+const panelQml = qmlFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
 
 // Blank comments (and, unless keepStrings, string literals) to spaces, preserving
 // length and newlines so indexes still line up with the original. `code` is for
@@ -53,6 +80,8 @@ function maskQml(src, keepStrings) {
 
 const code = maskQml(panelQml, false); // comments + strings blanked
 const text = maskQml(panelQml, true);  // comments blanked, strings kept
+// `panelQml` is the combined source of Panel.qml plus every other *.qml (see
+// collectQml above); indexes span the concatenation in file order.
 
 // Index of the "}" matching the "{" at openIdx, scanning `mask` (strings and
 // comments already blanked, so only real braces count).
@@ -77,8 +106,18 @@ function depthAt(inner, idx) {
 }
 
 // The source of `function name() { ... }`, sliced from the original file.
+// Panel.qml re-exposes PanelConstanceState's functions as one-line forwarders
+// ("{ return constanceState.X(...) }"); skip those and read the real body.
+function realFunctionAt(name) {
+  const re = new RegExp("function " + name + "\\b", "g");
+  for (const m of code.matchAll(re)) {
+    const open = code.indexOf("{", m.index);
+    if (!/^\{\s*return\s+constance(State|Runners)\./.test(code.slice(open, open + 80))) return m.index;
+  }
+  return -1;
+}
 function functionSource(name) {
-  const at = code.indexOf("function " + name);
+  const at = realFunctionAt(name);
   assert.ok(at >= 0, "function " + name + " exists");
   const open = code.indexOf("{", at);
   const close = blockEnd(code, open);
@@ -87,6 +126,12 @@ function functionSource(name) {
 }
 
 // --- A) The switcher and overview sit above the goal/setup items -----------------
+// Indexes span the concatenated source (Panel.qml first, then sorted *.qml). While
+// constanceView is inline in Panel.qml all four ids live there and the order holds
+// as before. After the move they live in PanelConstance.qml (which sorts before
+// PanelConstanceBoard.qml), where switcher < overview < setup < goalBox already
+// holds — provided Panel.qml keeps no earlier copy of those ids, which the move
+// guarantees since they are part of constanceView.
 
 const iSwitcher = code.search(/\bInstanceSwitcher\s*\{/);
 const iOverview = code.search(/\bInstanceOverview\s*\{/);
@@ -107,8 +152,8 @@ assert.match(text, /constanceInstanceIds\s*:\s*\[\s*"A"\s*,\s*"B"\s*,\s*"C"\s*\]
   'constanceInstanceIds is ["A", "B", "C"]');
 
 // --- C) The env helper: {} for A (index 0), CONSTANCE_INSTANCE=B/C for 1/2 --------
-// Read the real function bodies out of Panel.qml and run them, so a refactor that
-// sets the var unconditionally (or for A) fails here.
+// Read the real function bodies out of the combined QML source and run them, so a
+// refactor that sets the var unconditionally (or for A) fails here.
 
 const idsSrc = functionSource("constanceInstanceId");
 const envSrc = functionSource("constanceInstanceEnv");
@@ -125,9 +170,12 @@ for (const [index, want] of [[0, {}], [1, { CONSTANCE_INSTANCE: "B" }], [2, { CO
 
 // --- D) Every Process that runs constance.mjs binds the env helper -----------------
 // A Process runs constance.mjs when its own block mentions it (static command:) or
-// when its id's `.command =` assignment elsewhere in the file does (commands set
-// on click). Each must carry `environment: root.constanceInstanceEnv()` as a
-// direct property, or instance B/C would silently run as A.
+// when its id's `.command =` assignment elsewhere in the combined source does
+// (commands set on click). Each must carry `environment: root.constanceInstanceEnv()`
+// as a direct property, or instance B/C would silently run as A. One exception is
+// forwarded env: ProdReportButton's Process binds `environment: root.instanceEnv`,
+// a property its callers set to `root.constanceInstanceEnv()` — accepted below when
+// the combined source feeds that property from constanceInstanceEnv().
 
 const processes = [];
 for (const m of code.matchAll(/\bProcess\s*\{/g)) {
@@ -146,12 +194,23 @@ for (const m of code.matchAll(/\bProcess\s*\{/g)) {
 }
 
 assert.ok(processes.length > 0, "found Processes that run constance.mjs");
-assert.equal(processes.length, 8,
-  "expected 8 constance.mjs Processes, found: " + processes.map((p) => p.id).join(", "));
+// 8 panel Processes (constanceLastReader, constanceJobReader, constanceGoalsRunner,
+// constanceTakeoverRunner, constanceReader, constanceStarter, constanceStopper,
+// constanceRecover — they stay in Panel.qml when constanceView moves) plus
+// prodReport in panel/constance/ProdReportButton.qml.
+assert.equal(processes.length, 9,
+  "expected 9 constance.mjs Processes, found: " + processes.map((p) => p.id).join(", "));
 for (const p of processes) {
-  const bound = [...p.innerText.matchAll(/environment\s*:\s*root\s*\.\s*constanceInstanceEnv\s*\(\s*\)/g)]
+  const direct = [...p.innerText.matchAll(/environment\s*:\s*root\s*\.\s*constanceInstanceEnv\s*\(\s*\)/g)]
     .some((m) => depthAt(p.innerCode, m.index) === 0);
-  assert.ok(bound, "Process " + p.id + " runs constance.mjs but has no environment: root.constanceInstanceEnv()");
+  // Forwarded env: `environment: root.<prop>` is bound when the combined source
+  // assigns `<prop>: root.constanceInstanceEnv()` (e.g. ProdReportButton's
+  // `instanceEnv`, fed by its Panel.qml/PanelConstanceBoard.qml call sites).
+  const forwarded = [...p.innerText.matchAll(/environment\s*:\s*root\s*\.\s*([A-Za-z_$][\w$]*)/g)]
+    .some((m) => depthAt(p.innerCode, m.index) === 0
+      && new RegExp("\\b" + m[1] + "\\s*:\\s*root\\s*\\.\\s*constanceInstanceEnv\\s*\\(\\s*\\)").test(text));
+  assert.ok(direct || forwarded,
+    "Process " + p.id + " runs constance.mjs but has no environment: root.constanceInstanceEnv()");
 }
 console.log("constance.mjs Processes with environment binding: " + processes.length);
 

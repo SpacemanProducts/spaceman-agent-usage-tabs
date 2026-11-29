@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { reviewText } from "./constance-agents.mjs";
 import { reviewQueue, inHand, overlaps, stateDir } from "./constance-jobs.mjs";
 import { INSTANCES, stateDir as instStateDir, sharedDir, releaseRepo } from "./constance-instances.mjs";
+import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
 import { planningAllowed, nextInstance, PLANNING_STOP } from "./constance-pool.mjs";
 import { runningSessions } from "./constance-slots.mjs";
 import { checklist } from "./constance-checklist.mjs";
@@ -145,6 +146,12 @@ const WAIT_TICK_MS = Number(ENV.CONSTANCE_WAIT_TICK_MS) || 5000;
 // instance and the step is returned untouched — exactly the old behavior (A's
 // own 90% pace pause already covers its side of the meter).
 const instId = () => (INSTANCES.includes(process.env.CONSTANCE_INSTANCE) ? process.env.CONSTANCE_INSTANCE : "A");
+
+// True while a sibling instance's state dir exists — the same test
+// poolLockNeeded() uses: only then is there a shared dir for repo claims.
+const siblingExists = () => INSTANCES.map((i) => instStateDir(i, stateDir()))
+  .filter((d) => d !== store.dir)
+  .some((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } });
 
 // This instance's Session share as a percent, from the same pace reading the
 // drive loop uses; NaN when there is none (planningAllowed allows then).
@@ -413,9 +420,11 @@ export function afterGoal() {
   // uses — is there a shared dir to release from; a lone instance is
   // unchanged. A failure is one note, never a throw: the queue must advance.
   try {
-    const siblings = INSTANCES.map((i) => instStateDir(i, stateDir())).filter((d) => d !== store.dir);
-    if (g.dir && siblings.some((d) => { try { return fs.statSync(d).isDirectory(); } catch { return false; } })) {
-      try { releaseRepo(instId(), g.dir, sharedDir(stateDir())); }
+    if (g.dir && siblingExists()) {
+      // releaseForGoal can't pass the claiming pid (releaseClaim only removes
+      // a claim recorded under the same pid), so releaseRepo is called
+      // directly with the goal's driver pid.
+      try { releaseRepo(instId(), g.dir, sharedDir(stateDir()), { pid: g.driverPid || process.pid }); }
       catch (e) { if (!/not a git repository|could not resolve/.test(e.message)) store.log({ kind: "note", text: `Repo claim not released: ${e.message}` }); }
     }
   } catch (e) { store.log({ kind: "note", text: `Repo claim not released: ${e.message}` }); }
@@ -489,8 +498,32 @@ export function afterGoal() {
     tellOwner("Constance needs you", `The next queued goal's folder can't be used: ${e.message}`);
     return false;
   }
+  // Before the next queued goal starts, claim its repo for this instance so
+  // two Constances never work the same repository at once — the same
+  // sibling-state-dir test as the release above decides whether there is a
+  // shared dir to claim in; the driver's own pid is recorded since it is the
+  // long-lived process. A live sibling's claim refuses the start: the goal
+  // goes back to the top of the queue and the queue stops for the owner,
+  // exactly like the folder-can't-be-used path above.
+  if (siblingExists()) {
+    let claim;
+    try { claim = claimForGoal({ instance: instId(), dir, shared: sharedDir(stateDir()), pid: process.pid }); }
+    catch (e) { claim = { ok: false, message: `the repo claim check failed: ${e.message}` }; }
+    if (!claim.ok) {
+      pauseQueue(store.dir, claim.message);
+      const back = addGoal(store.dir, next); moveGoal(store.dir, back.id, "top");
+      store.log({ kind: "needs-you", text: `Goal queue stopped: ${claim.message}` });
+      tellOwner("Constance needs you", claim.message);
+      return false;
+    }
+  }
   const res = beginGoal(next.text, dir, { fromQueue: next.id, driverPid: process.pid });
-  if (res.busy) return false;
+  if (res.busy) {
+    // The claim above was taken but no goal started: give it back so a later
+    // goal (or a sibling waiting on the repo) isn't blocked by a dead claim.
+    if (siblingExists()) try { releaseRepo(instId(), dir, sharedDir(stateDir()), { pid: process.pid }); } catch {}
+    return false;
+  }
   store.log({ kind: "note", text: "Started the next goal from the goal queue." });
   handSelfImprove(improveTask);
   spawnWatcher();
@@ -518,8 +551,26 @@ export function startSpareGoal(g, improveTask = "") {
   for (const p of picks) for (const it of p.items)
     lines.push(`${lines.length + 1}. ${p.agent === "claude" ? "You (Constance) do this yourself" : `Hand to ${names[p.agent] || p.agent}`}: ${formatItem(it)} (backlog #${it.id})`);
   const text = [`Use it or lose it: ${plan.reason} Work only on these items from this project's backlog (.constance/backlog.md). If one turns out not to be worth doing, skip it and say why: never make work just to use the room. When an item is finished run \`C backlog done N\` with its backlog number.`, ...lines].join("\n");
+  // Claim the repo like the queued-goal path does, so a spare goal never
+  // runs beside a sibling's goal in the same repository. Spare goals are
+  // optional: a refused claim just skips this one with a log note — no
+  // owner notice, no queue pause.
+  let claimed = false;
+  if (siblingExists()) {
+    let claim;
+    try { claim = claimForGoal({ instance: instId(), dir: g.dir, shared: sharedDir(stateDir()), pid: process.pid }); claimed = claim.ok; }
+    catch (e) { claim = { ok: false, message: `the repo claim check failed: ${e.message}` }; }
+    if (!claim.ok) {
+      store.log({ kind: "note", text: `Use it or lose it: not started, ${claim.message}` });
+      return false;
+    }
+  }
   const res = beginGoal(text, g.dir, { fromSpare: true, driverPid: process.pid });
-  if (res.busy) return false;
+  if (res.busy) {
+    // The claim was taken but no goal started: give it back.
+    if (claimed) releaseForGoal({ instance: instId(), dir: g.dir, shared: sharedDir(stateDir()), pid: process.pid });
+    return false;
+  }
   writeAtomic(spareFile(), JSON.stringify({ used: [...seen, ...picks.map(key)].slice(-200) }) + "\n");
   store.log({ kind: "note", text: `Use it or lose it: started a backlog goal (${picks.map((p) => `${names[p.agent] || p.agent} ${p.window.title}`).join(", ")}).` });
   handSelfImprove(improveTask);

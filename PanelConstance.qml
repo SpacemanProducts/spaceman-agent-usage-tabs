@@ -18,10 +18,16 @@ Column {
   spacing: Style.space(14)
 
   property var root
+  // Children take these under other names: `root: root` on a child names the child's own property.
+  readonly property var panelRoot: root
+  readonly property var panelBrowser: folderBrowser
+  readonly property var panelNameAsker: nameAsker
   property var keyCatcher
   property var constanceStarter
   property var constanceGoalsRunner
   property var constanceStopper
+  required property var folderBrowser
+  required property var nameAsker
   property alias goalArea: goalArea
   property alias constanceInstanceSwitcher: constanceInstanceSwitcher
   property alias milkArea: milkArea
@@ -92,7 +98,9 @@ Column {
     InstanceSwitcher {
       id: constanceInstanceSwitcher
       width: parent.width
-      visible: root.constanceOverviewRows().length > 1
+      canAdd: root.constanceNextAddId() !== ""
+      addLabel: "+ " + root.constanceNextAddId()
+      onAddClicked: root.constanceAddInstance()
       ids: root.constanceSwitchIds()
       index: root.constanceSwitchIndex()
       folder: root.constanceSwitchFolder()
@@ -149,30 +157,35 @@ Column {
           verticalAlignment: Text.AlignVCenter
         }
         MiniChip {
+          root: panelRoot
           label: "Claude Code"
           tip: "She thinks with Claude Code (the claude CLI login)"
           on: root.constanceBrain === "claude"
           onClicked: root.writeSetting(["constanceBrain", "claude"])
         }
         MiniChip {
+          root: panelRoot
           label: "Antigravity"
           tip: "She thinks with Antigravity (the agy CLI login)"
           on: root.constanceBrain === "antigravity"
           onClicked: root.writeSetting(["constanceBrain", "antigravity"])
         }
         MiniChip {
+          root: panelRoot
           label: "Grok"
           tip: "She thinks with Grok (the grok CLI login)"
           on: root.constanceBrain === "grok"
           onClicked: root.writeSetting(["constanceBrain", "grok"])
         }
         MiniChip {
+          root: panelRoot
           label: "Codex"
           tip: "She thinks with Codex (the codex CLI login)"
           on: root.constanceBrain === "codex"
           onClicked: root.writeSetting(["constanceBrain", "codex"])
         }
         MiniChip {
+          root: panelRoot
           label: "Copilot"
           tip: "She thinks with Copilot (the copilot CLI login)"
           on: root.constanceBrain === "copilot"
@@ -414,7 +427,7 @@ Column {
         }
         TapHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onPressedChanged: if (pressed) goalArea.forceActiveFocus() }
       }
-      FolderPicker { width: parent.width; plainOthers: true }
+      FolderPicker { width: parent.width; plainOthers: true; root: panelRoot; folderBrowser: panelBrowser; nameAsker: panelNameAsker }
       Row {
         width: parent.width
         spacing: Style.space(10)
@@ -538,6 +551,7 @@ Column {
     }
     MiniChip {
       id: lastGoalChip
+      root: panelRoot
       anchors.right: parent.right
       anchors.verticalCenter: parent.verticalCenter
       label: root.constanceLastOpen ? "Hide" : "Show report"
@@ -656,6 +670,7 @@ Column {
     }
     CopyChip {
       id: lastReportCopy
+      root: panelRoot
       anchors.right: parent.right
       anchors.top: parent.top
       tip: "Copy her report"

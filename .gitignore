@@ -2,3 +2,5 @@ AGENTS.md
 .constance/
 *.log
 handoff/
+/constance-opus-*/
+/.cthome.*/

@@ -1,7 +1,7 @@
 // Constance auto-land, executed for real: planLanding's steps are run against
 // a throwaway git repo in /var/tmp — affected tests outside a fake merge lock,
 // rebase + `merge --no-ff` inside it, one retest outside the lock when the
-// rebase moved the branch, and landDecision/landingCounter gating the result.
+// rebase moved the branch, and landDecision gating the result.
 // Nothing touches the real home or the project folder.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -20,7 +20,7 @@ const home = path.join(root, "home");
 fs.mkdirSync(home, { recursive: true });
 process.env.HOME = home;
 
-const { landDecision, planLanding, landingCounter, FULL_SUITE_EVERY } = await import("./constance-autoland.mjs");
+const { landDecision, planLanding, FULL_SUITE_EVERY } = await import("./constance-autoland.mjs");
 
 const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
 
@@ -166,19 +166,6 @@ const pass = () => ({ ok: true });
   assert.ok(logLines.includes("line 30") && !logLines.includes("line 10"), "log keeps only the last 20 lines");
   assert.ok(!r.events.some((e) => e.type === "rebase" || e.type === "merge"), "nothing landed");
   assert.equal(fs.existsSync(path.join(repo, "b.txt")), false, "the copy's file never reached main");
-}
-
-// landingCounter: only real landings count, and the 10th asks for the full suite.
-{
-  let state = {};
-  for (let i = 1; i < FULL_SUITE_EVERY; i++) {
-    const c = landingCounter(state, true);
-    state = c.state;
-    assert.equal(c.runFullSuite, false, `landing ${i} is not the full-suite one`);
-  }
-  const tenth = landingCounter(state, true);
-  assert.equal(tenth.state.landed, FULL_SUITE_EVERY);
-  assert.equal(tenth.runFullSuite, true, "the 10th landing asks for a full suite");
 }
 
 fs.rmSync(root, { recursive: true, force: true });

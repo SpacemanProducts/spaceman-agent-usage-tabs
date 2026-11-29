@@ -36,7 +36,7 @@ assert.match(qml, /leaveSubView\(\) \{[^}]*welcomeOpen = false/, "Back closes th
 // Panel.qml-only text (see panelQml above) until the split jobs move them.
 assert.match(panelQml, /function maybeShowWelcome\(\)[\s\S]*?settingsLoaded[\s\S]*?welcomeDismissed === true[\s\S]*?autoOpened[\s\S]*?welcomeOpen = true/, "maybeShowWelcome gates on settings loaded, not dismissed, user-opened, no other sub-view");
 assert.match(qml, /function dismissWelcome\(\) \{ writeSetting\(\["welcomeDismissed", "true"\]\); welcomeOpen = false \}/, "Got it persists the dismissal");
-assert.match(panelQml, /settingsLoaded = true[\s\S]*?maybeShowWelcome/, "settings load triggers the welcome check");
+assert.match(qml, /settingsLoaded = true[\s\S]*?maybeShowWelcome/, "settings load triggers the welcome check");
 assert.match(panelQml, /onOpenedChanged:[\s\S]*?maybeShowWelcome/, "panel open triggers the welcome check");
 assert.match(panelQml, /WelcomeView \{[\s\S]*?open: root\.welcomeOpen/, "WelcomeView binds open to welcomeOpen");
 assert.match(qml, /id: welcomeView[\s\S]*?visible: open/, "welcomeView shows while open");

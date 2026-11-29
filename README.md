@@ -263,6 +263,8 @@ you give her a goal.
 - **Stop** halts her and every job at once. The screen lists every agent and what it is working on, and the **log** shows each task she
   handed out, to whom, and what came back. Her job file (`constance/jobs.json` in the state folder) lets her pick up where she left off
   after a shell restart.
+- **Goal checklist:** a goal's checklist item is ticked only when she runs `C check N --note "..."` after checking the whole item
+  in the code; a merged job never ticks one, because one job is often just part of it.
 - **Practice mode** (on by default, switch beside the Give button): she still plans the goal, picks the agents and writes every
   handoff prompt — the log shows which agent she'd pick, why, and the full prompt — but she launches nothing and changes no files.
   It is a dry run for trying a goal before trusting it.
@@ -287,8 +289,13 @@ you give her a goal.
   and a plan step waits when the next free Devin slot belongs to a sibling (`poolPlanGate` in `constance-driverloop.mjs`).
   Two instances never work one repo folder at once — a project-folder job claims its repo first (`claimRepo` in
   `constance-handouts.mjs`). The panel's overview lists one row per instance above the goal box and its switcher arrows between
-  them; every Constance command the panel runs carries `CONSTANCE_INSTANCE`. Still groundwork: the pool's own session
-  acquire/release and memory gate have no callers, and there is no launcher beyond the env var.
+  them; every Constance command the panel runs carries `CONSTANCE_INSTANCE`. The pool file is
+  now only a lock target: the earlier session acquire/release and memory gate are gone, and
+  `constance-pool.mjs` keeps just the planning decisions (`nextInstance`/`planningAllowed`,
+  used by `poolPlanGate` in `constance-driverloop.mjs`); the 10-session cap lives in
+  `copySlotsEverywhere`/`claimCopy` under the shared lock. `add-instance` provisions a missing
+  B or C state dir without a terminal, but launching still goes through `CONSTANCE_INSTANCE` —
+  there is no separate launcher.
 - **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
   agent — Devin's ceiling is 10, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.

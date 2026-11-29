@@ -27,7 +27,7 @@ const qml = qmlFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 
 assert.ok(qml.includes('text: "SCORECARD"'), "SCORECARD header exists");
 assert.match(qml, /readonly property var constanceScorecard: constanceBoard\.scorecard/, "constanceScorecard property exists");
-assert.match(qml, /readonly property bool constanceSpareOn: userSettings\.constanceUseItOrLoseIt/, "constanceSpareOn property exists");
+assert.match(qml, /readonly property bool constanceSpareOn: (?:root\.)?userSettings\.constanceUseItOrLoseIt/, "constanceSpareOn property exists");
 assert.ok(qml.includes('root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])'), "toggle writes constanceUseItOrLoseIt");
 assert.ok(qml.includes('text: "Use it or lose it"'), "toggle label exists");
 assert.ok(qml.includes("No reviewed jobs yet."), "empty-rows line exists");
