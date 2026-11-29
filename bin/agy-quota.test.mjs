@@ -12,8 +12,13 @@ const paid = { groups: [
 const four = parseQuota(paid);
 assert.deepEqual(four.map((l) => [l.title, Math.round(l.percent * 100)]), [["Gemini Session", 60], ["Gemini Weekly", 30], ["Claude/GPT Session", 90], ["Claude/GPT Weekly", 45]]);
 assert.equal(new Set(four.map((l) => l.resetsAt)).size, 3, "each bar keeps its own reset time");
-// An untouched Claude/GPT pool is not shown (a scoped allowance, shown once used); an untouched Gemini pool is
-assert.deepEqual(parseQuota({ groups: [{ displayName: "Gemini models", buckets: [{ window: "5-hour", remainingFraction: 1, resetTime: R }] }, { displayName: "Claude and GPT models", buckets: [{ window: "5-hour", remainingFraction: 1, resetTime: R }] }] }).map((l) => l.title), ["Gemini Session"]);
+// Every pool Google reports is shown, untouched ones included (a fresh account is never grey)
+assert.deepEqual(parseQuota({ groups: [{ displayName: "Gemini models", buckets: [{ window: "5-hour", remainingFraction: 1, resetTime: R }] }, { displayName: "Claude and GPT models", buckets: [{ window: "5-hour", remainingFraction: 1, resetTime: R }] }] }).map((l) => l.title), ["Gemini Session", "Claude/GPT Session"]);
+// The real Free reply (2026-11-28): both buckets untouched, no resetTime -> two 0% bars with a reset note, no invented time
+assert.deepEqual(parseQuota({ groups: [{ displayName: "Claude and GPT models", buckets: [{ bucketId: "3p-weekly", remainingFraction: 1 }, { bucketId: "3p-5h", remainingFraction: 1 }] }] })
+  .map((l) => [l.title, l.percent, l.resetsAt, l.resetNote]),
+  [["Claude/GPT Session", 0, "", "reset time appears after first use"], ["Claude/GPT Weekly", 0, "", "reset time appears after first use"]]);
+assert.ok(!("resetNote" in four[0]), "a bucket with a reset time carries no note");
 // A disabled bucket, a bucket with no figure, and the older flat `buckets` shape
 assert.deepEqual(parseQuota({ groups: [{ displayName: "Gemini models", buckets: [{ disabled: true, remainingFraction: 0.5 }, { window: "weekly" }] }] }), []);
 assert.deepEqual(parseQuota({ buckets: [{ window: "weekly", remainingFraction: 0.25, resetTime: R }] }).map((l) => l.title), ["Gemini Weekly"]);
