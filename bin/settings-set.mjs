@@ -5,6 +5,8 @@
 //        |   settings-set.mjs volume <0-100>   |   settings-set.mjs order <id,id,...|reset>
 //        |   settings-set.mjs maxCopies <1-10> [agent]   |   settings-set.mjs constanceMilk <0-100>
 //        |   settings-set.mjs constanceBrain <claude|antigravity|grok|codex|copilot>   (alias: brain)
+//        |   settings-set.mjs constanceBrainModel <id|empty>   |   settings-set.mjs constanceBrainConfirmed <true|false>
+//        |   settings-set.mjs constancePlanPick <agent> <planId|empty>
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -56,6 +58,47 @@ export function applyBrain(base, value) {
   if (!Object.hasOwn(BRAINS, chosen)) throw new Error(`constanceBrain must be one of ${Object.keys(BRAINS).join(", ")}: ${value}`);
   const current = base && typeof base === "object" && !Array.isArray(base) ? base : {};
   return { ...current, constanceBrain: chosen };
+}
+
+// Constance's brain model override: a model id or name, trimmed, one line, at
+// most 120 chars. An empty value clears the override.
+export function applyBrainModel(current, value) {
+  const chosen = String(value ?? "").trim();
+  if (/[\r\n]/.test(chosen)) throw new Error(`constanceBrainModel must be a single line: ${value}`);
+  if (chosen.length > 120) throw new Error(`constanceBrainModel must be at most 120 characters: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  if (!chosen) {
+    const next = { ...base };
+    delete next.constanceBrainModel;
+    return next;
+  }
+  return { ...base, constanceBrainModel: chosen };
+}
+
+// Constance's brain pick confirmation: a plain boolean; anything else is refused.
+export function applyBrainConfirmed(current, value) {
+  if (value !== "true" && value !== "false") throw new Error(`value must be true or false: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  return { ...base, constanceBrainConfirmed: value === "true" };
+}
+
+// The agents a plan pick may name: the ones whose plan limits the plugin reads.
+export const PLAN_PICK_AGENTS = ["claude", "codex", "grok", "antigravity", "copilot"];
+
+// Constance's per-agent plan pick: writes constancePlanPicks[agent] =
+// { plan, at }, or deletes that agent's entry when the plan id is empty.
+export function applyPlanPick(current, agent, planId) {
+  const id = String(agent ?? "").trim().toLowerCase();
+  if (!PLAN_PICK_AGENTS.includes(id)) throw new Error(`agent must be one of ${PLAN_PICK_AGENTS.join(", ")}: ${agent}`);
+  const plan = String(planId ?? "").trim();
+  if (/[\r\n]/.test(plan)) throw new Error(`plan id must be a single line: ${planId}`);
+  if (plan.length > 120) throw new Error(`plan id must be at most 120 characters: ${planId}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const picks = base.constancePlanPicks && typeof base.constancePlanPicks === "object" && !Array.isArray(base.constancePlanPicks) ? base.constancePlanPicks : {};
+  const nextPicks = { ...picks };
+  if (plan) nextPicks[id] = { plan, at: Date.now() };
+  else delete nextPicks[id];
+  return { ...base, constancePlanPicks: nextPicks };
 }
 
 // A tab the user hides stays hidden (by agent id) until they unhide it, even
@@ -178,6 +221,9 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "maxCopies" ? applyMaxCopies(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceMilk" || process.argv[2] === "milk" ? applyMilk(current, process.argv[3])
       : process.argv[2] === "constanceBrain" || process.argv[2] === "brain" ? applyBrain(current, process.argv[3])
+      : process.argv[2] === "constanceBrainModel" ? applyBrainModel(current, process.argv[3])
+      : process.argv[2] === "constanceBrainConfirmed" ? applyBrainConfirmed(current, process.argv[3])
+      : process.argv[2] === "constancePlanPick" ? applyPlanPick(current, process.argv[3], process.argv[4])
       : applySetting(current, process.argv[2], process.argv[3]);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next) + "\n", { mode: 0o600 });
