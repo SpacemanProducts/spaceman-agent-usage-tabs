@@ -99,7 +99,7 @@ her a goal.
   data and `.constance/` read-only; network on so each agent can reach its own
   API; no D-Bus, ssh-agent or display). Per agent and project
   levels live in settings.json `constanceSandboxLevels` (`bin/constance-levels.mjs`):
-  Extended adds named read-only paths and/or network, Host drops the sandbox
+  Extended adds named read-only paths, Host drops the sandbox
   for one agent and one folder for at most 24 h. Both are opt-in and never set
   for you; anything malformed or expired falls back to Strict. `(check)` the
   panel has no control for levels yet.
