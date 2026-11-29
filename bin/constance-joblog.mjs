@@ -6,9 +6,12 @@
 // jobRecord(job, launch) builds the record from a jobs.json entry plus the
 // launch shape ({ cmd, env, cwd, sandboxLevel, model } — sandboxLaunch's
 // result plus the spawn cwd; a bare argv array also works). appendRecord
-// appends one line and never throws. readLog tolerates bad lines and counts
-// them; exportLog renders the records back as jsonl or csv, optionally only
-// those started at or after `since` (ms epoch, Date, or a date string).
+// appends one line and never throws. finishRecord appends a second {kind:
+// "finish"} line carrying how the job ended; readLog folds each finish line
+// into its launch record (launch fields win for command/sandboxLevel/model;
+// the finish line fills filesTouched/finishedAt/status/review). exportLog
+// renders the records back as jsonl or csv, optionally only those started at
+// or after `since` (ms epoch, Date, or a date string).
 // Pure functions with injected paths — tests run against a mktemp state dir.
 import fs from "node:fs";
 import path from "node:path";
@@ -120,20 +123,75 @@ export function appendRecord(stateDir, record) {
   }
 }
 
-// All records, oldest first. Bad lines are skipped and counted; a missing or
-// unreadable file is an empty log, not an error.
+const FINISH_MAX_FILES = 200;
+
+// Append the job's finish line: {kind:"finish", jobId, status, filesTouched,
+// finishedAt, review}. filesTouched is an array of repo-relative path strings,
+// capped at 200 and token-redacted like everything else that lands in the
+// log. Never throws — same contract as appendRecord.
+export function finishRecord(stateDir, { jobId, id, status, filesTouched, finishedAt, review } = {}) {
+  return appendRecord(stateDir, {
+    kind: "finish",
+    jobId: jobId ?? id ?? null,
+    status: status == null ? null : String(status),
+    filesTouched: listOrEmpty(filesTouched).slice(0, FINISH_MAX_FILES).map((p) => redactTokens(String(p))),
+    finishedAt: numOrNull(finishedAt),
+    review: review ?? null,
+  });
+}
+
+// A finish value counts as "carried" only when it says something: null,
+// undefined, "" and an empty filesTouched list leave the launch record's own
+// field alone.
+function finishFills(key, v) {
+  if (v == null || v === "") return false;
+  if (Array.isArray(v) && v.length === 0) return false;
+  return true;
+}
+
+// Fold one finish line into a launch record. Only the four finish-owned keys
+// can change; everything else (command, sandboxLevel, model, cwd, …) stays
+// exactly what the launch line recorded.
+function mergeFinish(launch, finish) {
+  const out = { ...launch };
+  for (const k of ["filesTouched", "finishedAt", "status", "review"]) {
+    if (finishFills(k, finish[k])) out[k] = finish[k];
+  }
+  return out;
+}
+
+// All records, oldest first, with each job's finish line folded into its
+// launch record. Bad lines are skipped and counted; a missing or unreadable
+// file is an empty log, not an error. Finish lines with no matching launch
+// record are kept as their own records so nothing recorded is lost.
 export function readLog(stateDir) {
   let text;
   try { text = fs.readFileSync(logFile(stateDir), "utf8"); } catch { return { records: [], skipped: 0 }; }
-  const records = [];
+  const launches = [];
+  const finishes = new Map(); // jobId -> finish lines, in file order
+  const keyless = [];
   let skipped = 0;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r === "object" && !Array.isArray(r)) records.push(r); else skipped++;
-    } catch { skipped++; }
+    let r;
+    try { r = JSON.parse(line); } catch { skipped++; continue; }
+    if (!r || typeof r !== "object" || Array.isArray(r)) { skipped++; continue; }
+    if (r.kind === "finish") {
+      const key = r.jobId ?? r.id ?? null;
+      if (key == null) { keyless.push(r); continue; }
+      if (!finishes.has(key)) finishes.set(key, []);
+      finishes.get(key).push(r);
+    } else {
+      launches.push(r);
+    }
   }
+  const records = launches.map((l) => {
+    const list = finishes.get(l.id);
+    return list ? list.reduce(mergeFinish, l) : l;
+  });
+  const launched = new Set(launches.map((l) => l.id));
+  for (const [key, list] of finishes) if (!launched.has(key)) records.push(...list);
+  records.push(...keyless);
   return { records, skipped };
 }
 
