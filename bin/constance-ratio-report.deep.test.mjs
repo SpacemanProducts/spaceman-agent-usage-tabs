@@ -298,7 +298,7 @@ const negRoutes = ratioReport({
 });
 assert.equal(negRoutes.opusByStep.reviews.total, -50);
 assert.equal(negRoutes.opusByStep.reviews.share, 2);
-assert.ok(negRoutes.topFixes.some((t) => t.includes("200% of review work ran on Opus")),
+assert.ok(negRoutes.topFixes.some((t) => t.includes("200% of review work ran on the Lead Chef")),
   negRoutes.topFixes.join(" | "));
 
 // isOpus is a bare substring match on String(model): "myopusclone" counts
@@ -447,9 +447,9 @@ const opusOnly = ratioReport({
   ],
 });
 assert.equal(opusOnly.topFixes.length, 1);
-assert.ok(opusOnly.topFixes[0].includes("75% of review work ran on Opus"), opusOnly.topFixes[0]);
+assert.ok(opusOnly.topFixes[0].includes("75% of review work ran on the Lead Chef"), opusOnly.topFixes[0]);
 assert.deepEqual(opusOnly.lessons,
-  ["Send review steps to free agents when their limits allow; Opus should plan, not re-check."]);
+  ["Send review steps to free agents when their limits allow; the Lead Chef should plan, not re-check."]);
 
 const sendbackOnly = ratioReport({
   jobs: [{ verdict: "send-back" }, { verdict: "accept" }],
