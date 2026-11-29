@@ -80,7 +80,7 @@ function fixCandidates(r) {
     out.push({ rule: 0, text: `${r.idleSlotMinutes} slot-minutes sat idle — keep the ready queue fuller or accept finished jobs sooner.` });
   const revShare = r.opusByStep.reviews && r.opusByStep.reviews.share;
   if (revShare !== null && revShare !== undefined && revShare > OPUS_REVIEW_FLAG)
-    out.push({ rule: 1, text: `${Math.round(revShare * 100)}% of review work ran on Opus — route reviews to a free agent when its limits allow.` });
+    out.push({ rule: 1, text: `${Math.round(revShare * 100)}% of review work ran on the Lead Chef — route reviews to a free agent when its limits allow.` });
   if (r.sentBackRate !== null && r.sentBackRate > SENDBACK_FLAG)
     out.push({ rule: 2, text: `${Math.round(r.sentBackRate * 100)}% of decided jobs (${r.sentBack}/${r.decided}) were sent back — split tasks smaller or pick a stronger agent.` });
   if (r.perPct !== null && r.perPct < TARGET_PER_PCT)
@@ -93,7 +93,7 @@ function lessonsOf(r, fixes) {
   const lines = [];
   for (const f of fixes) {
     if (f.rule === 0) lines.push(`Keep more ready tasks queued: ${r.idleSlotMinutes} slot-minutes sat idle this goal.`);
-    else if (f.rule === 1) lines.push("Send review steps to free agents when their limits allow; Opus should plan, not re-check.");
+    else if (f.rule === 1) lines.push("Send review steps to free agents when their limits allow; The Lead Chef should plan, not re-check.");
     else if (f.rule === 2) lines.push("Split delegated tasks smaller or choose a stronger agent: too many jobs came back.");
     else if (f.rule === 3) lines.push("Delegate more routine work: free tokens per 1% of her session ran below target.");
   }
@@ -155,12 +155,12 @@ export function ratioReport({ goal = null, jobs = [], routes = [], samples = [],
     : `${fmtTokens(perPct)} per 1% (target ${fmtTokens(TARGET_PER_PCT)})`;
   const rev = steps.reviews;
   const revTxt = rev && rev.share !== null
-    ? `${Math.round(rev.share * 100)}% Opus (${rev.unit === "tokens" ? fmtTokens(rev.opus) : rev.opus} of ${rev.unit === "tokens" ? fmtTokens(rev.total) : rev.total})`
+    ? `${Math.round(rev.share * 100)}% Lead Chef (${rev.unit === "tokens" ? fmtTokens(rev.opus) : rev.opus} of ${rev.unit === "tokens" ? fmtTokens(rev.total) : rev.total})`
     : "no reviews routed";
   const lines = [
     `Goal ${goalName || goalId || "?"}: ${devinTokensTotal === null ? "no worker tokens reported" : `${fmtTokens(devinTokensTotal)} free-worker tokens`} for ${spent === null ? "?" : Math.round(spent * 10) / 10}% of her session — ${pctTxt}.`,
     `Slots: avg ${avg === null ? "?" : avg} copies, ${idle} slot-minutes idle over ${r.samples} samples.`,
-    `Opus by step — planning ${steps.planning.share === null ? "-" : Math.round(steps.planning.share * 100) + "%"}, specs ${steps.specs.share === null ? "-" : Math.round(steps.specs.share * 100) + "%"}, reviews ${revTxt}, fixes ${steps.fixes.share === null ? "-" : Math.round(steps.fixes.share * 100) + "%"}.`,
+    `Lead Chef by step — planning ${steps.planning.share === null ? "-" : Math.round(steps.planning.share * 100) + "%"}, specs ${steps.specs.share === null ? "-" : Math.round(steps.specs.share * 100) + "%"}, reviews ${revTxt}, fixes ${steps.fixes.share === null ? "-" : Math.round(steps.fixes.share * 100) + "%"}.`,
     sentBackRate === null ? "No decided jobs yet." : `${sentBack} of ${decided} decided jobs sent back (${Math.round(sentBackRate * 100)}%).`,
   ];
   lines.push("Her session window also counts other Claude use on this account, so the per-1% figure includes it.");
