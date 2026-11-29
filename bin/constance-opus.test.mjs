@@ -55,7 +55,7 @@ const writeData = () => fs.writeFileSync(path.join(tabs, "data.json"), JSON.stri
   { id: "claude", installed: true, signedIn: true, limits: [{ title: "Session", percent: 0.1, resetsAt: soon(4) }, { title: "Weekly", percent: 0.1, resetsAt: soon(150) }] },
   { id: "grok", name: "Grok", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] }] }));
 writeData();
-const settings = (extra = {}) => fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceUseItOrLoseIt: false, ...extra }));
+const settings = (extra = {}) => fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceUseItOrLoseIt: false, constanceFirstRunDone: true, ...extra }));
 settings();
 
 // Stuck detection tells the owner only when a job is quiet AND slow (or its process
