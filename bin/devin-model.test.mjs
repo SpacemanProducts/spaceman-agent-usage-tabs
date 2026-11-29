@@ -199,4 +199,5 @@ for (const junk of ["", "   \n  ", "not a listing at all", null, undefined, 42, 
   assert.doesNotThrow(() => pickDevinModel({ catalog: CATALOG, liveModels: ["swe-2-1"], now: -1 }));
 }
 
+fs.rmSync(fakeHome, { recursive: true, force: true });
 console.log("devin-model: tests passed");
