@@ -60,10 +60,19 @@ const exists = (p) => { try { fs.lstatSync(p); return true; } catch { return fal
 const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
 
 // Same rule as bin/constance-worktree.mjs worktreeRoot(), but never process.env:
-// the caller's home/worktrees options decide, so tests stay inside a fake home.
+// the caller's home/env options decide, so tests stay inside a fake home.
+// /var/tmp is only for the real user's own home — under a fake HOME (tests,
+// sandboxes) the root falls back to <home>/.cache so a dry run against a temp
+// home never plans to remove the owner's real worktrees. os.userInfo() reads
+// the passwd entry, so it is not fooled by an overridden $HOME the way
+// os.homedir() is.
 function defaultWorktreeRoot(home, env = {}) {
   if (env && env.CONSTANCE_WORKTREES) return env.CONSTANCE_WORKTREES;
-  if (fs.existsSync("/var/tmp")) return "/var/tmp/constance-worktrees";
+  let realHome = "";
+  try { realHome = path.resolve(os.userInfo().homedir); } catch {}
+  if (realHome && home && path.resolve(home) === realHome && fs.existsSync("/var/tmp")) {
+    return "/var/tmp/constance-worktrees";
+  }
   return path.join(home, ".cache", "constance-worktrees");
 }
 
@@ -224,9 +233,9 @@ const inside = (p, root) => p === root || p.startsWith(root + path.sep);
 // The roots run() may delete under: the given home and the worktree root.
 // Everything else — backups, agent configs, the plugin folder, any other
 // project — is refused even if a plan entry names it.
-function allowedRoots({ home, worktreeRoot }) {
+function allowedRoots({ home, worktreeRoot, env = {} }) {
   const roots = [real(home)];
-  const wt = real(worktreeRoot || defaultWorktreeRoot(home));
+  const wt = real(worktreeRoot || defaultWorktreeRoot(home, env));
   if (!roots.includes(wt)) roots.push(wt);
   return roots;
 }
@@ -299,7 +308,7 @@ function removePath(p, resolved, lines) {
 // plan() output -> human lines. dryRun (default true) only describes; with
 // dryRun === false it deletes. git is the injected runner (cwd, args) ->
 // {status, stdout, stderr}; home/worktreeRoot define the allowed roots.
-export function run(planResult, { dryRun = true, git = defaultGit, home, worktreeRoot, force = false } = {}) {
+export function run(planResult, { dryRun = true, git = defaultGit, home, worktreeRoot, force = false, env = {} } = {}) {
   const lines = [];
   const live = Array.isArray(planResult.live) ? planResult.live : [];
   if (live.length) {
@@ -310,7 +319,7 @@ export function run(planResult, { dryRun = true, git = defaultGit, home, worktre
     }
     lines.push(`warning: jobs still live: ${ids}`);
   }
-  const roots = allowedRoots({ home: home || planResult.home || process.env.HOME || os.homedir(), worktreeRoot: worktreeRoot || planResult.worktreeRoot });
+  const roots = allowedRoots({ home: home || planResult.home || process.env.HOME || os.homedir(), worktreeRoot: worktreeRoot || planResult.worktreeRoot, env });
   for (const entry of planResult.remove || []) {
     const p = entry.path;
     if (!exists(p)) continue;
@@ -357,7 +366,7 @@ export function main(argv = process.argv.slice(2), io = console.log) {
   const home = path.resolve(opts.home || process.env.HOME || os.homedir());
   const p = plan({ home, projects: opts.projects, keepSettings: opts.keepSettings, scope: opts.scope, worktrees: opts.worktrees, env: process.env });
   for (const k of p.keep) io(`keep ${k.path} (${k.why})`);
-  for (const line of run(p, { dryRun: opts.dryRun, force: opts.force })) io(line);
+  for (const line of run(p, { dryRun: opts.dryRun, force: opts.force, env: process.env })) io(line);
   return 0;
 }
 
