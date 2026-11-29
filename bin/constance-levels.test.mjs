@@ -151,4 +151,5 @@ for (const bad of [null, undefined, 5, "x", ["a"], []]) {
 assert.doesNotThrow(() => R({ constanceSandboxLevels: [null, 5, "x", [], { agent: "devin", project: "*", level: "bogus" }] }));
 assert.equal(lvl({ constanceSandboxLevels: [{ agent: "devin", project: "*", level: "bogus" }] }), "strict");
 
+for (const d of [home, project]) fs.rmSync(d, { recursive: true, force: true });
 console.log("constance-levels: tests passed");
