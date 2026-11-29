@@ -589,8 +589,21 @@ Column {
         }
       }
     }
+    Repeater {
+      model: root.constanceScorecard.idle || []
+      delegate: Text {
+        required property var modelData
+        width: parent.width
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: (modelData.agent || "") === "" ? "sits idle: " + (modelData.reason || "") : modelData.agent[0].toUpperCase() + modelData.agent.slice(1) + " sits idle: " + (modelData.reason || "")
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+    }
     Text {
-      visible: (root.constanceScorecard.rows || []).length === 0
+      visible: (root.constanceScorecard.rows || []).length === 0 && (root.constanceScorecard.idle || []).length === 0
       width: parent.width
       textFormat: Text.PlainText
       wrapMode: Text.WordWrap
