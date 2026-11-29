@@ -29,8 +29,8 @@ Dark and light themes, live (folder names blurred for privacy):
 ![The tabs view in a dark theme](docs/tabs-dark.png)
 ![The tabs view in a light theme](docs/tabs-light.png)
 
-The header has five square buttons, all the same style: **+** (add an account), **>_** (start your default agent), **CS** (Claude
-Squad), **C** (Constance) and the gear (settings). All five open as **their own screen**: the agent chips and usage meters are
+The header has four square buttons, all the same style: **+** (add an account), **>_** (start your default agent), **C**
+(Constance) and the gear (settings). All four open as **their own screen**: the agent chips and usage meters are
 hidden, only that screen's options are shown, and a **Back** button in the header returns to the normal view.
 
 ## Quick start (new to Omarchy?)
@@ -206,32 +206,6 @@ Dark and light:
 
 ![The Start picker in a dark theme](docs/start-dark.png)
 ![The Start picker in a light theme](docs/start-light.png)
-
-### Claude Squad
-
-![Choosing agents for Claude Squad](docs/squad.png)
-
-The **CS** button in the header opens [Claude Squad](https://github.com/smtg-ai/claude-squad) (`cs`) on its own screen, with a **Back**
-button. It first checks that `cs` is installed and offers a one-click install (it runs the project's install script in a terminal, so
-you see it). Then two steps and **Run**:
-
-- **Agents:** tick the agents to run (the selected tab's agent starts ticked).
-- **Folder:** your recent git repos (the last one used is preselected), **+ New project** (asks for a name in a small dialog; made in
-  `~/Projects` with git set up and a first commit) or **Browse...** (a normal folder chooser; a plain folder gets `git init` after you
-  confirm). Backups and desktop files are never listed.
-
-Run opens **one** terminal window, tiled like any terminal, titled with the repo's name. It shows **Starting agents** and ignores your
-keypresses until it is done (anything typed meanwhile is discarded, so none of it reaches `cs`), then leaves you in `cs`'s list with one
-session per ticked agent. `cs` has no command line for creating sessions, so the plugin types the keys for you (`n`, a name, Enter,
-then detach), running `cs -p <agent>` for each so every session keeps its own program. It needs `python3`, `tmux` and `git`; without
-Python it opens `cs` on the first agent only. The plugin never edits `cs`'s own config.
-
-A session counts as **started** once the agent's program is running in its tmux session, so an agent waiting on a trust or login
-prompt (Codex asking whether to trust the folder, say) is a successful start. The window says `COULD NOT START` only if the session
-never came up or its program exited at once.
-
-**Only one Squad window can be open at a time:** a second launch says so, because two `cs` processes overwrite each other's saved
-sessions. The lock goes away when the window closes, even if it crashed.
 
 ### Constance, the quarterback
 
