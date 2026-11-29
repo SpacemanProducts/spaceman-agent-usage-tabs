@@ -36,6 +36,10 @@ Column {
     root.writeSetting(["constanceBrainUnsandboxed", JSON.stringify(l)])
   }
 
+  // Constance's Claude-worker opt-in is a plain boolean in settings.json
+  // (constanceClaudeWorker); read raw like the arrays above, no Panel.qml property.
+  readonly property bool claudeWorker: root.userSettings.constanceClaudeWorker === true
+
   visible: root.settingsOpen
   width: parent.width
   spacing: Style.space(8)
@@ -246,6 +250,14 @@ Column {
       root: settingsView.root
       agent: modelData
     }
+  }
+  PanelSectionHeader { width: parent.width; text: "CONSTANCE" }
+  SettingSwitch {
+    width: parent.width
+    label: "Claude may work as a worker"
+    subtitle: "Off by default. On lets Claude take worker jobs on your paid plan, sandboxed like the others."
+    checked: settingsView.claudeWorker
+    onToggled: root.writeSetting(["constanceClaudeWorker", String(!settingsView.claudeWorker)])
   }
   PanelSectionHeader { width: parent.width; text: "DEVIN" }
   SettingSwitch {
