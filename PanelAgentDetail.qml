@@ -157,7 +157,7 @@ Column {
     wrapMode: Text.WordWrap
   }
 
-  // ...and one small button that goes straight to the fix (styled like the Install Claude Squad tile).
+  // ...and one small button that goes straight to the fix (a small tile-styled button).
   Rectangle {
     id: fixTile
     readonly property var fix: root.grayFix(root.agent)
