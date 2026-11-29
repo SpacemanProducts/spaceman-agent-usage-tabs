@@ -6,7 +6,7 @@
 // constance.mjs; they are bound once by bindStatusDeps() before any command runs.
 import fs from "node:fs";
 import path from "node:path";
-import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, paceNow, writeAtomic, out } from "./constance-ctx.mjs";
+import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, writeAtomic, out } from "./constance-ctx.mjs";
 import { tokenMeter, matchJobs, snapshots, readRecords, usageFile, refreshInBackground, refreshNow } from "./constance-tokens.mjs";
 import { checklist } from "./constance-checklist.mjs";
 import { cards, nowLine, history, meters } from "./constance-board.mjs";
@@ -33,6 +33,7 @@ import { PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { progressLine } from "./constance-progress.mjs";
 import { modelName } from "./constance-model.mjs";
 import { milkLabel } from "./constance-brain.mjs";
+import { tiles, isLargePlan } from "./constance-tiles.mjs";
 
 // The pieces of statusPayload() that stayed in constance.mjs (the sweep, slot
 // filling and the copies view): bound once by constance.mjs at startup.
@@ -98,7 +99,12 @@ export function weekBoard(s, d) {
   return week;
 }
 
-function boardView(s, d, records) {
+// pace.mjs's window titles mapped to the kinds constance-tiles.mjs knows
+// (Session is the 5-hour window, Weekly the 7-day one — WINDOWS in
+// constance-pace.mjs); any other title keeps no kind and tiles falls back.
+const PACE_KIND = { Session: "5h", Weekly: "weekly" };
+
+function boardView(s, d, records, p) {
   const names = Object.fromEntries((d.agents || []).filter((a) => a.name).map((a) => [a.id, a.name]));
   const name = (id) => names[id] || (id ? id[0].toUpperCase() + id.slice(1) : id);
   const live = matchJobs(s.jobs, records);
@@ -116,10 +122,33 @@ function boardView(s, d, records) {
   const running = busyJobs.length - lanes;
   let freeSlots = 0;
   if (s.goal) for (const agent of Object.keys(PUBLISHED_MAX)) freeSlots += Math.max(0, limitOf(agent) - copySlots(s, agent, s.goal.dir).length);
+  const lev = leverageView(s, workerTokens);
+  // The four top tiles (constance-tiles.mjs): done/total off the checklist,
+  // running out of the copy slots, the brain's binding pace window, and the
+  // rate tile — per-1% leverage, or accepted/hour on a large plan. Anything
+  // not reported goes in as null (never 0) so the tile says "unknown"/"—".
+  // A failure here must never take status down with it.
+  let tilesView = null;
+  try {
+    const g = s.goal;
+    const started = g && Number.isFinite(g.startedAt) ? g.startedAt : null;
+    const plan = agentOf(d, brainNow().id)?.plan;
+    tilesView = tiles({
+      done: g && cl.total ? `${cl.done}/${cl.total}` : null,
+      running: g ? running : null,
+      maxRunning: g ? freeSlots + running : null,
+      leadWindows: (p?.windows || []).map((w) => ({ ...w, kind: w?.kind || PACE_KIND[w?.title] || null })),
+      leverageTokensPer1: lev.perPct ?? null,
+      largePlan: isLargePlan(plan && typeof plan === "object" ? plan : null),
+      acceptedJobs: g ? asAccepted(s.jobs).filter((j) => (!j.goal || j.goal === g.id) && j.status === "accepted").length : null,
+      hours: started === null ? null : (Date.now() - started) / 3600000,
+    });
+  } catch {}
   return {
     ...meters({ goal: s.goal, items: cl.items, jobs: s.jobs, steps: memoryOf(s.goal).steps.length,
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
-      perPct: leverageView(s, workerTokens).perPct, workerTokens, leadTokens, log }),
+      perPct: lev.perPct, workerTokens, leadTokens, log }),
+    tiles: tilesView,
     checklist: cl,
     week: weekBoard(s, d),
     cards: cards({ jobs: s.jobs, goal: s.goal, queue: s.goal && ["running", "paused"].includes(s.goal.status) ? queueView(s.goal.dir, store.dir, s.goal.id) : [], live, names: name }),
@@ -269,7 +298,7 @@ export function statusPayload() {
   sampleLeverage(p);
   const tv = tokensView(s, d, records);
   const pargs = progressArgs(s, p, tv);
-  const board = boardView(s, d, records);
+  const board = boardView(s, d, records, p);
   const pline = pargs ? progressLine({ ...pargs, target: TARGET_PER_PCT }) : "";
   if (pline) board.now += ` · ${pline}`;
   lastProgressArgs = pargs;
