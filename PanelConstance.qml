@@ -223,6 +223,13 @@ Column {
           on: root.constanceBrain === "copilot"
           onClicked: root.writeSetting(["constanceBrain", "copilot"])
         }
+        MiniChip {
+          root: panelRoot
+          label: "Use it or lose it"
+          tip: "When a reset is close and an agent has room it won't use in time, she spends it on worthwhile work from the project's backlog (.constance/backlog.md), never just to burn it. Off: leftover room is left alone."
+          on: root.constanceSpareOn
+          onClicked: root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])
+        }
       }
       Text {
         visible: root.constanceBrainCaption !== ""
