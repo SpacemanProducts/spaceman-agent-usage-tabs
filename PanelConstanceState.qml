@@ -116,10 +116,22 @@ Item {
   // Practice mode (off unless the owner turns it on): she plans and logs every handoff prompt but launches nothing.
   readonly property bool constancePractice: root.userSettings.constancePractice !== undefined
     ? root.userSettings.constancePractice === true : root.setting("constancePractice", false) === true
-  // The model she is actually running on (Opus unless the plan made her drop to a fallback).
+  // The model she is actually running on, read from the status payload's brain pick: the lead
+  // pick's display name first, then the brain's own model name. Only a Claude brain — or no
+  // brain reported at all — may fall back to the goal model; a non-Claude brain with no
+  // reported model returns "" so the line shows plain "Lead Chef", never a guessed "Opus".
   readonly property string constanceModel: {
-    var m = root.constance.goal && root.constance.goal.model ? String(root.constance.goal.model) : "opus"
-    return m.charAt(0).toUpperCase() + m.slice(1)
+    var b = root.constance.brain
+    var lead = b && b.lead && b.lead.model ? b.lead.model : null
+    var m = lead && lead.name ? String(lead.name) : ""
+    if (m === "" && b && b.model) m = String(b.model)
+    if (m === "" && lead && lead.id) m = String(lead.id)
+    if (m === "") {
+      if (b && b.id && b.id !== "claude") return ""
+      var g = root.constance.goal && root.constance.goal.model ? String(root.constance.goal.model) : "opus"
+      m = g.charAt(0).toUpperCase() + g.slice(1)
+    }
+    return m
   }
   readonly property bool constanceActive: !!constance.goal && (constance.goal.status === "running" || constance.goal.status === "paused")
   // A goal that ended folds into one "Last goal" line, so an idle panel opens with the
