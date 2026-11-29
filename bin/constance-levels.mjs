@@ -22,6 +22,7 @@
 //                              network: bool, setAt, expiresAt }]
 // agent/project are a concrete name/folder or "*" (a global entry). A "*" (or
 // missing) agent or project is fine for strict/extended but never for host.
+import os from "node:os";
 import path from "node:path";
 
 export const MAX_HOST_MS = 24 * 60 * 60 * 1000;
@@ -59,6 +60,9 @@ function badReadPath(raw, { home = "", project = "" } = {}) {
 // `opts.home`/`opts.project` let the caller inject the real folders; without
 // them the home/project overlap checks are skipped.
 export function validateEntry(entry, now = Date.now(), opts = {}) {
+  // A caller that forgets the home folder still gets the home check: fail closed.
+  if (!opts || typeof opts !== "object") opts = {};
+  if (!opts.home) opts = { ...opts, home: os.homedir() };
   if (!entry || typeof entry !== "object" || Array.isArray(entry)) return ["entry must be an object"];
   const errors = [];
   const { agent, project, level } = entry;
@@ -68,6 +72,11 @@ export function validateEntry(entry, now = Date.now(), opts = {}) {
   if (level === "host") {
     if (agent === "*" || project === "*" || !agent || !project) {
       errors.push("a host level must name one agent and one folder");
+    } else if (typeof project === "string") {
+      const pr = path.resolve(project);
+      const h = path.resolve(opts.home);
+      if (!path.isAbsolute(project)) errors.push("a host level's folder must be an absolute path");
+      else if (pr === "/" || under(h, pr)) errors.push("a host level's folder can't be /, the home folder or a folder containing it");
     }
     const setAt = parseTime(entry.setAt);
     const expiresAt = parseTime(entry.expiresAt);
@@ -81,6 +90,11 @@ export function validateEntry(entry, now = Date.now(), opts = {}) {
       }
       if (expiresAt <= now) errors.push(`host level expired at ${iso(expiresAt)}`);
     }
+  }
+  if (level !== "host" && entry.expiresAt !== undefined && entry.expiresAt !== null) {
+    const exp = parseTime(entry.expiresAt);
+    if (!Number.isFinite(exp)) errors.push("expiresAt must be a valid time");
+    else if (exp <= now) errors.push(`${level} level expired at ${iso(exp)}`);
   }
   if (entry.extraRead !== undefined) {
     if (!Array.isArray(entry.extraRead)) {
