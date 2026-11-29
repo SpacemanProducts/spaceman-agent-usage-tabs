@@ -29,9 +29,11 @@
 //   main(argv) for `--dry-run` (default) / `--yes`, `--scope`, `--home`,
 //   `--project`, `--worktrees`.
 //
-// scope "reset"      clears Constance's job state: every constance* dir in the
-//                    plugin state dir, every worktree, every <project>/.constance.
-//                    Settings, meter data, logs and backups stay.
+// scope "reset"      clears Constance's job state: every file in each constance*
+//                    dir except lessons.json/scorecard.json, every worktree, and
+//                    handoff.md + done-*.json in each <project>/.constance (rules.md,
+//                    backlog.md and goal specs stay). Settings, meter data and
+//                    backups stay. Refused while a job is live unless --force.
 // scope "uninstall"  reset, plus the whole plugin state dir (settings.json too,
 //                    unless keepSettings) and the conventional cache paths.
 //
@@ -59,7 +61,8 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 
 // Same rule as bin/constance-worktree.mjs worktreeRoot(), but never process.env:
 // the caller's home/worktrees options decide, so tests stay inside a fake home.
-function defaultWorktreeRoot(home) {
+function defaultWorktreeRoot(home, env = {}) {
+  if (env && env.CONSTANCE_WORKTREES) return env.CONSTANCE_WORKTREES;
   if (fs.existsSync("/var/tmp")) return "/var/tmp/constance-worktrees";
   return path.join(home, ".cache", "constance-worktrees");
 }
@@ -80,6 +83,27 @@ function constanceDirs(stateDir) {
 // Worktrees recorded in every instance's jobs.json, mapped to the repo that
 // owns them (the job's repo/mainDir/dir). Orphan worktree folders (no jobs.json
 // entry) are still listed; run() resolves their repo through the git runner.
+// Jobs that are still live (a worker may be writing in their worktree right now).
+export const LIVE = ["running", "held", "waiting"];
+function liveJobs(dirs) {
+  const out = [];
+  for (const dir of dirs) {
+    let d;
+    try { d = JSON.parse(fs.readFileSync(path.join(dir, "jobs.json"), "utf8")); } catch { continue; }
+    for (const j of Array.isArray(d.jobs) ? d.jobs : []) {
+      if (j && LIVE.includes(j.status)) out.push({ id: j.id ?? null, status: j.status, dir });
+    }
+  }
+  return out;
+}
+
+// What a reset keeps inside an instance dir: what she learned, not job state.
+export const RESET_KEEPS = ["lessons.json", "scorecard.json"];
+// What a reset/uninstall removes from a project's .constance/: only files the
+// controller writes. rules.md, backlog.md, goal specs and cli-help.txt are the
+// owner's project content and stay.
+const PROJECT_STATE = (name) => name === "handoff.md" || /^done-\d+\.json$/.test(name);
+
 function recordedWorktrees(dirs) {
   const map = new Map();
   for (const dir of dirs) {
@@ -121,6 +145,7 @@ export function plan({
   cacheHome,
   worktrees,
   pluginDir = "",
+  env = {},
 } = {}) {
   if (!home) throw new Error("plan() needs a home folder");
   if (!SCOPES.includes(scope)) throw new Error(`scope must be one of ${SCOPES.join(", ")}`);
@@ -128,7 +153,7 @@ export function plan({
   stateHome = path.resolve(stateHome || path.join(home, ".local", "state"));
   dataHome = path.resolve(dataHome || path.join(home, ".local", "share"));
   cacheHome = path.resolve(cacheHome || path.join(home, ".cache"));
-  const wtRoot = path.resolve(worktrees || defaultWorktreeRoot(home));
+  const wtRoot = path.resolve(worktrees || defaultWorktreeRoot(home, env));
   const stateDir = path.join(stateHome, "omarchy", "agent-usage-tabs");
 
   const remove = [];
@@ -139,15 +164,30 @@ export function plan({
   // --- Constance job state -------------------------------------------------
   const dirs = constanceDirs(stateDir);
   const recorded = recordedWorktrees(dirs);
+  const live = liveJobs(dirs);
   for (const d of dirs) {
-    if (exists(d)) addRemove(d, "Constance instance state (jobs, queue, logs, lessons, wall/spare/scorecard files)");
+    if (!exists(d)) continue;
+    if (scope === "uninstall") { addRemove(d, "Constance instance state (jobs, queue, logs, lessons, wall/spare/scorecard files)"); continue; }
+    let names = [];
+    try { names = fs.readdirSync(d); } catch {}
+    for (const n of names) {
+      const p = path.join(d, n);
+      if (RESET_KEEPS.includes(n)) addKeep(p, "what Constance learned (lessons, scorecard) survives a reset");
+      else addRemove(p, "Constance job state (jobs, queue, logs, wall/spare/held files)");
+    }
   }
   for (const [wt, repo] of worktreeDirs(wtRoot, recorded)) {
     if (exists(wt)) addRemove(wt, "Constance copy worktree", { kind: "worktree", repo });
   }
   for (const proj of projects) {
     const cdir = path.join(path.resolve(proj), ".constance");
-    if (exists(cdir)) addRemove(cdir, "per-project Constance state (handoff, backlog, rules, done files)");
+    let names = [];
+    try { names = fs.readdirSync(cdir); } catch {}
+    for (const n of names) {
+      const p = path.join(cdir, n);
+      if (PROJECT_STATE(n)) addRemove(p, "per-project Constance state (handoff, done files)");
+      else addKeep(p, "the owner's project content (rules, backlog, goal specs) is never removed");
+    }
   }
 
   // --- uninstall-only -------------------------------------------------------
@@ -175,7 +215,7 @@ export function plan({
   addKeep(accounts, "Omarchy's own agent account records, not the plugin's");
   for (const rel of AGENT_CONFIGS) addKeep(path.join(home, rel), "the owner's agent config/login — never touched");
 
-  return { scope, home, stateDir, worktreeRoot: wtRoot, remove, keep };
+  return { scope, home, stateDir, worktreeRoot: wtRoot, remove, keep, live };
 }
 
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -259,8 +299,17 @@ function removePath(p, resolved, lines) {
 // plan() output -> human lines. dryRun (default true) only describes; with
 // dryRun === false it deletes. git is the injected runner (cwd, args) ->
 // {status, stdout, stderr}; home/worktreeRoot define the allowed roots.
-export function run(planResult, { dryRun = true, git = defaultGit, home, worktreeRoot } = {}) {
+export function run(planResult, { dryRun = true, git = defaultGit, home, worktreeRoot, force = false } = {}) {
   const lines = [];
+  const live = Array.isArray(planResult.live) ? planResult.live : [];
+  if (live.length) {
+    const ids = live.map((j) => `${j.id} (${j.status})`).join(", ");
+    if (!dryRun && !force) {
+      lines.push(`refused: jobs still live: ${ids}. Stop Constance first, or pass --force.`);
+      return lines;
+    }
+    lines.push(`warning: jobs still live: ${ids}`);
+  }
   const roots = allowedRoots({ home: home || planResult.home || process.env.HOME || os.homedir(), worktreeRoot: worktreeRoot || planResult.worktreeRoot });
   for (const entry of planResult.remove || []) {
     const p = entry.path;
@@ -294,20 +343,21 @@ export function main(argv = process.argv.slice(2), io = console.log) {
     if (a === "--yes" || a === "--no-dry-run") opts.dryRun = false;
     else if (a === "--dry-run") opts.dryRun = true;
     else if (a === "--keep-settings") opts.keepSettings = true;
+    else if (a === "--force") opts.force = true;
     else if (a.startsWith("--scope")) opts.scope = val("--scope");
     else if (a.startsWith("--home")) opts.home = val("--home");
     else if (a.startsWith("--project")) opts.projects.push(val("--project"));
     else if (a.startsWith("--worktrees")) opts.worktrees = val("--worktrees");
     else if (a === "--help" || a === "-h") {
-      io("usage: constance-uninstall.mjs [--scope reset|uninstall] [--dry-run|--yes] [--home DIR] [--project DIR]... [--worktrees DIR] [--keep-settings]");
+      io("usage: constance-uninstall.mjs [--scope reset|uninstall] [--dry-run|--yes] [--home DIR] [--project DIR]... [--worktrees DIR] [--keep-settings] [--force]");
       return 0;
     } else { io(`unknown argument: ${a}`); return 2; }
   }
   if (!SCOPES.includes(opts.scope)) { io(`scope must be one of ${SCOPES.join(", ")}`); return 2; }
   const home = path.resolve(opts.home || process.env.HOME || os.homedir());
-  const p = plan({ home, projects: opts.projects, keepSettings: opts.keepSettings, scope: opts.scope, worktrees: opts.worktrees });
+  const p = plan({ home, projects: opts.projects, keepSettings: opts.keepSettings, scope: opts.scope, worktrees: opts.worktrees, env: process.env });
   for (const k of p.keep) io(`keep ${k.path} (${k.why})`);
-  for (const line of run(p, { dryRun: opts.dryRun })) io(line);
+  for (const line of run(p, { dryRun: opts.dryRun, force: opts.force })) io(line);
   return 0;
 }
 
