@@ -630,6 +630,25 @@ export function releaseHeld() {
   return started;
 }
 
+// Which model a delegated job launches on (pure; the live list text is read
+// lazily). explicit wins; else route.model when route.agent === agent. Only
+// antigravity takes a model today, checked against `agy models` (checkModel):
+// an unknown explicit name is an error, an unknown routed one is dropped with a
+// note. Other agents keep their own default and get a note if a model was asked.
+export function launchModelFor(agent, explicit, route, liveText = () => "") {
+  const want = String(explicit || "").trim();
+  const routed = !want && route && route.agent === agent && typeof route.model === "string" ? route.model.trim() : "";
+  const name = want || routed;
+  if (!name) return { model: "", note: "" };
+  if (agent !== "antigravity") return { model: "", note: `model ${name} not applied: ${agent} launches on its own default` };
+  let text = "";
+  try { text = liveText() || ""; } catch {}
+  const chk = checkModel(name, text);
+  if (chk.ok) return { model: chk.id, note: routed ? `launched on routed model ${chk.id}` : "" };
+  if (want) throw new Error(`model "${want}" is not in agy's live model list (${chk.why})`);
+  return { model: "", note: `routed model ${name} not in agy's live list (${chk.why}), agy default used` };
+}
+
 export function delegate() {
   const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
   const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
@@ -663,8 +682,16 @@ export function delegate() {
   } catch (e) {
     routing = { route: null, why: `unknown: ${e.message}` };
   }
+  // The model that launches: an explicit --model, else the routed one when the
+  // route names this same agent. Only Antigravity launches with a picked model
+  // today (jobLaunchOpts); a model its live list doesn't show is dropped here
+  // with a note, so a stale route never refuses a handoff.
+  let mp;
+  try { mp = launchModelFor(agent, arg("--model"), routing?.route, agyModelsText); }
+  catch (e) { fail(e.message); }
+  if (mp.note && routing) routing.why = `${routing.why}; ${mp.note}`.slice(0, 400);
   let r;
-  try { r = handOut({ agent, task, files, items, title, againOf, routing }); }
+  try { r = handOut({ agent, task, files, items, title, againOf, routing, model: mp.model }); }
   catch (e) { fail(e.message); }
   const { job, who, verdict } = r;
   // The scorecard sizes tasks: advice, printed when the job is bigger than this agent's record suggests.
