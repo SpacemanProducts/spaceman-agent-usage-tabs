@@ -43,6 +43,8 @@ import { readDshUsage } from "./dsh-usage.mjs";
 import { readMcodeUsage } from "./mcode-usage.mjs";
 import { readKiloUsage } from "./kilo-usage.mjs";
 import { readFreebuffUsage } from "./freebuff-usage.mjs";
+import { detectAll } from "./plan-signals.mjs";
+import { loadCatalog as loadModelCatalog } from "./model-catalog.mjs";
 
 const HOME = os.homedir();
 const STATE = path.join(process.env.XDG_STATE_HOME || path.join(HOME, ".local/state"), "omarchy");
@@ -383,6 +385,35 @@ for (const a of AGENTS) {
   out.hasTokens = a.id === "cursor" ? out.days.some((d) => d.tokens > 0) : out.days.length > 0;   // Cursor keeps no token counts of its own, so a week of zeros is "no source", not "0 used"
   delete out.note;
   agents.push(out);
+}
+
+// --------------------------------------------------------- plan detection
+// Best-effort, read-only: bin/plan-signals.mjs shapes each agent's own stored
+// signals (credentials files, the collector's own data.json record) into a
+// detected plan. Only the whitelisted fields land on the agent — never a raw
+// signal or token. A failure degrades to one honest "plan check failed" line
+// and never blocks the collect run.
+const PLAN_DETECT_IDS = ["claude", "codex", "grok", "antigravity", "copilot"];
+try {
+  const ui = readJson(path.join(OUT_DIR, "settings.json")) || {};
+  const detected = detectAll(PLAN_DETECT_IDS, {
+    catalog: loadModelCatalog(), data: agents, picks: ui.constancePlanPicks || {},
+  });
+  const checkedAt = new Date().toISOString();
+  for (const a of agents) {
+    const d = detected[a.id];
+    if (!d) continue;
+    a.planDetect = {
+      plan: d.plan ?? null, name: d.name || "", known: !!d.known,
+      candidates: Array.isArray(d.candidates) ? d.candidates : [],
+      why: d.why || "", pickedByYou: !!d.pickedByYou,
+      source: d.source || "", missing: d.missing || null, checkedAt,
+    };
+  }
+} catch (e) {
+  const why = `plan check failed: ${String(e?.message || e)}`;
+  for (const a of agents)
+    if (PLAN_DETECT_IDS.includes(a.id)) a.planDetect = { plan: null, known: false, why };
 }
 
 // ------------------------------------------------------- multiple accounts
