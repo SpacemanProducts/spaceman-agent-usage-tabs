@@ -146,7 +146,7 @@ try {
   assert.ok(await until(() => card(1)?.stuck !== "" && /Job 1 looks stuck/.test(notified())), "job 1 is flagged stuck after its silence and the owner is notified");
   assert.match(card(1).stuck, /quiet for/);
   assert.match(card(1).stuck, /over its usual/);
-  assert.match(notified(), /press Give it to Opus/, "slider at its default: not handed over automatically");
+  assert.match(notified(), /press Give it to the Lead Chef/, "slider at its default: not handed over automatically");
   assert.equal(status().jobs.find((j) => j.id === 1).agent, "grok", "still grok's");
   await new Promise((r) => setTimeout(r, 1500)); status();
   assert.equal((notified().match(/Job 1 looks stuck/g) || []).length, 1, "notified once");
@@ -155,7 +155,7 @@ try {
 
   const r = run("takeover", "1");
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /Opus took over job 1 from Grok/);
+  assert.match(r.stdout, /The Lead Chef took over job 1 from Grok/);
   assert.match(run("takeover", "1").stderr + run("takeover", "1").stdout, /already the Lead Chef's|not running/, "only once");
   let alive = true; try { process.kill(grokPid, 0); } catch { alive = false; }
   assert.equal(alive, false, "grok was stopped");
@@ -175,7 +175,7 @@ try {
   assert.match(git("log", "-1", "--format=%s"), /^Lead Chef \(job 1\)/, "Constance committed Opus's file for it");
   const log = fs.readFileSync(status().jobs.find((j) => j.id === 1).log, "utf8");   // `job` puts its log entries under .log
   assert.match(log, /grok: working on h1/, "grok's log is kept");
-  assert.match(log, /handed to Opus/); assert.match(log, /opus: partial work seen=yes/, "Opus's output follows it");
+  assert.match(log, /handed to the Lead Chef/); assert.match(log, /opus: partial work seen=yes/, "Opus's output follows it");
   const s1 = status();
   assert.ok(s1.log.some((e) => e.kind === "stuck" && e.job === 1));
   assert.ok(s1.log.some((e) => e.kind === "takeover" && e.job === 1 && e.worker === "Lead Chef"));
@@ -191,7 +191,7 @@ try {
   assert.equal(j2.status, "accepted"); assert.equal(j2.worker, "Lead Chef");
   assert.equal(j2.handedFrom.auto, true, "handed over by itself");
   assert.match(j2.handedFrom.reason, /looked stuck/);
-  assert.match(notified(), new RegExp(`Job ${j2.id} looks stuck.*handed to Opus automatically`));
+  assert.match(notified(), new RegExp(`Job ${j2.id} looks stuck.*handed to the Lead Chef automatically`));
   assert.equal(fs.readFileSync(path.join(repo, "h2.txt"), "utf8"), "done by opus (saw=yes)\n");
   settings();
 
