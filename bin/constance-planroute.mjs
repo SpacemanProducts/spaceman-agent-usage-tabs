@@ -50,15 +50,16 @@ const pct = (u) => `${Math.round(clamp01(u) * 100)}%`;
 const asArray = (v) => (Array.isArray(v) ? v : v === undefined || v === null ? [] : [v]);
 
 // A plan is "large" — allowed to spend on worker copies of itself — when its
-// price clears LARGE_PLAN_USD_MONTH, when the data flags it, or when the plan
-// id itself says Ultra. Anything else (missing, unreadable, cheap) is not
-// large: the lead's agent stays brain-only and workers come from freeAgents.
+// price clears LARGE_PLAN_USD_MONTH or the data flags it (plan.large /
+// plan.workers). Plan facts like which plan ids are large live in
+// model-catalog.json, not here. Anything else (missing, unreadable, cheap)
+// is not large: the lead's agent stays brain-only and workers come from
+// freeAgents.
 export function planIsLarge(plan) {
   if (!isObj(plan)) return false;
   if (plan.large === true || plan.workers === true) return true;
   const price = Number(plan.priceUsdMonth);
-  if (Number.isFinite(price) && price >= LARGE_PLAN_USD_MONTH) return true;
-  return /ultra/i.test(String(plan.id || ""));
+  return Number.isFinite(price) && price >= LARGE_PLAN_USD_MONTH;
 }
 
 // catalog.agents is a map keyed by id in model-catalog.json; accept an array
