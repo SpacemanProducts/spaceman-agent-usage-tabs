@@ -126,7 +126,10 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // there is no reading to rank it by, and preferOrder puts fallbacks last.
   const freeOnly = LAUNCH[a.id].freeOnly === true;
   const fallback = () => ({ ...base, available: true, fallback: true, reason: FALLBACK_NOTE });
-  if (a.cantRead) return freeOnly && fresh ? fallback() : no("can't read its limits");
+  // A freeOnly agent has no meters to go stale (kilo reports none at all),
+  // so cantRead falls back even on an old snapshot; paid-capable agents still
+  // need a fresh reading to prove they stay under their limits.
+  if (a.cantRead) return freeOnly ? fallback() : no("can't read its limits");
   if (a.unsure) return no("reading is unsure");
   if (!fresh) return no("usage reading is out of date");
   const srcs = sourcesOf(a).map((s) => ({ ...s, st: statsOf(s.limits) })).filter((s) => s.st);
