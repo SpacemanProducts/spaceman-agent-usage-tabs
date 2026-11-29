@@ -5,8 +5,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { makeWorld } from "./constance-testkit.mjs";
 
-const { CLI, root, bin, repo, env, run, status, until } = makeWorld("constance-inflight-");
+const { CLI, root, bin, repo, tabs, env, run, status, until } = makeWorld("constance-inflight-");
 env.CONSTANCE_WAIT_TICK_MS = "200";
+// The first-run gate (constance-firstrun.mjs mayLaunchReal) refuses the first
+// real delegate on an empty job store until settings.json says
+// constanceFirstRunDone. The testkit wrote { constancePractice: false }; keep
+// every existing key and add the flag.
+const settingsFile = path.join(tabs, "settings.json");
+fs.writeFileSync(settingsFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(settingsFile, "utf8")), constanceFirstRunDone: true }));
 const steps = () => { try { return fs.readFileSync(path.join(root, "steps.txt"), "utf8").trim().split("\n"); } catch { return []; } };
 
 // Fake Constance: item 1 first; item 2 only once item 1 is ticked; otherwise nothing to hand out.
