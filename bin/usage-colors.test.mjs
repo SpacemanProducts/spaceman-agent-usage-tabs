@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const src = fs.readFileSync(path.join(here, "..", "usage-colors.js"), "utf8").replace(/^\.pragma library\s*$/m, "");
 const ctx = {}; vm.createContext(ctx); vm.runInContext(src, ctx);
-const { parseColor, composite, isLight, luminance, contrast, toHex, ensure, palette, forLevel, levelOf, usageHue, gradient } = ctx;
+const { parseColor, composite, isLight, luminance, contrast, toHex, ensure, palette, forLevel, levelOf, usageHue, gradient, gradientStops, oklchAt } = ctx;
+const uctxOklch = ctx.rgbToOklch;
 
 const J = (v) => JSON.parse(JSON.stringify(v));
 // ---- parsing / math
@@ -87,7 +88,8 @@ assert.deepEqual(J(palette("#000000")), { light: false, low: "#4caf50", mid: "#f
   assert.deepEqual(J([...new Set([levelOf(0), levelOf(0.7), levelOf(1)])]), ["low", "mid", "high"]);
 }
 
-// ---- the smooth gradient: green (120) at 0% to red (0) at 100%
+// ---- the smooth gradient: OKLCH, vivid green (hue 145) at 0% through yellow
+// (100 at 45%) and orange (60 at 70%) to vivid red (28) at 100%
 const hueOf = (hex) => {
   const { r, g, b } = parseColor(hex);
   const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
@@ -98,18 +100,25 @@ const hueOf = (hex) => {
 {
   const dark = palette("#101315");
   // The named stops, as shown on a dark theme: exact color at each of 0, 15,
-  // 30, 45, 60, 75, 90 and 100%.
-  const want = { 0: [120, "#7af07a"], 15: [102, "#9df07a"], 30: [84, "#c1f07a"], 45: [66, "#e4f07a"],
-    60: [48, "#f0d97a"], 75: [30, "#f0b57a"], 90: [12, "#f0927a"], 100: [0, "#f07a7a"] };
+  // 30, 45, 60, 75, 90 and 100%, and the OKLCH hue each one asks for.
+  const want = { 0: [145, "#61dc6b"], 15: [130, "#9dda53"], 30: [115, "#c8d647"], 45: [100, "#e8d34f"],
+    60: [76, "#ffb011"], 75: [54.667, "#ff9646"], 90: [38.667, "#ff8258"], 100: [28, "#ff7264"] };
   for (const [pct, [hue, hex]] of Object.entries(want)) {
     const c = forLevel(pct / 100, dark);
-    assert.ok(Math.abs(usageHue(pct / 100) - hue) < 1e-9, `${pct}% asks for hue ${hue}`);
-    assert.ok(Math.abs(hueOf(c) - hue) < 1, `${pct}%: ${c} has hue ${hueOf(c).toFixed(1)}, wanted ${hue}`);
+    assert.ok(Math.abs(usageHue(pct / 100) - hue) < 1e-3, `${pct}% asks for hue ${hue}`);
+    const o = uctxOklch(c);
+    assert.ok(Math.abs(o.h - hue) < 1, `${pct}%: ${c} has OKLCH hue ${o.h.toFixed(1)}, wanted ${hue}`);
+    assert.ok(o.C >= 0.13, `${pct}%: ${c} keeps chroma (${o.C.toFixed(3)}), no muddy or pastel middle`);
     if (hex) assert.equal(c, hex, `${pct}% color`);
   }
   assert.equal(new Set(Object.keys(want).map((p) => forLevel(p / 100, dark))).size, 8, "all eight stops differ");
-  assert.equal(usageHue(-1), 120); assert.equal(usageHue(7), 0); assert.equal(usageHue(NaN), 120, "junk clamps");
+  assert.equal(usageHue(-1), 145); assert.equal(usageHue(7), 28); assert.equal(usageHue(NaN), 145, "junk clamps");
   assert.equal(forLevel(0.5, dark), gradient(0.5, dark), "forLevel is the gradient");
+  // round trip and the stop list helper
+  const back = uctxOklch("#61dc6b"); assert.ok(Math.abs(back.L - 0.80) < 0.01, "rgbToOklch reads L");
+  const stops = gradientStops(); assert.equal(JSON.stringify(stops.map((s) => s.p)), "[0,0.45,0.7,1]", "four stops");
+  stops[0].h = 0; assert.equal(gradientStops()[0].h, 145, "gradientStops returns a copy");
+  assert.equal(oklchAt(0, true).L, 0.80, "dark surfaces get the bright set"); assert.equal(oklchAt(0, false).L, 0.48, "light ones the deep set");
 }
 // ---- hue never goes back up, and every whole percentage has its own color
 for (const bg of ["#101315", "#ffffff"]) {

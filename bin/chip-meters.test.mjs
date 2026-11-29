@@ -64,8 +64,8 @@ const uctx = {}; vm.createContext(uctx); vm.runInContext(ucsrc, uctx);
 const { palette, forLevel } = uctx;
 const darkPal = palette("#101315");   // a dark surface keeps the bright set
 const colorOf = (p) => forLevel(p, darkPal);
-assert.equal(colorOf(0), "#7af07a", "0% is the green end");
-assert.equal(colorOf(1), "#f07a7a", "100% is the red end: a used-up robot is never green");
+assert.equal(colorOf(0), "#61dc6b", "0% is the green end");
+assert.equal(colorOf(1), "#ff7264", "100% is the red end: a used-up robot is never green");
 assert.notEqual(colorOf(0.6), colorOf(0.61), "the bar color moves smoothly with the reading");
 assert.equal(uctx.levelOf(0.6), "mid", "60% boundary is still the middle band");
 assert.equal(uctx.levelOf(0.85), "mid", "85% stays in the middle band");

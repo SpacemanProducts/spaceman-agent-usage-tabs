@@ -173,26 +173,123 @@ function levelOf(p) {
   return p > 0.85 ? "high" : (p >= 0.6 ? "mid" : "low");
 }
 
-// The displayed meter color: one smooth HSL gradient, hue 120 (green) at 0%
-// down to hue 0 (red) at 100%. Saturation and lightness are fixed per surface,
-// so every percentage has its own color. The dark pair is bright enough that
-// every hue reads on the dark themes; the light pair is deep enough for yellow
-// to read on white.
-var GRADIENT_DARK = { s: 0.80, l: 0.71 };
-var GRADIENT_LIGHT = { s: 0.90, l: 0.22 };
+// The displayed meter color: one smooth OKLCH gradient, vivid green at 0%
+// through yellow (~45%) and orange (~70%) to vivid red at 100%. L, chroma and
+// hue are interpolated between stops (hue takes the shortest path, which here
+// is always decreasing: green ~145 -> yellow ~100 -> orange ~60 -> red ~28),
+// so every percentage has its own color and the ramp stays saturated — no
+// muddy or pastel middle. Each stop carries two lightnesses: Ld for dark
+// surfaces (brighter) and Ll for light ones (deeper). Chroma stays >= 0.13
+// before gamut clipping. ensure() still steps in on unusual backgrounds.
+var GRADIENT_STOPS = [
+  { p: 0.00, h: 145, C: 0.19, Ld: 0.80, Ll: 0.48 },
+  { p: 0.45, h: 100, C: 0.15, Ld: 0.86, Ll: 0.51 },
+  { p: 0.70, h: 60,  C: 0.18, Ld: 0.78, Ll: 0.50 },
+  { p: 1.00, h: 28,  C: 0.20, Ld: 0.72, Ll: 0.46 },
+];
 
-function usageHue(p) {
-  var x = Number(p);
-  if (!isFinite(x)) x = 0;
-  return 120 * (1 - Math.min(1, Math.max(0, x)));
+function gradientStops() {
+  return GRADIENT_STOPS.map((s) => ({ p: s.p, h: s.h, C: s.C, Ld: s.Ld, Ll: s.Ll }));
 }
 
-// `pal` is a palette() result: its bg decides the pair, and ensure() only steps
-// in on an unusual background where the fixed pair would not read.
+// ---- OKLCH <-> sRGB (Björn Ottosson's OKLab matrices) ----
+
+function oklabToLinearSrgb(o) {
+  var l_ = o.L + 0.3963377774 * o.a + 0.2158037573 * o.b;
+  var m_ = o.L - 0.1055613458 * o.a - 0.0638541728 * o.b;
+  var s_ = o.L - 0.0894841775 * o.a - 1.2914855480 * o.b;
+  var l = l_ * l_ * l_, m = m_ * m_ * m_, s = s_ * s_ * s_;
+  return {
+    r: 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    g: -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    b: -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  };
+}
+
+function linearSrgbToOklab(c) {
+  var l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+  var m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+  var s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+  var l_ = Math.cbrt(l), m_ = Math.cbrt(m), s_ = Math.cbrt(s);
+  return {
+    L: 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+    a: 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+    b: 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+  };
+}
+
+function rgbToOklch(c) {
+  var p = typeof c === "string" ? parseColor(c) : c;
+  if (!p) return null;
+  var o = linearSrgbToOklab({ r: lin(p.r), g: lin(p.g), b: lin(p.b) });
+  return { L: o.L, C: Math.hypot(o.a, o.b), h: (Math.atan2(o.b, o.a) * 180 / Math.PI + 360) % 360 };
+}
+
+// gamma-encoded sRGB, possibly outside 0..1 (out of gamut)
+function oklchToSrgbRaw(o) {
+  var hr = o.h * Math.PI / 180;
+  var lin = oklabToLinearSrgb({ L: o.L, a: o.C * Math.cos(hr), b: o.C * Math.sin(hr) });
+  var gam = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(Math.max(v, 0), 1 / 2.4) - 0.055);
+  return { r: gam(lin.r), g: gam(lin.g), b: gam(lin.b), a: 1 };
+}
+
+function inSrgbGamut(c) {
+  var e = 1e-4;
+  return c.r >= -e && c.r <= 1 + e && c.g >= -e && c.g <= 1 + e && c.b >= -e && c.b <= 1 + e;
+}
+
+// OKLCH -> in-gamut sRGB by binary-searching the highest chroma that fits;
+// hue and lightness are preserved, gray (C = 0) is always reachable.
+function oklchToRgb(o) {
+  var lo = 0, hi = Math.max(0, o.C), rgb = null;
+  for (var i = 0; i < 32; i++) {
+    var mid = (lo + hi) / 2;
+    var cand = oklchToSrgbRaw({ L: o.L, C: mid, h: o.h });
+    if (inSrgbGamut(cand)) { rgb = cand; lo = mid; } else hi = mid;
+  }
+  if (!rgb) rgb = oklchToSrgbRaw({ L: o.L, C: 0, h: o.h });
+  return {
+    r: Math.min(1, Math.max(0, rgb.r)),
+    g: Math.min(1, Math.max(0, rgb.g)),
+    b: Math.min(1, Math.max(0, rgb.b)),
+    a: 1,
+  };
+}
+
+// Hue lerp along the shortest arc (all stops decrease, so this is a plain
+// decreasing ramp in practice).
+function lerpHue(a, b, t) {
+  var d = ((b - a + 540) % 360) - 180;
+  return ((a + d * t) % 360 + 360) % 360;
+}
+
+// The OKLCH color at percentage p (0..1). `dark` picks the brighter or deeper
+// lightness set; hue and chroma are surface-independent.
+function oklchAt(p, dark) {
+  var x = Number(p);
+  if (!isFinite(x)) x = 0;
+  x = Math.min(1, Math.max(0, x));
+  var stops = GRADIENT_STOPS;
+  var i = 0;
+  while (i < stops.length - 2 && x > stops[i + 1].p) i++;
+  var a = stops[i], b = stops[i + 1], t = (x - a.p) / (b.p - a.p);
+  return {
+    L: (dark ? a.Ld : a.Ll) * (1 - t) + (dark ? b.Ld : b.Ll) * t,
+    C: a.C * (1 - t) + b.C * t,
+    h: lerpHue(a.h, b.h, t),
+  };
+}
+
+// The requested hue at p — kept for callers/tests that read the ramp's hue.
+function usageHue(p) {
+  return oklchAt(p, false).h;
+}
+
+// `pal` is a palette() result: its light flag picks the lightness set, and
+// ensure() only steps in on an unusual background where the ramp would not read.
 function gradient(p, pal) {
   var light = !!(pal && pal.light);
-  var g = light ? GRADIENT_LIGHT : GRADIENT_DARK;
-  var color = toHex(hslToRgb({ h: usageHue(p) / 360, s: g.s, l: g.l }));
+  var color = toHex(oklchToRgb(oklchAt(p, !light)));
   return pal && pal.bg ? ensure(color, pal.bg) : color;
 }
 
