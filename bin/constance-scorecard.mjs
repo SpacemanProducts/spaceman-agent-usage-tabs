@@ -9,9 +9,6 @@ import { took } from "./constance-board.mjs";
 const MAX_RECENT = 20;
 const MAX_SEEN = 500;
 const EMPTY_AGENT = () => ({ jobs: 0, accepted: 0, sentBack: 0, tokensSum: 0, tokensN: 0, msSum: 0, msN: 0, recent: [] });
-// Workers that get a row before their first reviewed job, so they can be
-// compared with the rest (jobs 0, accepted 0, etc.).
-const ALWAYS_ROWED = ["freebuff", "kilo"];
 
 export function scorecardFile(dir) {
   return path.join(dir, "scorecard.json");
@@ -73,16 +70,8 @@ export function recordReview(dir, job, verdict, now = Date.now()) {
   return card;
 }
 
-export function scoreRows(card, name = (id) => id) {
+export function scoreRows(card, name = (id) => id, idle = []) {
   const entries = Object.entries((card && card.agents) || {});
-  // A card that has recorded reviews also lists the newest workers with a
-  // zeroed record; a card with nothing reviewed at all stays empty so callers
-  // still print "No reviewed jobs yet".
-  const seen = card && Array.isArray(card.seen) ? card.seen : [];
-  if (seen.length) {
-    const have = new Set(entries.map(([id]) => id));
-    for (const id of ALWAYS_ROWED) if (!have.has(id)) entries.push([id, EMPTY_AGENT()]);
-  }
   const rows = entries.map(([agent, a]) => {
     const decided = a.accepted + a.sentBack;
     return {
@@ -94,9 +83,29 @@ export function scoreRows(card, name = (id) => id) {
       acceptRate: decided ? a.accepted / decided : null,
       avgTokens: a.tokensN ? Math.round(a.tokensSum / a.tokensN) : null,
       avgMs: a.msN ? Math.round(a.msSum / a.msN) : null,
+      idle: null,
     };
   });
-  return rows.sort((x, y) => y.jobs - x.jobs || (x.agent < y.agent ? -1 : x.agent > y.agent ? 1 : 0));
+  rows.sort((x, y) => y.jobs - x.jobs || (x.agent < y.agent ? -1 : x.agent > y.agent ? 1 : 0));
+  // Idle workers (judge() refusals and the like) get a zeroed row after the
+  // real ones, carrying the reason they sat out.
+  const have = new Set(rows.map((r) => r.agent));
+  for (const it of Array.isArray(idle) ? idle : []) {
+    if (!it || it.agent == null || have.has(it.agent)) continue;
+    have.add(it.agent);
+    rows.push({
+      agent: it.agent,
+      name: name(it.agent),
+      jobs: 0,
+      accepted: 0,
+      sentBack: 0,
+      acceptRate: null,
+      avgTokens: null,
+      avgMs: null,
+      idle: String(it.reason ?? ""),
+    });
+  }
+  return rows;
 }
 
 // How big a job to hand this agent. Slow agents get one fewer file slot.

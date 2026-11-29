@@ -331,7 +331,7 @@ for (const [label, buf] of [
     seen: ["g:1"],
   }), "utf8");
   const rows = scoreRows(readScorecard(d));
-  assert.equal(rows.length, 3, "weird agent plus the two seeded zero rows");
+  assert.equal(rows.length, 1, "only the weird agent: no seeded rows");
   const weird = rows.find((r) => r.agent === "weird");
   assert.ok(Number.isNaN(weird.acceptRate), "string counters -> NaN rate, no throw");
 }
@@ -412,7 +412,7 @@ assert.doesNotThrow(() => rankAgents(["a", "b", "c", "d"], { agents: { a: null, 
 assert.deepEqual(rankAgents(["a"], { agents: { a: null } }), ["a"], "null entry -> default rate");
 // scoreRows: a hand-built card whose `seen` is not an array seeds no rows.
 assert.deepEqual(scoreRows({ agents: { devin: { jobs: 1, accepted: 1, sentBack: 0, tokensSum: 0, tokensN: 0, msSum: 0, msN: 0, recent: [] } }, seen: "not-array" }).map((r) => r.agent),
-  ["devin"], "non-array seen -> no ALWAYS_ROWED seed");
+  ["devin"], "non-array seen -> only real rows");
 // scoreRows calls the name mapper once per row with the agent id.
 {
   const seenIds = [];
