@@ -5,6 +5,7 @@ import qs.Ui
 import "panel/widgets"
 import "panel/constance"
 import "constance-last-goal.js" as LastGoal
+import "usage-colors.js" as UsageColors
 
 // Constance view, first half (split from Panel.qml's constanceView): the tiles Row,
 // the instance box, the Brain/Milk/goal box, and the run/report tiles. `root` is the
@@ -263,11 +264,15 @@ Column {
           height: Style.space(6)
           radius: height / 2
           color: root.track
-          Rectangle {
-            width: parent.width * root.constanceMilk / 100
-            height: parent.height
-            radius: height / 2
-            color: Color.accent
+          // The rail is the usage ramp reversed: red at the left (max lead),
+          // green at the right (max delegation).
+          gradient: Gradient {
+            GradientStop { position: 0.0; color: UsageColors.gradient(1 - 0.0, root.panelUsage) }
+            GradientStop { position: 0.2; color: UsageColors.gradient(1 - 0.2, root.panelUsage) }
+            GradientStop { position: 0.4; color: UsageColors.gradient(1 - 0.4, root.panelUsage) }
+            GradientStop { position: 0.6; color: UsageColors.gradient(1 - 0.6, root.panelUsage) }
+            GradientStop { position: 0.8; color: UsageColors.gradient(1 - 0.8, root.panelUsage) }
+            GradientStop { position: 1.0; color: UsageColors.gradient(1 - 1.0, root.panelUsage) }
           }
         }
         Rectangle {
