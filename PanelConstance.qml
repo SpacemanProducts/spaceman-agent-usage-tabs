@@ -304,6 +304,13 @@ Column {
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
       }
+      // Lead Chef: which of the brain's live models she runs on (Auto or a pick),
+      // and the one-time "Keep it" confirm for a brain she chose on her own.
+      PanelLeadChefPicker {
+        width: parent.width
+        height: implicitHeight
+        root: panelRoot
+      }
     }
 
     // Milk Opus: how much of the work she keeps for herself on the paid plan versus
