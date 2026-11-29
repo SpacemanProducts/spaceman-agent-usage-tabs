@@ -5,12 +5,14 @@
 // what to do with the answer; nothing here ever turns a level on by itself.
 //
 //   strict    (default) exactly today's sandbox: project + the agent's own
-//             config/login folders writable, everything else read-only, no
-//             network, no bus.
-//   extended  the same sandbox plus named extra READ-ONLY paths (extraRead)
-//             and/or network. Never a write path, never the home folder or "/".
-//             With network on, the sandbox can no longer promise "no push" or
-//             "no spend" — describe() says so.
+//             config/login folders writable, everything else read-only,
+//             network on (each agent reaches its own API), no D-Bus,
+//             ssh-agent or display.
+//   extended  the same sandbox plus named extra READ-ONLY paths (extraRead).
+//             Never a write path, never the home folder or "/". The network
+//             field is kept for a future no-network Strict and changes
+//             nothing today. With network on, the sandbox can no longer
+//             promise "no push" or "no spend" — describe() says so.
 //   host      no sandbox at all. Only for ONE agent and ONE project folder,
 //             must carry an expiresAt no more than MAX_HOST_MS (24 h) after
 //             setAt, shows a red banner, and every use gets logged by the
