@@ -14,6 +14,7 @@ import { pace } from "./constance-pace.mjs";
 import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
 import { defaultBrain, leadModel } from "./constance-leadpick.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
+import { planIsLarge } from "./constance-planroute.mjs";
 import { bwrapWorks, sandboxProblem } from "./constance-sandbox.mjs";
 import { OPUS } from "./constance-takeover.mjs";
 import { openStore, doneFile, stateDir } from "./constance-jobs.mjs";
@@ -195,10 +196,15 @@ export const judged = (d) => {
       devinPick = pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
   } catch { devinPick = undefined; }
   const list = judgeAll(d, now, { sandbox: boxProblem, devinPick });
-  // While a non-Claude agent is her brain it never doubles as a worker.
+  // While a non-Claude agent is her brain it doubles as a worker only when its detected plan is large
+  // (planIsLarge, catalog/plan data only) and none of its limits is at 60% or more (a reserve for the lead).
   const brainId = brainNow().id;
   if (brainId !== "claude")
-    for (const a of list) if (a.id === brainId) { a.available = false; a.reason = "it is her brain right now"; }
+    for (const a of list) if (a.id === brainId) {
+      const why = brainWorkerReason(agentOf(d, brainId));
+      if (why) { a.available = false; a.reason = why; }
+      else if (a.available) a.reason = `Lead Chef agent: its ${planName(agentOf(d, brainId).plan)} plan has room for workers too (a reserve is kept for the lead)`;
+    }
   return list;
 };
 
@@ -282,4 +288,18 @@ export function sparePlan(dir, d = freshData()) {
   const available = judged(d).filter((a) => a.available).map((a) => a.id);
   return planSpare({ agents: (d.agents || []).map((a) => ({ id: a.id, limits: limitsOf(a) })), available,
     backlog: dir ? openBacklog(dir) : [], settings: readSettings() });
+}
+
+// Why the brain's agent can't also be a worker right now, or null when it can (large plan, reserve kept).
+const planName = (p) => String(p?.name || p?.label || p?.id || "large");
+export function brainWorkerReason(entry) {
+  const plan = entry && typeof entry.plan === "object" && entry.plan && !Array.isArray(entry.plan) ? entry.plan : null;
+  if (!plan) return "it is her brain right now (plan unknown)";
+  if (!planIsLarge(plan)) return "it is her brain right now (its plan is not large enough to share)";
+  for (const l of Array.isArray(entry.limits) ? entry.limits : []) {
+    const p = Number(l?.percent); if (l?.percent == null || !Number.isFinite(p)) continue;
+    const pct = p <= 1 ? p * 100 : p;
+    if (pct >= 60) return `it is her brain right now (keeping room for the lead: ${l.title || "a limit"} at ${Math.round(pct)}%)`;
+  }
+  return null;
 }

@@ -142,7 +142,7 @@ assert.ok(await until(() => { writeData(); const g = status().goal; return g && 
   const agy = st.agents.find((a) => a.id === "antigravity");
   assert.ok(agy, "antigravity is still listed as an agent");
   assert.equal(agy.available, false, "and never available as a worker while it is her brain");
-  assert.equal(agy.reason, "it is her brain right now");
+  assert.match(agy.reason, /^it is her brain right now/);
 }
 notePids();
 
