@@ -78,13 +78,13 @@ for (const folder of ["/var/tmp/constance-worktrees", "/var/tmp/constance-worktr
   assert.equal(folderEntryVisible(entry), false, "folderEntryVisible hides " + folder);
 }
 assert.equal(isConstanceWorktree("/var/tmp/constance-worktreesx"), false, "a sibling folder is not a worktree");
-assert.equal(isConstanceWorktree("/home/spaceman/constance-work"), false, "the main checkout is not a worktree");
+assert.equal(isConstanceWorktree("/home/user/constance-work"), false, "the main checkout is not a worktree");
 
 // restored:true makes a default-hidden entry visible again.
-const plain = { folder: "/home/spaceman/some-project", activity: 1000 };
+const plain = { folder: "/home/user/some-project", activity: 1000 };
 assert.equal(folderDefaultHidden(plain), true, "an unmarked folder is default-hidden");
 assert.equal(folderEntryVisible(plain), false, "an unmarked folder is not visible");
-const restored = { folder: "/home/spaceman/some-project", restored: true, activity: 1000 };
+const restored = { folder: "/home/user/some-project", restored: true, activity: 1000 };
 assert.equal(folderDefaultHidden(restored), false, "restored clears the default-hidden rule");
 assert.equal(folderEntryVisible(restored), true, "restored:true becomes visible even when default-hidden");
 const restoredSystem = { folder: "/var/lib/system-thing", system: true, restored: true, activity: 1000 };
@@ -92,18 +92,18 @@ assert.equal(folderEntryVisible(restoredSystem), true, "restored:true also un-hi
 
 // hiddenAt null or "" does not count as manually hidden.
 for (const hiddenAt of [null, "", "   ", undefined]) {
-  const entry = { folder: "/home/spaceman/p", project: true, activity: 500, hiddenAt: hiddenAt };
+  const entry = { folder: "/home/user/p", project: true, activity: 500, hiddenAt: hiddenAt };
   assert.equal(folderManualHidden(entry), false, "hiddenAt " + JSON.stringify(hiddenAt) + " is not a hide time");
   assert.equal(folderEntryVisible(entry), true, "entry with hiddenAt " + JSON.stringify(hiddenAt) + " stays visible");
 }
 
 // hiddenAt >= activity hides the entry; a newer activity shows it again.
-const hidden = { folder: "/home/spaceman/p", project: true, activity: 500, hiddenAt: 500 };
+const hidden = { folder: "/home/user/p", project: true, activity: 500, hiddenAt: 500 };
 assert.equal(folderManualHidden(hidden), true, "hiddenAt equal to activity hides");
 assert.equal(folderEntryVisible(hidden), false, "hiddenAt >= activity hides the entry");
-const hiddenOlder = { folder: "/home/spaceman/p", project: true, activity: 400, hiddenAt: 500 };
+const hiddenOlder = { folder: "/home/user/p", project: true, activity: 400, hiddenAt: 500 };
 assert.equal(folderEntryVisible(hiddenOlder), false, "hiddenAt newer than activity hides");
-const shownAgain = { folder: "/home/spaceman/p", project: true, activity: 600, hiddenAt: 500 };
+const shownAgain = { folder: "/home/user/p", project: true, activity: 600, hiddenAt: 500 };
 assert.equal(folderManualHidden(shownAgain), false, "activity newer than hiddenAt is not hidden");
 assert.equal(folderEntryVisible(shownAgain), true, "a newer activity shows the entry again");
 // A string hiddenAt still counts (the QML accepts numeric strings).
@@ -118,4 +118,5 @@ assert.match(folderPicker, /Text\s*\{[^}]*?text:\s*root\.folderActionError/s,
 const settings = read("PanelSettings.qml");
 assert.match(settings, /root\.settingsWriteError/, "PanelSettings.qml shows root.settingsWriteError");
 
+fs.rmSync(home, { recursive: true, force: true });
 console.log("panel-pickers-logic: tests passed");
