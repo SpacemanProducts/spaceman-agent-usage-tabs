@@ -30,7 +30,7 @@ import { reportFor } from "./constance-prodreport.mjs";
 import { addInstance } from "./constance-addinstance.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
-import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings } from "./constance-ctx.mjs";
+import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings, STATE, writeAtomic } from "./constance-ctx.mjs";
 
 // reviews.json / remote-status.txt live in her state dir; both were one-line
 // helpers in constance.mjs next to the commands that used them.
@@ -229,6 +229,15 @@ function addInstanceCmd() {
   }
 }
 
+// `plan-recheck`: drops the empty marker collect.mjs watches (its PLAN_RECHECK
+// is <OUT_DIR>/plan-recheck, and STATE here is that same agent-usage-tabs dir).
+// The next collector run re-reads every plan; nothing runs the collector here.
+function planRecheckCmd() {
+  const file = path.join(STATE, "plan-recheck");
+  writeAtomic(file, "");
+  out("Plan re-check requested: the next collector run re-reads every plan.");
+}
+
 function needsOwnerCmd() {
   const text = process.argv.slice(3).join(" ").trim();
   if (!text) fail("Usage: needs-owner TEXT");
@@ -244,7 +253,7 @@ function routeCmd() {
   out(routeModel(step, { milk: readMilk(readSettings()) }));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|stop|recover";
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -287,6 +296,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "job") jobCmd();
   else if (cmd === "report") reportCmd();
   else if (cmd === "add-instance") addInstanceCmd();
+  else if (cmd === "plan-recheck") planRecheckCmd();
   else if (cmd === "needs-owner") needsOwnerCmd();
   else if (cmd === "route") routeCmd();
   else if (cmd === "handoff") h("handoff")();
