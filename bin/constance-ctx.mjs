@@ -11,6 +11,8 @@ import { judgeAll, LAUNCH } from "./constance-agents.mjs";
 import { copyLimit } from "./constance-ramp.mjs";
 import { pace } from "./constance-pace.mjs";
 import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
+import { defaultBrain, leadModel } from "./constance-leadpick.mjs";
+import { loadCatalog } from "./model-catalog.mjs";
 import { bwrapWorks, sandboxProblem } from "./constance-sandbox.mjs";
 import { OPUS } from "./constance-takeover.mjs";
 import { openStore, doneFile, stateDir } from "./constance-jobs.mjs";
@@ -91,14 +93,59 @@ export function freshData() {
   return d;
 }
 // Her planning brain (constance-brain.mjs): Claude Code by default, or another
-// agent's CLI when the owner picked it and it passed its opt-ins. brainOf()/paceNow()
-// hand pace() the brain's own limits — for agy that's only the quota pool her chosen model
-// burns, renamed to plain Session/Weekly so the pacing windows line up with Claude's.
-export const brainNow = () => pickBrain(readSettings());
+// agent's CLI when the owner picked it and it passed its opt-ins. With no owner pick the
+// smart lead pick (constance-leadpick.defaultBrain) chooses from what data.json detected —
+// but the winner still goes through pickBrain, so every opt-in (keyring/unsandboxed) applies
+// and a refused pick falls back to Claude exactly like an unset setting does. brainOf()/
+// paceNow() hand pace() the brain's own limits — for agy that's only the quota pool her
+// chosen model burns, renamed to plain Session/Weekly so the pacing windows line up with
+// Claude's.
+const LEAD_AGENTS = ["claude", "codex", "grok", "antigravity", "copilot"];
+export const brainNow = () => {
+  const settings = readSettings();
+  if (settings.constanceBrain) return { ...pickBrain(settings), needsConfirm: false, leadWhy: "" };
+  const d = readData(), catalog = loadCatalog();
+  const detected = LEAD_AGENTS.map((id) => {
+    const a = agentOf(d, id);
+    const planId = a?.planDetect?.plan;
+    const entry = planId
+      ? (catalog.agents?.[id]?.plans || []).find((p) => p && (p.id === planId || p.name === planId))
+      : null;
+    return {
+      agent: id,
+      signedIn: !!a && a.signedIn !== false && a.installed !== false,
+      plan: planId ? { id: planId, priceUsdMonth: Number.isFinite(entry?.priceUsdMonth) ? entry.priceUsdMonth : 0 } : null,
+    };
+  });
+  const pick = defaultBrain(settings, detected);
+  return { ...pickBrain({ ...settings, constanceBrain: pick.brain }), needsConfirm: pick.needsConfirm, leadWhy: pick.why };
+};
 export const agentOf = (d, id) => (d.agents || []).find((a) => a.id === id);
 export const capId = (id) => String(id || "").replace(/^./, (c) => c.toUpperCase());
-// Any non-Claude brain burns its own agent's top model; Claude keeps her goal model.
-export const brainTop = (d, b) => (b.id === "claude" ? null : topModel(agentOf(d, b.id), readSettings()));
+// Any non-Claude brain burns its own agent's top model; Claude keeps her goal model. The
+// lead pick (constance-leadpick.leadModel) chooses it from the catalog's lead preferences,
+// skipping a preference whose quota pool is >=80% used; with no live pick it falls back to
+// topModel exactly as before.
+export const brainTop = (d, b) => {
+  if (b.id === "claude") return null;
+  const a = agentOf(d, b.id);
+  const lead = leadModel(b.id, a?.models || [], readSettings(), {
+    catalog: loadCatalog(),
+    pools: (a?.limits || []).map((l) => ({ title: l?.title, percent: l?.percent })),
+  });
+  return lead.id != null ? lead : topModel(a, readSettings());
+};
+// What statusview needs for the smart lead pick: whether the automatic brain choice still
+// waits on the owner's confirmation, why it was picked, and the model/options leadModel chose.
+export function leadInfo(d) {
+  const b = brainNow(), top = brainTop(d, b);
+  return {
+    needsConfirm: b.needsConfirm === true,
+    leadWhy: b.leadWhy || "",
+    model: { id: top?.id ?? null, name: top?.name ?? null, why: top?.why || "" },
+    options: Array.isArray(top?.options) ? top.options : [],
+  };
+}
 export const brainName = (d, b) => (b && b.id !== "claude" ? (agentOf(d, b.id)?.name || capId(b.id)) : "Claude");
 export const brainCli = (id) => (BRAINS[id]?.cli || "claude");
 // The model one brain run spawns with: a non-Claude brain's picked model id, else her Claude model.
