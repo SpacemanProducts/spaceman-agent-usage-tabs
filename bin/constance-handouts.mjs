@@ -32,7 +32,9 @@ import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
 import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
-import { store, ENV, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
+import { store, ENV, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop } from "./constance-ctx.mjs";
+import { routeJob } from "./constance-planroute.mjs";
+import { loadCatalog } from "./model-catalog.mjs";
 
 export { isProtectedPath, cleanupRejected };
 
@@ -288,7 +290,7 @@ export function copyRoom(s, agent, machine) {
 // ramp up: when the machine has no room yet (constance-ramp.mjs), the job is
 // held — its files and number stay reserved — and releaseHeld() starts it later.
 // Throws with a human reason on any refusal; returns { job, who, verdict, practice, held }.
-export function handOut({ agent, task, files = [], preferCopy = 0, items = [], title = "", againOf = null }) {
+export function handOut({ agent, task, files = [], preferCopy = 0, items = [], title = "", againOf = null, routing = null }) {
   const g = store.read().goal;
   if (!g || g.status !== "running") throw new Error("No goal is running (stopped or paused), so nothing is handed out.");
   if (!agent || !task) throw new Error("delegate needs --agent ID and --task TEXT");
@@ -359,6 +361,9 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
       : handoffPrompt(j, promptExtra);
     const body = built.split(doneFile(asCopy ? wt : dir, id)).join(doneFile("/tmp", id));
     j.prompt = brief ? `Repo brief:\n${brief}\n\n${body}` : body;
+    // Plan-aware routing advice (delegate() only): why the job went where it
+    // did. Advice, never a decision — it rides on the job for the panel.
+    if (routing) { if (routing.route) j.route = routing.route; j.routeWhy = routing.why; }
     s.jobs.push(j);
     return j;
   });
@@ -571,8 +576,38 @@ export function releaseHeld() {
 export function delegate() {
   const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
   const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
+  // Plan-aware routing advice (constance-planroute.routeJob): recorded on the
+  // job so the panel can show why it went where it did. It is advice only —
+  // it never changes who gets the job — and a routing error must never block
+  // a handoff, so the whole block is inside try/catch.
+  let routing = null;
+  try {
+    const d = readData(), brain = brainNow(), leadAgent = agentOf(d, brain.id);
+    const leadPlan = leadAgent && leadAgent.plan && typeof leadAgent.plan === "object" && !Array.isArray(leadAgent.plan) ? leadAgent.plan : null;
+    const pools = (Array.isArray(leadAgent?.limits) ? leadAgent.limits : []).flatMap((l) => {
+      const p = Number(l?.percent);
+      if (!Number.isFinite(p)) return [];
+      const e = { agent: brain.id, pool: typeof l.title === "string" && l.title.trim() ? l.title.trim() : "unknown", used: p > 1 ? p / 100 : p, resetsAt: l.resetsAt ?? null };
+      if (typeof l.window === "string" && l.window.trim()) e.window = l.window.trim();
+      return [e];
+    });
+    const pick = routeJob({ kind: "routine", files }, {
+      lead: { agent: brain.id, model: brainTop(d, brain)?.name || null, plan: leadPlan },
+      pools,
+      catalog: loadCatalog(),
+      freeAgents: [{ agent, free: true, slotsFree: 1 }],
+      live: {},
+    }, Date.now());
+    const suggested = typeof pick?.agent === "string" && pick.agent ? pick.agent : null;
+    routing = {
+      route: { agent: suggested, model: pick?.model ?? null, pool: pick?.pool ?? null, why: pick?.why || "" },
+      why: `Went to ${agent}: ${pick?.why || ""}` + (suggested && suggested !== agent ? `; the lead picked ${agent} by hand` : ""),
+    };
+  } catch (e) {
+    routing = { route: null, why: `unknown: ${e.message}` };
+  }
   let r;
-  try { r = handOut({ agent, task, files, items, title, againOf }); }
+  try { r = handOut({ agent, task, files, items, title, againOf, routing }); }
   catch (e) { fail(e.message); }
   const { job, who, verdict } = r;
   // The scorecard sizes tasks: advice, printed when the job is bigger than this agent's record suggests.
