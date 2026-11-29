@@ -8,6 +8,8 @@
 // command name), so this file never imports constance.mjs (that would be an
 // import cycle and would run main()).
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { reviewText, preferOrder, KILO_NOTE } from "./constance-agents.mjs";
 import { checklist, parseItemArg } from "./constance-checklist.mjs";
 import { addTask, removeTask, queueView } from "./constance-queue.mjs";
@@ -253,7 +255,7 @@ function routeCmd() {
   out(routeModel(step, { milk: readMilk(readSettings()) }));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|stop|recover";
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -304,5 +306,15 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "split") splitCmd();
   else if (cmd === "spec") specCmd();
   else if (cmd === "recover") h("recover")();
+  else if (cmd === "levels") levelsCmd();
   else fail(USAGE);
+}
+
+// `C levels show|set ...`: the sandbox levels CLI (bin/constance-levels-cli.mjs)
+// under the same front door as every other command. It only passes the args
+// through; nothing is turned on unless the owner runs `set` themselves.
+export function levelsCmd(args = process.argv.slice(3)) {
+  const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "constance-levels-cli.mjs");
+  const r = spawnSync(process.execPath, [cli, ...args], { stdio: "inherit" });
+  process.exitCode = r.status ?? 1;
 }
