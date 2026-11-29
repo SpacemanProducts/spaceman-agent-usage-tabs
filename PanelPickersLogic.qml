@@ -38,6 +38,7 @@ Item {
   property var folderRestored: []
   property var hiddenFolderTimes: ({})
   property bool folderPreferencesReady: false
+  property string folderActionError: ""
   readonly property bool folderPreferenceBusy: folderPreferenceAction.running
   property bool showHiddenFolders: false
   property var folderPickerEntries: []
@@ -64,7 +65,14 @@ Item {
     return entry ? !!entry.pinned : folderPins.indexOf(folder) >= 0
   }
   function folderManualHidden(entry) {
-    return !!entry && isFinite(Number(entry.hiddenAt)) && Number(entry.activity || 0) <= Number(entry.hiddenAt)
+    if (!entry) return false
+    var hidden = entry.hiddenAt
+    var at = typeof hidden === "number" ? hidden
+      : (typeof hidden === "string" && hidden.trim() !== "" ? Number(hidden) : NaN)
+    return isFinite(at) && Number(entry.activity || 0) <= at
+  }
+  function isConstanceWorktree(folder) {
+    return typeof folder === "string" && (folder === "/var/tmp/constance-worktrees" || folder.indexOf("/var/tmp/constance-worktrees/") === 0)
   }
   function folderDefaultHidden(entry) {
     if (!entry) return true
@@ -72,11 +80,11 @@ Item {
     if (entry.system) return !(entry.pinned || entry.picked || entry.restored)
     return !(entry.pinned || entry.picked || entry.project || entry.restored)
   }
-  function folderEntryVisible(entry) { return !!entry && !folderManualHidden(entry) && !folderDefaultHidden(entry) }
+  function folderEntryVisible(entry) { return !!entry && !isConstanceWorktree(entry.folder) && !folderManualHidden(entry) && !folderDefaultHidden(entry) }
   function folderCandidates() {
-    var folders = squadRepos.slice()
+    var folders = squadRepos.filter(function(folder) { return !isConstanceWorktree(folder) })
     function add(folder) {
-      if (typeof folder === "string" && folder.charAt(0) === "/" && folders.indexOf(folder) < 0) folders.push(folder)
+      if (typeof folder === "string" && folder.charAt(0) === "/" && !isConstanceWorktree(folder) && folders.indexOf(folder) < 0) folders.push(folder)
     }
     Object.keys(folderActivityByPath()).forEach(add)
     folderUsageRecords.forEach(function(record) { if (record && typeof record === "object") add(record.folder) })
@@ -122,6 +130,7 @@ Item {
     if (!folderPickerReady) return []
     var ranked = []
     folderPickerEntries.forEach(function(entry, index) {
+      if (isConstanceWorktree(entry.folder)) return
       if (entry.folder === root.home) return
       if (!folderEntryVisible(entry)) ranked.push({ entry: entry, index: index })
     })
@@ -132,7 +141,8 @@ Item {
     return ranked.map(function(item) { return item.entry.folder })
   }
   function runFolderPreferenceAction(args) {
-    if (!folderPreferencesReady || folderPreferenceAction.running) return
+    if (!folderPreferencesReady) { folderActionError = "Folder actions aren't ready yet."; return }
+    if (folderPreferenceAction.running) { folderActionError = "A folder action is already running."; return }
     folderPreferenceAction.command = ["python3", root.pluginDir + "/bin/folder-preferences.py"].concat(args)
     folderPreferenceAction.running = true
   }
@@ -266,6 +276,7 @@ Item {
     onExited: function(code) {
       if (code !== 0) {
         root.folderPreferencesReady = false
+        root.folderActionError = "Folder preferences couldn't be read."
         console.warn("usage-tabs: folder preferences couldn't be read: " + String(folderPreferencesReadErr.text).trim())
         return
       }
@@ -293,10 +304,12 @@ Item {
         root.folderRestored = restored
         root.hiddenFolderTimes = hidden
         root.folderPreferencesReady = true
+        root.folderActionError = ""
         root.refreshFolderPickerScan(true)
         root.ensureVisibleStartFolder()
       } catch (e) {
         root.folderPreferencesReady = false
+        root.folderActionError = "Folder preferences couldn't be parsed."
         console.warn("usage-tabs: folder preferences couldn't be parsed: " + String(e))
       }
     }
@@ -307,8 +320,13 @@ Item {
     running: false
     stderr: StdioCollector { id: folderPreferenceActionErr }
     onExited: function(code) {
-      if (code !== 0) console.warn("usage-tabs: folder preference update failed: " + String(folderPreferenceActionErr.text).trim())
-      else if (!folderPreferencesRead.running) folderPreferencesRead.running = true
+      if (code !== 0) {
+        root.folderActionError = "Folder update failed: " + (String(folderPreferenceActionErr.text).trim() || "exit " + code)
+        console.warn("usage-tabs: folder preference update failed: " + String(folderPreferenceActionErr.text).trim())
+      } else {
+        root.folderActionError = ""
+        if (!folderPreferencesRead.running) folderPreferencesRead.running = true
+      }
     }
   }
   Process {
