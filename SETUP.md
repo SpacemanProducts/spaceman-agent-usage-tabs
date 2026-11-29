@@ -21,7 +21,6 @@ Optional, each unlocks one feature (from `bin/install-check.mjs`):
 - `pw-play`, `paplay` or `ffplay`: the reset sound.
 - `secret-tool`: Antigravity's login when it lives in the keyring.
 - `gh` (GitHub CLI) plus `gh auth login`: Copilot's usage numbers.
-- `python3` and `tmux`: Claude Squad windows (`cs` itself is offered by the CS button).
 
 You can check all of this before installing:
 
@@ -95,17 +94,20 @@ her a goal.
   hands to free agents.
 - There is a welcome screen on first run with three tips and a **Got it**
   button.
-- `(check)` The task brief mentioned a "first-run card" with a plan and
-  sandbox level picker. This version has no such card: the Brain chips, the
-  Lead Chef intensity slider and the practice toggle on the C screen are the
-  setup surface. The sandbox is always bubblewrap with fixed rules (writable:
-  the project, the agent's own config/login folders, a per-job `/tmp`; git
-  data and `.constance/` read-only).
-- **Practice mode is ON by default** in this version (README and
-  `bin/constance-ctx.mjs`: a missing `constancePractice` setting means on). In
-  practice she still plans and writes every handoff prompt to the log but
-  launches nothing and changes no files. Turn the practice switch beside the
-  Give button off when you want real jobs.
+- The sandbox is bubblewrap with fixed rules by default (Strict: writable =
+  the project, the agent's own config/login folders and a per-job `/tmp`; git
+  data and `.constance/` read-only; no network, no bus). Per agent and project
+  levels live in settings.json `constanceSandboxLevels` (`bin/constance-levels.mjs`):
+  Extended adds named read-only paths and/or network, Host drops the sandbox
+  for one agent and one folder for at most 24 h. Both are opt-in and never set
+  for you; anything malformed or expired falls back to Strict. `(check)` the
+  panel has no control for levels yet.
+- Keyring-login agents (Copilot, Cursor, Antigravity) need
+  `constanceKeyringAgents` in settings.json. Warning: the Linux keyring has no
+  per-app rules, so such an agent can read every secret in it.
+- **Practice mode is off by default**: only `"constancePractice": true` in
+  settings.json (or the Practice switch beside Start) turns it on. In practice
+  she plans and logs every handoff prompt but launches nothing.
 
 ## 5. Where state lives
 
@@ -121,9 +123,10 @@ Everything the plugin keeps is in
 Code lives in the plugin folder
 `~/.config/omarchy/plugins/spaceman.agent-usage-tabs/`.
 
-Three deliberate exceptions outside the state folder: a handoff note it may
-write (`handoff/` plus one line in `AGENTS.md`, in the repo you work in),
-`~/.claude-squad/config.json` (Claude Squad), and
+Outside the state folder: Constance's copy worktrees under
+`/var/tmp/constance-worktrees/`, per-project `<project>/.constance/`
+(handoff, backlog, rules), a handoff note it may write (`handoff/` plus one
+line in `AGENTS.md`, in the repo you work in), and
 `~/.config/omarchy/defaults/agent` (the default-agent link).
 
 ## 6. Run the tests
@@ -141,17 +144,22 @@ every push.
 
 ## 7. Reset or uninstall
 
-`(check)` `bin/constance-uninstall.mjs` does not exist in this version. The
-documented reset/uninstall is:
+`bin/constance-uninstall.mjs` lists everything first and removes nothing
+unless you pass `--yes`:
+
+```
+node bin/constance-uninstall.mjs --dry-run                 # what a reset would remove
+node bin/constance-uninstall.mjs --scope uninstall --dry-run
+node bin/constance-uninstall.mjs --scope uninstall --yes
+```
+
+Scope `reset` (default) clears Constance's job state and worktrees but keeps
+lessons, scorecard, settings and meter data. Scope `uninstall` also removes
+the plugin's state folder. It refuses while a job is live unless `--force`.
+It never touches the plugin folder, your agents' own configs or backups.
+Remove the plugin itself with:
 
 ```
 omarchy plugin disable spaceman.agent-usage-tabs
 omarchy plugin remove spaceman.agent-usage-tabs --yes
-rm -r ~/.local/state/omarchy/agent-usage-tabs
 ```
-
-That removes the plugin folder and its state folder (usage data, settings,
-Constance's jobs and log). It leaves the handoff note you may have in a repo
-and Claude Squad's own config untouched. To reset only Constance's memory,
-delete her state inside the state folder; to reset settings, delete
-`settings.json`.
