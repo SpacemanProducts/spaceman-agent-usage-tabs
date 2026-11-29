@@ -178,8 +178,8 @@ export function describe(entry) {
   if (level === "extended") {
     const exposes = (Array.isArray(entry.extraRead) ? entry.extraRead : [])
       .map((p) => `read-only access to ${p}`);
-    if (entry.network === true) exposes.push("network access: the agent can reach the internet");
-    return { exposes, brokenPromises: entry.network === true ? ["no push", "no spend"] : [] };
+    if (entry.network === true) exposes.push("network is already on in Strict — the sandbox never cuts it");
+    return { exposes, brokenPromises: [] };
   }
   if (level === "host") {
     return {
@@ -187,5 +187,8 @@ export function describe(entry) {
       brokenPromises: ["no push", "no spend", "no home writes"],
     };
   }
-  return { exposes: [], brokenPromises: [] };
+  return {
+    exposes: ["network: on (the sandbox never cuts it); push is blocked by read-only git data and no ssh-agent"],
+    brokenPromises: [],
+  };
 }
