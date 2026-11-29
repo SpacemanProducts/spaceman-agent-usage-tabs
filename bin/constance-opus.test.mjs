@@ -156,13 +156,13 @@ try {
   const r = run("takeover", "1");
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Opus took over job 1 from Grok/);
-  assert.match(run("takeover", "1").stderr + run("takeover", "1").stdout, /already Opus's|not running/, "only once");
+  assert.match(run("takeover", "1").stderr + run("takeover", "1").stdout, /already the Lead Chef's|not running/, "only once");
   let alive = true; try { process.kill(grokPid, 0); } catch { alive = false; }
   assert.equal(alive, false, "grok was stopped");
   assert.ok(await until(() => status().goal.status === "done", 40000), "the goal finishes: " + JSON.stringify(status().goal));
   const j1 = job(1);
   assert.equal(j1.status, "accepted", "Opus's work went through the normal review");
-  assert.equal(j1.agent, "claude"); assert.equal(j1.worker, "Opus");
+  assert.equal(j1.agent, "claude"); assert.equal(j1.worker, "Lead Chef");
   assert.equal(j1.handedFrom.agent, "grok"); assert.equal(j1.handedFrom.auto, false);
   assert.deepEqual(j1.files, ["h1.txt"], "same file list");
   assert.ok(!j1.guardViolation, "the guard checked it and found nothing");
@@ -172,15 +172,15 @@ try {
   assert.match(j1.prompt, /--- new file h1\.txt ---\nhalf\n/, "with the partial diff");
   assert.match(j1.workerPrompt, /finish h1\.txt/);
   assert.equal(fs.readFileSync(path.join(repo, "h1.txt"), "utf8"), "done by opus (saw=yes)\n");
-  assert.match(git("log", "-1", "--format=%s"), /^Opus \(job 1\)/, "Constance committed Opus's file for it");
+  assert.match(git("log", "-1", "--format=%s"), /^Lead Chef \(job 1\)/, "Constance committed Opus's file for it");
   const log = fs.readFileSync(status().jobs.find((j) => j.id === 1).log, "utf8");   // `job` puts its log entries under .log
   assert.match(log, /grok: working on h1/, "grok's log is kept");
   assert.match(log, /handed to Opus/); assert.match(log, /opus: partial work seen=yes/, "Opus's output follows it");
   const s1 = status();
   assert.ok(s1.log.some((e) => e.kind === "stuck" && e.job === 1));
-  assert.ok(s1.log.some((e) => e.kind === "takeover" && e.job === 1 && e.worker === "Opus"));
+  assert.ok(s1.log.some((e) => e.kind === "takeover" && e.job === 1 && e.worker === "Lead Chef"));
   c = card(1);
-  assert.equal(c.worker, "Opus"); assert.equal(c.handedFrom, "Grok"); assert.equal(c.canTakeOver, false); assert.equal(c.stuck, "");
+  assert.equal(c.worker, "Lead Chef"); assert.equal(c.handedFrom, "Grok"); assert.equal(c.canTakeOver, false); assert.equal(c.stuck, "");
 
   // ------------------------------------------------------------ 2. Milk Opus high: automatic handoff
   settings({ constanceMilk: 80 });
@@ -188,7 +188,7 @@ try {
   assert.equal(run("start", "--dir", repo, "--goal", "finish FILE=h2.txt").status, 0);
   assert.ok(await until(() => status().goal.status === "done", 45000), "the second goal finishes: " + JSON.stringify(status().goal));
   const j2 = status().jobs.find((j) => j.files[0] === "h2.txt");
-  assert.equal(j2.status, "accepted"); assert.equal(j2.worker, "Opus");
+  assert.equal(j2.status, "accepted"); assert.equal(j2.worker, "Lead Chef");
   assert.equal(j2.handedFrom.auto, true, "handed over by itself");
   assert.match(j2.handedFrom.reason, /looked stuck/);
   assert.match(notified(), new RegExp(`Job ${j2.id} looks stuck.*handed to Opus automatically`));
