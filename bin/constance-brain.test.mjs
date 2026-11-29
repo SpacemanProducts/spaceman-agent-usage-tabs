@@ -34,17 +34,17 @@ const agent = {
     { name: "Orchestrator Carbon", id: "orchestrator-carbon", state: "zero" },
   ],
 };
-assert.deepEqual(topModel(agent), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
-  "rank skips the unavailable Opus 5.5 and lands on Gemini 4 Carbon");
+assert.deepEqual(topModel(agent), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+  "catalog rank skips the unavailable Opus 5.5; the hard-tier Sonnet 5.5 beats the routine Carbons for the lead");
 const noCarbon = { models: agent.models.filter((m) => !/carbon/i.test(m.name)) };
 assert.deepEqual(topModel(noCarbon), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
   "with both Carbons gone the next ranked usable model wins");
-assert.equal(AGY_RANK[0], "Claude Opus 5.5");
+assert.equal(AGY_RANK[0], "Claude Opus 5.5 (thinking)", "AGY_RANK comes from the catalog preference lists");
 assert.deepEqual(topModel(agent, { constanceBrainModel: "claude-sonnet-5-5" }), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }, "override by id");
 assert.deepEqual(topModel(agent, { constanceBrainModel: "gemini 4 carbon" }), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" }, "override by name, case-insensitive");
-assert.deepEqual(topModel(agent, { constanceBrainModel: "Claude Opus 5.5" }), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+assert.deepEqual(topModel(agent, { constanceBrainModel: "Claude Opus 5.5" }), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
   "override naming an unavailable model is ignored, rank decides");
-assert.deepEqual(topModel(agent, { constanceBrainModel: "no-such-model" }), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+assert.deepEqual(topModel(agent, { constanceBrainModel: "no-such-model" }), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
   "unknown override falls through to rank");
 const unranked = { models: [{ name: "Mystery 9", id: "mystery-9", state: "zero" }, { name: "Gone", id: "gone", state: "unavailable" }] };
 assert.deepEqual(topModel(unranked), { id: "mystery-9", name: "Mystery 9" }, "fallback: first usable when nothing ranks");
