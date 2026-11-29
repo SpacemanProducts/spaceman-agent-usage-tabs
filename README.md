@@ -512,11 +512,37 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
 - Everything the plugin keeps is in `~/.local/state/omarchy/agent-usage-tabs/`, with two exceptions it is told to make: the
   handoff note (`handoff/` and one line in `AGENTS.md`, in the repo you are working in; off switch in the gear settings) and
   `~/.claude-squad/config.json` and `~/.config/omarchy/defaults/agent`, which Claude Squad and the default-agent link write.
-- Constance runs agents only after you give her a goal, with permission prompts off, inside a bubblewrap sandbox, in the folder you picked. Their done files go
-  in that folder's `.constance/` (added to `.git/info/exclude`); her jobs, log and agent output stay in the state folder above.
 - The sounds (the cha-ching and the surprise jackpot) and the notification pictures (the
   cash-burst and the surprise lightning-burst) are self-made (see `sounds/make-*.py` and
   `notify/*.svg`) and released to the public domain.
+
+### What runs where
+
+- **Workers** run inside a bubblewrap sandbox. Strict (the default): the writable parts
+  are the project folder (a copy works in its own git worktree), the agent's own
+  login/config folders and a per-job `/tmp`. The home folder is an empty tmpfs with only
+  the toolchains bound back read-only; all git data and `.constance/` are read-only
+  (Constance commits a job's listed files on the host after the guard). There is no
+  D-Bus, ssh-agent or display. The network stays on, because each worker must reach its
+  own vendor's API. Extended (opt-in, `constanceSandboxLevels`) adds named read-only
+  paths. Host (opt-in) drops the sandbox for one agent in one folder for at most 24
+  hours, never for copies, and shows a red banner on the job card. Anything malformed
+  or expired falls back to Strict.
+- **Keyring logins** (Copilot, Cursor, Antigravity) need `constanceKeyringAgents`; the
+  bus proxy then exposes the whole keyring, because the Linux keyring has no per-app
+  rules. A per-agent short-lived login file is not built yet.
+- **The lead** (her brain) runs on the host, not sandboxed, because it writes her state
+  and launches the workers' sandboxes. How each lead runs:
+
+  | Lead | How it runs |
+  | --- | --- |
+  | Claude | Claude Code with permission prompts off (her own CLI) |
+  | Copilot | narrow allow rules (node, git, file writes; git push and rm denied) |
+  | Codex | approvals and sandbox bypassed (`codex exec` has no allow rules, and its OS sandbox would be inherited by the workers she launches) |
+  | Grok | `bypassPermissions` (its `--allow` rule syntax is undocumented, so narrow rules are unverified) |
+  | Antigravity | `--dangerously-skip-permissions` |
+
+- **Done files** are written in the job's own sandbox `/tmp`, never inside the project.
 
 ## Report a problem
 
