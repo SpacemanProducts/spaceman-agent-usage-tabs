@@ -51,3 +51,12 @@ assert.equal(run("constanceBrainUnsandboxed", "[]").status, 0);
 assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceBrainUnsandboxed, undefined, "CLI '[]' deletes the key");
 fs.rmSync(home, { recursive: true });
 console.log("tests passed");
+
+// constanceDevinPlanQuota (Settings > Devin may use my plan quota) is a plain
+// boolean toggle the panel writes through applySetting.
+{
+  const { applySetting, ALLOWED } = await import("./settings-set.mjs");
+  assert.ok(ALLOWED.includes("constanceDevinPlanQuota"), "Devin plan-quota switch is writable from Settings");
+  assert.deepEqual(applySetting({ resetSound: true }, "constanceDevinPlanQuota", "true"), { resetSound: true, constanceDevinPlanQuota: true });
+  assert.deepEqual(applySetting({ constanceDevinPlanQuota: true }, "constanceDevinPlanQuota", "false"), { constanceDevinPlanQuota: false });
+}

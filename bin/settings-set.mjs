@@ -17,7 +17,7 @@ import { catalogIds } from "./catalog.mjs";
 import { BRAINS } from "./constance-brain.mjs";
 import { CAPS } from "./constance-ramp.mjs";
 
-export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker"];
+export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota"];
 export const CORE_IDS = ["claude", "antigravity", "grok", "codex", "copilot", "cursor", "opencode", "kimi", "kiro", "devin", "amp"];
 // The catalog agents (agents-catalog.json) are real tabs too: they can be hidden and reordered like the rest.
 export const AGENT_IDS = [...CORE_IDS, ...catalogIds()];

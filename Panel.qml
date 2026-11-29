@@ -144,6 +144,7 @@ Panel {
   }
   // Handoff notes: not decided yet (undefined) = ask the first time; true = write them; false = never.
   readonly property bool handoffNote: userSettings.handoffNote === true
+  readonly property bool devinPlanQuota: userSettings.constanceDevinPlanQuota === true
   readonly property bool handoffUndecided: userSettings.handoffNote === undefined
   property var handoffPending: null
   FileView {

@@ -195,6 +195,14 @@ Column {
       agent: modelData
     }
   }
+  PanelSectionHeader { width: parent.width; text: "DEVIN" }
+  SettingSwitch {
+    width: parent.width
+    label: "Devin may use my plan quota"
+    subtitle: "Off: after the free model windows end, Devin stops working. On: Devin keeps working on your Devin plan quota, only while its limits can be read."
+    checked: root.devinPlanQuota
+    onToggled: root.writeSetting(["constanceDevinPlanQuota", String(!root.devinPlanQuota)])
+  }
   PanelSectionHeader { width: parent.width; text: "SANDBOX ACCESS" }
   // Constance's sandbox escapes, all off until the owner flips one: a keyring
   // agent's login lives in the desktop keyring (the secrets-only D-Bus proxy can
