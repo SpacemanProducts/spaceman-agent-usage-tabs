@@ -262,7 +262,12 @@ Item {
     command: ["python3", root.pluginDir + "/bin/folder-usage.py"]
     stderr: StdioCollector { id: folderUsageRefreshErr }
     onExited: function(code) {
-      if (code !== 0) console.warn("usage-tabs: folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim())
+      if (code !== 0) {
+        console.warn("usage-tabs: folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim())
+        root.folderActionError = ("Folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim()).slice(0, 120)
+      } else {
+        root.folderActionError = ""
+      }
     }
   }
   Process {
@@ -336,6 +341,7 @@ Item {
       root.folderPickerScanQueued = false
       if (code !== 0) {
         console.warn("usage-tabs: folder picker scan failed: " + String(folderPickerScanErr.text).trim())
+        root.folderActionError = ("Folder scan failed: " + String(folderPickerScanErr.text).trim()).slice(0, 120)
       } else {
         try {
           var data = JSON.parse(String(folderPickerScanOut.text || ""))
@@ -352,9 +358,11 @@ Item {
           root.folderPickerByFolder = byFolder
           root.folderPickerGroups = groups
           root.folderPickerReady = true
+          root.folderActionError = ""
           root.ensureVisibleStartFolder()
         } catch (e) {
           root.folderPickerReady = false
+          root.folderActionError = ("Folder scan couldn't be parsed: " + String(e)).slice(0, 120)
           console.warn("usage-tabs: folder picker scan couldn't be parsed: " + String(e))
         }
       }
