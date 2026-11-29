@@ -29,18 +29,38 @@ Column {
     property bool bold: false
     property bool lit: false     // something is running behind it (Constance on a goal): the glyph shows in the accent
     property bool wide: false    // a word-length label ("Week") instead of a one/two-letter glyph
+    property bool stripes: false // the Constance button: the usage gradient as six flat horizontal stripes
     signal clicked()
     implicitWidth: wide ? Style.space(58) : Style.space(34)
     implicitHeight: Style.space(34)
     radius: Style.cornerRadius
-    color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, hbArea.containsMouse ? 0.12 : 0.05)
-    border.width: hbArea.containsMouse ? Math.max(1, Style.hoverBorderWidth) : 0
-    border.color: root.soft(Color.accent, 0.8)
+    color: hb.stripes ? "transparent" : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, hbArea.containsMouse ? 0.12 : 0.05)
+    border.width: hb.stripes ? (hbArea.containsMouse || hb.lit ? 2 : 1) : (hbArea.containsMouse ? Math.max(1, Style.hoverBorderWidth) : 0)
+    border.color: hb.stripes ? (hb.lit || hbArea.containsMouse ? root.soft(Color.accent, 0.9) : Qt.rgba(0, 0, 0, 0.45)) : root.soft(Color.accent, 0.8)
+    Rectangle {
+      visible: hb.stripes
+      anchors.fill: parent
+      radius: hb.radius
+      clip: true
+      color: "transparent"
+      Repeater {
+        model: 6
+        Rectangle {
+          x: 0
+          y: index * parent.height / 6
+          width: parent.width
+          height: parent.height / 6
+          color: root.meterColor(index / 5)
+        }
+      }
+    }
     Text {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: hb.glyph
-      color: hbArea.containsMouse || hb.lit ? Color.accent : root.dim
+      color: hb.stripes ? "#ffffff" : (hbArea.containsMouse || hb.lit ? Color.accent : root.dim)
+      style: hb.stripes ? Text.Outline : Text.Normal
+      styleColor: Qt.rgba(0, 0, 0, 0.65)
       font.family: root.fontFamily
       font.pixelSize: Style.font.heading
       font.bold: hb.bold
@@ -77,15 +97,25 @@ Column {
         font.bold: true
       }
     }
-    Text {
+    Column {
       visible: !root.subView
       anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
-      text: "Agents"
-      color: root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.title
-      font.bold: true
+      spacing: 0
+      Text {
+        textFormat: Text.PlainText
+        text: "Cook Meter"
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.title
+        font.bold: true
+      }
+      Text {
+        textFormat: Text.PlainText
+        text: "Agents"
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
     }
     Row {
       visible: !root.subView
@@ -95,7 +125,7 @@ Column {
       HeaderButton { glyph: "\u{f0415}"; tip: "Add a subscription"; onClicked: root.toggleAdd() }
       HeaderButton { glyph: "\u{f07b7}"; tip: "Start the default agent in a folder"; onClicked: root.toggleAgentHere() }
       HeaderButton { glyph: "CS"; tip: "Claude Squad"; onClicked: root.toggleSquad() }
-      HeaderButton { glyph: "C"; bold: true; tip: root.constanceActive ? "Constance (working)" : "Constance: give her a goal"; lit: root.constanceActive; onClicked: root.toggleConstance() }
+      HeaderButton { glyph: "C"; bold: true; stripes: true; tip: root.constanceActive ? "Constance (working)" : "Constance: give her a goal"; lit: root.constanceActive; onClicked: root.toggleConstance() }
       HeaderButton { wide: true; glyph: "Week"; tip: "This week's usage across all agents"; onClicked: root.toggleWeekly() }
       Rectangle {
       id: gearButton
