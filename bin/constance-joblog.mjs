@@ -55,6 +55,8 @@ export function redactTokens(text) {
 // mean the NEXT element is the secret value: mask it whole.
 const SECRET_FLAG = /^--[A-Za-z0-9-]*(?:key|token|secret|password|passwd)[A-Za-z0-9-]*$/i;
 
+const LONG_ARG = 400;
+
 // The argv with the prompt swapped for "<prompt: N chars>" and tokens redacted.
 function safeArgv(argv, prompt) {
   const marker = prompt ? `<prompt: ${prompt.length} chars>` : null;
@@ -65,6 +67,9 @@ function safeArgv(argv, prompt) {
     if (hideNext) { out.push("<redacted>"); hideNext = false; continue; }
     if (marker && s === prompt) { out.push(marker); continue; }
     if (marker && s.includes(prompt)) s = s.split(prompt).join(marker);
+    // Safety net when the job carries no prompt: any very long argument is
+    // prompt-like text, never logged in full.
+    if (s.length > LONG_ARG) { out.push(`<text: ${s.length} chars>`); continue; }
     s = redactTokens(s);
     if (SECRET_FLAG.test(s)) hideNext = true;
     out.push(s);
