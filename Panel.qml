@@ -531,6 +531,7 @@ Panel {
   function copyConstanceSummary() { return constanceState.copyConstanceSummary() }
   property alias constance: constanceState.constance
   property alias constanceError: constanceState.constanceError
+  property alias constanceReadError: constanceRunners.constanceReadError
   property alias constanceInstance: constanceState.constanceInstance
   property alias constanceInstanceIds: constanceState.constanceInstanceIds
   function constanceInstanceId() { return constanceState.constanceInstanceId() }
