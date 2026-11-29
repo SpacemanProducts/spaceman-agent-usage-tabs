@@ -141,7 +141,12 @@ export const brainTop = (d, b) => {
 // What statusview needs for the smart lead pick: whether the automatic brain choice still
 // waits on the owner's confirmation, why it was picked, and the model/options leadModel chose.
 export function leadInfo(d) {
-  const b = brainNow(), top = brainTop(d, b);
+  const b = brainNow();
+  // A Claude lead has no brainTop (her limits are the plan's own); name the goal model it runs
+  // and say why there is no list, never a bare "unknown".
+  const top = b.id === "claude"
+    ? { id: brainModel(d, b), name: null, why: "Claude Code reports no live model list; the Lead Chef runs the goal model", options: [] }
+    : brainTop(d, b);
   return {
     needsConfirm: b.needsConfirm === true,
     leadWhy: b.leadWhy || "",
