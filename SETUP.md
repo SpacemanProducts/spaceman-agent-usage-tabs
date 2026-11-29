@@ -1,8 +1,8 @@
 # Setup guide
 
-First install of Cook Meter (`spaceman.agent-usage-tabs`) on a new Omarchy
-machine. For a principal engineer. Commands below are the ones the repo
-documents; anything I could not confirm is marked `(check)`.
+First install of Cook Meter (`spaceman.agent-usage-tabs`, home of Constance) on
+a new Omarchy machine. For a principal engineer. Commands below are the ones
+the repo documents; anything I could not confirm is marked `(check)`.
 
 ## 1. Requirements
 
@@ -49,22 +49,50 @@ omarchy-restart-shell
 The plugin folder is `~/.config/omarchy/plugins/spaceman.agent-usage-tabs/`.
 Restart the shell after every QML change; hot reload is unreliable.
 
-## 3. Sign in to the agents
+## 3. The first-run card
+
+On a new machine, before the first real job, Constance shows a setup card
+(`PanelFirstRunCard.qml`, `bin/constance-firstrun.mjs`) asking for three
+things at once:
+
+- **Brain** — which agent's model she thinks with. Default is Claude Code
+  (`constanceBrain`). Antigravity, Grok, Codex and Copilot are possible brains
+  but need extra opt-ins in `settings.json` (`constanceKeyringAgents` and/or
+  `constanceBrainUnsandboxed`, see below); the caption under the pickers says
+  why a wanted brain is not running.
+- **Plan** — one honest row per detected agent. A plan is only ever what the
+  collector's `planDetect` reported; an agent whose plan can't be read shows
+  "unknown", never a guess.
+- **Sandbox level** — the level a fresh job would get, Strict unless a global
+  `constanceSandboxLevels` entry says otherwise (see below).
+
+A real (non-practice) job may only launch after you confirm the card —
+`mayLaunchReal()` refuses with "First run: confirm brain, plan and sandbox on
+the setup card first." until `constanceFirstRunDone` is `true`. Practice mode
+is the one exception (nothing real launches there anyway).
+
+Constance is the **C** button in the panel header. She only runs when you give
+her a goal: type it in plain words, pick the project folder, press **Give it
+to Constance**. The **Lead Chef intensity** slider (settings.json
+`constanceMilk`, five steps from Max delegation to Max lead) sets how much
+work she keeps versus hands to free agents.
+
+## 4. Sign in to the five agents
 
 A tab appears for every agent CLI found on PATH. A gray tab always says why in
-one line. Sign-in commands, from the README and `fixes.js`:
+one line. Sign-in commands, checked against each CLI's `--help`
+(2026-11-29) and `bin/constance-doctor.mjs`'s fixes:
 
 | Agent | Sign in with | Verify |
 |---|---|---|
-| Claude Code | `claude`, then `/login` inside it | Tab shows Session and Weekly meters |
+| Claude Code | `claude auth login` (or run `claude` and `/login` inside it) | Tab shows Session and Weekly meters |
 | Codex | `codex login` | Tab shows limits |
-| Grok | `grok login` (running `grok` also opens browser sign-in) | Tab shows limits |
-| Antigravity | `agy` (first run opens the browser to sign in) | Tab shows limits |
-| Copilot | `copilot`, then `/login`; `gh auth login` for the usage numbers | Tab shows meters |
-| Devin | `devin auth login` | Tab shows limits and token history |
-| Kilo Code | `kilo auth login` | Tab shows local usage (no plan meters — it says so) |
+| Grok | `grok login` (`--device-auth` for headless, `--oauth` for browser) | Tab shows limits |
+| Antigravity | run `agy` once and finish the sign-in it opens in the browser (it has no `login` subcommand) | Tab shows limits |
+| Copilot | `copilot login` (`gh auth login` too, for the usage numbers) | Tab shows meters |
 
-Devin and Kilo are the free workers Constance prefers. Kilo runs free-only
+Devin and Kilo Code are also Constance's preferred free workers, if you want
+them: `devin auth login` and `kilo auth login`. Kilo runs free-only
 (`kilo-auto/free`); a run that reports a paid model or any cost fails the job.
 Freebuff has a tab too but is never delegated to — its CLI has no headless
 mode.
@@ -77,42 +105,95 @@ the collector directly:
 node ~/.config/omarchy/plugins/spaceman.agent-usage-tabs/bin/collect.mjs
 ```
 
-## 4. The first Constance run
+## 5. Run `constance doctor`
 
-Constance is the **C** button in the panel header. She only runs when you give
-her a goal.
+After signing in, check the whole setup in one pass:
 
-- Type the goal in plain words, pick the project folder, press **Give it to
-  Constance**.
-- On the C screen, the **Brain** chips pick which agent's model she thinks
-  with. Default is Claude Code. Antigravity, Grok, Codex and Copilot are
-  possible brains but need extra opt-ins in `settings.json`
-  (`constanceKeyringAgents` and/or `constanceBrainUnsandboxed`) — the caption
-  under the chips says why a wanted brain is not running.
-- The **Lead Chef intensity** slider (settings.json `constanceMilk`, five
-  steps from Max delegation to Max lead) sets how much work she keeps versus
-  hands to free agents.
-- There is a welcome screen on first run with three tips and a **Got it**
-  button.
-- The sandbox is bubblewrap with fixed rules by default (Strict: writable =
-  the project, the agent's own config/login folders and a per-job `/tmp`; git
-  data and `.constance/` read-only; network on so each agent can reach its own
-  API; no D-Bus, ssh-agent or display). Per agent and project
-  levels live in settings.json `constanceSandboxLevels` (`bin/constance-levels.mjs`):
-  Extended adds named read-only paths, Host drops the sandbox
-  for one agent and one folder for at most 24 h. Both are opt-in and never set
-  for you; anything malformed or expired falls back to Strict. `(check)` the
-  panel has no control for levels yet.
-- Keyring-login agents (Copilot, Cursor, Antigravity) need
-  `constanceKeyringAgents` in settings.json. Warning: the Linux keyring has no
-  per-app rules, so such an agent can read every secret in it.
-- The lead (her brain) runs on the host, not in the sandbox; see README "What
-  runs where" for how each lead is limited.
-- **Practice mode is off by default**: only `"constancePractice": true` in
-  settings.json (or the Practice switch beside Start) turns it on. In practice
-  she plans and logs every handoff prompt but launches nothing.
+```
+node bin/constance.mjs doctor          # plain-words report
+node bin/constance.mjs doctor --json   # same rows as JSON
+```
 
-## 5. Where state lives
+It is read-only and offline: it stats PATH, runs `<bin> --version` under a
+5 s cap, and reads the `data.json`/`settings.json` records already on disk —
+nothing is collected fresh and no credential file is opened. The report is
+always run through `redact()`, so it is safe to paste anywhere.
+
+One row per agent (Claude Code, Codex, Grok, Antigravity, Copilot, Devin,
+Kilo Code), each with these checks:
+
+- **installed** — the CLI's binary is on PATH; the fix is its install command.
+- **version** — `<bin> --version` answered; grey when the CLI can't report one.
+- **signed in** — the agent's own credential check passed; the fix is its
+  login command from the table above.
+- **limits readable** — the collector can read this agent's plan meters;
+  the fix is to fix the sign-in above and re-run the collector.
+- **plan** — the detected plan name, or grey "unknown" when nothing reported
+  one. It never guesses a plan.
+- **models** — how many models the agent's own list reported; grey at zero
+  or when unknown.
+- **sandbox ready** — the agent can run inside Constance's bubblewrap
+  sandbox. Fails with a fix when `bwrap` is missing, or when a keyring-login
+  agent needs `constanceKeyringAgents` (and `xdg-dbus-proxy`) first.
+
+Each check is ` ok `, `FAIL` (with a `fix:` line) or ` ? ` (grey — couldn't
+tell, and `detail` always says why). Grey never fails a row; a row fails only
+on a definitive failure.
+
+## 6. Sandbox levels
+
+Every worker always runs in bubblewrap (`bin/constance-sandbox.mjs`):
+writable = the project, the agent's own config/login folders and a per-job
+`/tmp`; git data and `.constance/` are read-only; network is on so each agent
+can reach its own API; no D-Bus, ssh-agent or display. That is **Strict** —
+the default for every agent and project, and what you get with no settings at
+all.
+
+`constanceSandboxLevels` in `settings.json` (`bin/constance-levels.mjs`)
+relaxes it per agent and per project — an entry is
+`{ agent, project, level, extraRead, network, setAt, expiresAt }`, where
+`agent`/`project` are a concrete name/folder or `"*"`:
+
+- **strict** — today's rules above.
+- **extended** — the same sandbox plus named extra paths bound **read-only**
+  (`extraRead`; never the home folder, `/`, or anything overlapping the
+  project). `network: true` also turns the network on explicitly. With
+  network on, the sandbox can no longer promise "no push" or "no spend" —
+  `describe()` says so.
+- **host** — no sandbox at all, for ONE agent and ONE project folder only.
+  Must carry an `expiresAt` no more than 24 h after `setAt`, shows a red
+  banner, and every use is logged. Until then the three promises ("no push",
+  "no spend", "no home writes") cannot be kept at all.
+
+Both relaxations are opt-in and never set for you; anything malformed or
+expired falls back to Strict. `(check)` the panel has no control for levels
+yet — edit `settings.json` by hand.
+
+## 7. The keyring opt-in
+
+Keyring-login agents (Copilot, Cursor, Antigravity) keep their login in the
+Linux keyring, which the sandbox normally cannot see. Naming one in
+`constanceKeyringAgents` (settings.json) lets it run sandboxed through a
+filtered D-Bus proxy that passes `org.freedesktop.secrets` — and needs
+`xdg-dbus-proxy` installed.
+
+Warning: the Linux keyring has no per-app rules, so such an agent can read
+**every** secret in it, not just its own login. Only list agents you trust
+with that. `constanceKeyringAgents` is also required before `constanceBrain`
+can be `antigravity` or `copilot`. Grok and Codex brains instead need
+`constanceBrainUnsandboxed` — they run her brain steps on the host, outside
+bubblewrap, with no sandbox guarantees; without the entry she silently stays
+on Claude Code.
+
+## 8. Practice mode
+
+**Off by default.** Only a literal `"constancePractice": true` in
+`settings.json` — or the Practice switch beside Start on the C screen —
+turns it on. In practice she plans and logs every handoff prompt (with the
+copy's real worktree and done file) but launches nothing and changes nothing;
+a practice job is born finished. Missing or unreadable settings means OFF.
+
+## 9. Where state lives
 
 Everything the plugin keeps is in
 `~/.local/state/omarchy/agent-usage-tabs/`:
@@ -132,7 +213,7 @@ Outside the state folder: Constance's copy worktrees under
 line in `AGENTS.md`, in the repo you work in), and
 `~/.config/omarchy/defaults/agent` (the default-agent link).
 
-## 6. Run the tests
+## 10. Run the tests
 
 Offline, with a fake home so nothing touches your real one:
 
@@ -145,7 +226,7 @@ One check (`omarchy-default-agent`) needs an Omarchy machine and skips itself
 elsewhere, or with `SKIP_OMARCHY=1`. A GitHub Action runs the same suite on
 every push.
 
-## 7. Reset or uninstall
+## 11. Reset or uninstall
 
 `bin/constance-uninstall.mjs` lists everything first and removes nothing
 unless you pass `--yes`:
