@@ -154,13 +154,13 @@ const check = (row, name) => row.checks.find((c) => c.name === name);
 // --- formatReport: planted secrets and private paths never survive ---
 {
   const probes = healthy();
-  const junk = "v9 user@example.com /home/spaceman sk-abc123456789 ghp_abcdefghijklmnop0123456789 ya29.a0AfH6SMBx" +
+  const junk = "v9 user@example.com /home/someuser sk-abc123456789 ghp_abcdefghijklmnop0123456789 ya29.a0AfH6SMBx" +
     "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk" +
     "0123456789abcdef0123456789abcdef0123456789abcdef"; // 48 hex chars
   probes.version = () => junk;
   probes.plan = () => ({ name: junk });
   const report = formatReport(doctor(probes));
-  for (const secret of ["user@example.com", "/home/spaceman", "sk-abc123456789", "ghp_abcdefghijklmnop0123456789",
+  for (const secret of ["user@example.com", "/home/someuser", "sk-abc123456789", "ghp_abcdefghijklmnop0123456789",
     "ya29.a0AfH6SMBx", "eyJhbGciOiJIUzI1NiJ9", "0123456789abcdef0123456789abcdef0123456789abcdef"]) {
     assert.ok(!report.includes(secret), `report leaks: ${secret.slice(0, 24)}`);
   }
@@ -171,7 +171,7 @@ const check = (row, name) => row.checks.find((c) => c.name === name);
 // --- redact() unit cases ---
 {
   assert.equal(redact("mail me at dev@example.com please"), "mail me at [email] please");
-  assert.equal(redact("file /home/spaceman/x/y.txt"), "file ~/x/y.txt");
+  assert.equal(redact("file /home/someuser/x/y.txt"), "file ~/x/y.txt");
   assert.equal(redact("key sk-abcdef123456"), "key [redacted]");
   assert.equal(redact("pat ghp_0123456789abcdef0123"), "pat [redacted]");
   assert.equal(redact("tok ya29.a0AfH6SMBxyz"), "tok [redacted]");
