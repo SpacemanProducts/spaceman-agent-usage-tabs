@@ -170,14 +170,14 @@ function pickLeadWorker(ctx, agentId, kind, stats, leadModelName) {
     const st = stats.get(poolKey);
     if (!st || st.display === "unknown" || !poolKey) continue;
     sawPool = true;
-    if (!st.usable) continue;
     if (!live.has(lc(m.name))) continue;
     sawLive = true;
+    if (!st.usable) continue;
     return { pick: { agent: agentId, model: m.name, pool: st.display, window: st.fullest?.window ?? "unknown", used: st.fullest?.used ?? null, waste: st.waste }, reason: "" };
   }
-  if (!sawLive) return { pick: null, reason: `none of ${agentId}'s catalog models are on its live list` };
   if (!sawPool) return { pick: null, reason: `no catalog model maps to a reported pool` };
-  return { pick: null, reason: `every usable pool is at or over the reserve line` };
+  if (!sawLive) return { pick: null, reason: `none of ${agentId}'s catalog models with a reported pool are on its live list` };
+  return { pick: null, reason: `every pool with a live model is at or over its reserve line` };
 }
 
 // The fullest unusable lead pool — the window that "decided" when workers
