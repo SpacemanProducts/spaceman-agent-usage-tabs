@@ -193,11 +193,19 @@ const commonPrefix = (a, b) => { let i = 0; while (i < a.length && i < b.length 
 
 // "Ultra 5x"/"Ultra 20x" -> "5x"/"20x": strip the shared prefix so the choice
 // reads as the distinguishing part only.
+// Plans sharing one name (Codex "Pro" at $100/$200/$500) are told apart by
+// their price, else their id, so the choice never reads as blanks.
 function shortNames(plans) {
-  const names = plans.map((p) => str(p.name) || str(p.id));
+  const base = plans.map((p) => str(p.name) || str(p.id));
+  const names = base.map((n, i) => {
+    if (base.filter((x) => x.toLowerCase() === n.toLowerCase()).length < 2) return n;
+    const price = Number(plans[i].priceUsdMonth);
+    return Number.isFinite(price) && price > 0 ? `${n} $${price}` : `${n} (${plans[i].id})`;
+  });
   if (!names.length) return [];
   let pre = names[0];
   for (const n of names.slice(1)) pre = commonPrefix(pre, n);
+  if (!/\s$/.test(pre)) pre = pre.slice(0, pre.lastIndexOf(" ") + 1); // cut at a word boundary
   return names.map((n) => (pre.length > 1 && n.toLowerCase().startsWith(pre.toLowerCase()) ? n.slice(pre.length).trim() : n));
 }
 
