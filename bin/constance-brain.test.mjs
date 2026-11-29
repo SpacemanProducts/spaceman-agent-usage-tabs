@@ -117,10 +117,10 @@ assert.deepEqual(ccResume.args.slice(-3), ["--resume", "s9", "P"]);
 const agy = brainCommand({ brain: "antigravity", model: "claude-sonnet-5-5", role: "ROLE", prompt: "do it", session: "ignored", resume: true });
 assert.deepEqual(agy, {
   cmd: "agy",
-  args: ["--dangerously-skip-permissions", "--output-format", "json", "--model", "claude-sonnet-5-5", "-p", "ROLE\n\ndo it"],
+  args: ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--model", "claude-sonnet-5-5", "-p", "ROLE\n\ndo it"],
 });
 const agyNoModel = brainCommand({ brain: BRAINS.antigravity, role: "R", prompt: "P" });
-assert.deepEqual(agyNoModel.args, ["--dangerously-skip-permissions", "--output-format", "json", "-p", "R\n\nP"]);
+assert.deepEqual(agyNoModel.args, ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "-p", "R\n\nP"]);
 
 // brainWall claude: delegates to limitWall.
 const now = Date.parse("2030-06-01T12:00:00Z");
