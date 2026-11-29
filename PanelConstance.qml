@@ -39,15 +39,40 @@ Column {
     width: parent.width
     spacing: Style.space(8)
     readonly property real tileW: (width - spacing * 3) / 4
-    Repeater {
-      model: [
+    // status.board.tiles (bin/constance-tiles.mjs) carries the same four tiles
+    // with their own label/value/hint; when it isn't a 4-array the tiles fall
+    // back to the values read straight off the payload, as before. Colours
+    // stay the panel's own rules either way.
+    readonly property var tileModels: {
+      var bt = root.constance && root.constance.board ? root.constance.board.tiles : null
+      var useBoard = bt && bt.length === 4
+      var m = [
         { label: "done", text: root.constanceChecklistTotal > 0 ? root.constanceChecklistDone + "/" + root.constanceChecklistTotal : "—",
-          color: root.constanceChecklistTotal > 0 && root.constanceChecklistDone === root.constanceChecklistTotal ? root.green : root.foreground },
-        { label: "copies", text: String(root.constanceRunningCount), color: root.foreground },
+          color: root.constanceChecklistTotal > 0 && root.constanceChecklistDone === root.constanceChecklistTotal ? root.green : root.foreground,
+          hint: "Jobs finished and reviewed this goal." },
+        { label: "running", text: String(root.constanceRunningCount), color: root.foreground,
+          hint: "Worker jobs running right now, out of the slots free." },
         { label: "session", text: root.constanceSessionUsed >= 0 ? Math.round(root.constanceSessionUsed * 100) + "%" : "—",
-          color: root.constanceSessionUsed >= 0 ? root.meterColor(root.constanceSessionUsed) : root.dim },
-        { label: "per 1%", text: root.constancePerPctText, color: root.constancePerPctColor }
+          color: root.constanceSessionUsed >= 0 ? root.meterColor(root.constanceSessionUsed) : root.dim,
+          hint: "How much of the Lead Chef's session window is used." },
+        { label: "per 1%", text: root.constancePerPctText, color: root.constancePerPctColor,
+          hint: "Worker tokens produced for each 1% of the Lead Chef's session." }
       ]
+      if (!useBoard) return m
+      var out = []
+      for (var i = 0; i < 4; i++) {
+        var t = bt[i] || {}
+        out.push({
+          label: t.label !== undefined && t.label !== null && t.label !== "" ? String(t.label) : m[i].label,
+          text: t.value !== undefined && t.value !== null && t.value !== "" ? String(t.value) : m[i].text,
+          color: m[i].color,
+          hint: t.hint !== undefined && t.hint !== null ? String(t.hint) : ""
+        })
+      }
+      return out
+    }
+    Repeater {
+      model: constanceHead.tileModels
       delegate: Rectangle {
         required property var modelData
         width: constanceHead.tileW
@@ -83,6 +108,12 @@ Column {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
+        MouseArea {
+          id: tileArea
+          anchors.fill: parent
+          hoverEnabled: true
+        }
+        PanelToolTip { visible: tileArea.containsMouse && modelData.hint !== ""; text: modelData.hint; fontFamily: root.fontFamily }
       }
     }
   }
