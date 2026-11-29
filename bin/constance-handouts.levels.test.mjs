@@ -73,6 +73,7 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
 ] }));
 const setLevels = (levels) => fs.writeFileSync(settingsFile, JSON.stringify({
   constancePractice: false,
+  constanceFirstRunDone: true,
   ...(levels === undefined ? {} : { constanceSandboxLevels: levels }),
 }));
 
