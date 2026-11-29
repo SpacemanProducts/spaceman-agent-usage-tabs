@@ -18,6 +18,16 @@ Column {
   width: parent.width
   spacing: Style.space(8)
 
+  // A setting that failed to save: one calm line, never a card.
+  Text {
+    width: parent.width
+    visible: root.settingsWriteError !== ""
+    wrapMode: Text.WordWrap
+    text: root.settingsWriteError
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
   PanelSectionHeader { width: parent.width; text: "START" }
   SettingSwitch {
     width: parent.width

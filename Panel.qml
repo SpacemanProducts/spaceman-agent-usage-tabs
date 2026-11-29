@@ -412,6 +412,7 @@ Panel {
   property alias folderPickerScanKey: pickersLogic.folderPickerScanKey
   readonly property bool agentHereReady: pickersLogic.agentHereReady
   property alias agentHereError: pickersLogic.agentHereError
+  property alias folderActionError: pickersLogic.folderActionError
   property alias agentHereStarting: pickersLogic.agentHereStarting
   property alias squadOpen: pickersLogic.squadOpen
   property alias squadHasCs: pickersLogic.squadHasCs
@@ -695,6 +696,7 @@ Panel {
 
   // --- the block's ids, re-exposed so root.X keeps working -----------------
   property alias settingsWriter: dataIO.settingsWriter
+  readonly property string settingsWriteError: dataIO.settingsWriteError
   property alias csvExporter: dataIO.csvExporter
   property alias surpriseStateWriter: dataIO.surpriseStateWriter
   property alias testNotifier: dataIO.testNotifier
