@@ -29,6 +29,9 @@ export const DEVIN_FREE_UNTIL = Date.UTC(2026, 11, 4, 18, 0);
 // Headless launches with each agent's skip-permissions flag, the same flags as bin/agent-here.sh
 // (the test checks they match). The prompt is the last argument. Devin is pinned to its free model.
 export const LAUNCH = {
+  // claude is Lead Chef by default (judge refuses it unless claudeWorker is on);
+  // same headless flags as bin/constance-takeover.mjs's sandboxed worker.
+  claude: { cli: "claude", args: (p, o = {}) => [...(o.model ? ["--model", o.model] : []), "--dangerously-skip-permissions", "-p", p], skip: "--dangerously-skip-permissions" },
   antigravity: { cli: "agy", args: (p, o = {}) => ["--dangerously-skip-permissions", ...agyArgs({ prompt: p, model: o.model, effort: o.effort, timeoutSec: o.timeoutSec })], skip: "--dangerously-skip-permissions" },
   grok: { cli: "grok", args: (p) => ["--permission-mode", "bypassPermissions", "-p", p], skip: "--permission-mode bypassPermissions" },
   copilot: { cli: "copilot", args: (p) => ["--allow-all", "--no-ask-user", "-p", p], skip: "--allow-all" },
