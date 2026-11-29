@@ -67,7 +67,9 @@ Column {
       text: {
         var c = root.countdown(limit.resetsAt)
         var a = root.resetClock(limit.resetsAt)
-        return c !== "" && a !== "" ? c + " · " + a : c
+        // No reset time yet (an untouched Antigravity bucket): the collector's plain note, never an invented time.
+        if (c === "") return limit.resetNote || ""
+        return a !== "" ? c + " · " + a : c
       }
       visible: text !== ""
       color: root.dim
