@@ -22,6 +22,8 @@ import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
 import { refill } from "./constance-refill.mjs";
 import { worktreeFor, branchFor } from "./constance-worktree.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
+import { resolveLevel } from "./constance-levels.mjs";
+import { jobRecord, appendRecord } from "./constance-joblog.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
 import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
 import { readScorecard, scoreRows, sizeHint } from "./constance-scorecard.mjs";
@@ -30,7 +32,7 @@ import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
 import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
-import { store, ENV, arg, out, fail, writeAtomic, readData, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
+import { store, ENV, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
 
 export { isProtectedPath, cleanupRejected };
 
@@ -463,6 +465,18 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   // A non-seated account's login lives in its own home: pin the CLI to it, and
   // that home is the agent's own, so it is writable inside the sandbox too.
   const acctEnv = accountEnv(agent, job.account?.id);
+  // How much of the worker sandbox this job gets (settings.json
+  // constanceSandboxLevels, constance-levels.mjs): copies always run strict —
+  // their worktree is a fresh branch, never a relaxed host run — and a
+  // project-folder job asks resolveLevel for its agent and folder. Any failure
+  // to read the level falls back to strict: never to the host.
+  let lvl;
+  if (job.worktree) {
+    lvl = { level: "strict", extraRead: [], network: false, banner: false, why: "copies always run in the standard sandbox" };
+  } else {
+    try { lvl = resolveLevel(readSettings(), agent, rd, Date.now(), { home: ENV.HOME, project: rd }); }
+    catch (e) { lvl = { level: "strict", extraRead: [], network: false, banner: false, why: `sandbox level unreadable: ${e.message}` }; }
+  }
   // Prompts are off, so the agent only ever runs inside the sandbox: write access
   // to this worktree (or project), its own config/login folders and a fresh temp
   // folder. If it can't be sandboxed, nothing launches.
@@ -485,7 +499,19 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       if (!fs.existsSync(cdir) && !insidePlugins(rd, ENV)) { try { fs.mkdirSync(cdir, { recursive: true }); excludeDoneFiles(rd); } catch {} }
       readOnly.push(cdir);
     }
-    box = sandboxLaunch(launchCommand(agent, job.prompt), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly });
+    if (lvl.level === "host") {
+      // The owner relaxed this one agent+folder to no sandbox at all (a timed,
+      // bannered level — constance-levels.mjs): the agent runs on the host with
+      // the full session, and every such run is logged.
+      const hostArgv = launchCommand(agent, job.prompt);
+      if (!hostArgv) throw new Error(`${agent} has no launch command`);
+      box = { cmd: hostArgv, env: { ...ENV, ...acctEnv } };
+      store.log({ kind: "host", job: job.id, agent, worker: job.worker, text: `Job ${job.id} ran on the host with no sandbox: ${lvl.why}` });
+    } else if (lvl.level === "extended") {
+      box = sandboxLaunch(launchCommand(agent, job.prompt), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly, extraRead: lvl.extraRead });
+    } else {
+      box = sandboxLaunch(launchCommand(agent, job.prompt), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly });
+    }
   } catch (e) {
     fs.closeSync(fd);
     store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(not launched: ${e.message})`; });
@@ -495,8 +521,16 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   const [cmd, ...args] = box.cmd;
   const child = spawn(cmd, args, { cwd: rd, env: box.env, detached: true, stdio: ["ignore", fd, fd] });
   child.unref();
-  store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "running"; j.pid = child.pid; j.startedAt = Date.now(); j.log = logPath; });
+  store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "running"; j.pid = child.pid; j.startedAt = Date.now(); j.log = logPath; j.sandboxLevel = lvl.level; j.levelWhy = lvl.why; });
   store.log({ kind: "handoff", job: job.id, agent, worker: job.worker, account: accountLabel, files, text: job.task });
+  // The job log gets one record per launch (job-log.jsonl): the command with
+  // the prompt masked, the sandbox level and the model (null = unknown, never
+  // guessed). A failed write is a log line, never a launch failure.
+  try {
+    appendRecord(store.dir || stateDir(), jobRecord({ ...job, status: "running" }, { cmd: box.cmd, sandboxLevel: lvl.level, cwd: rd, model: null }));
+  } catch (e) {
+    store.log({ kind: "note", job: job.id, text: `job log not written: ${e.message}` });
+  }
 }
 
 // Held copies start by themselves, oldest first and one at a time per agent, as
