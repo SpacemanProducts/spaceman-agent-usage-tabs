@@ -628,6 +628,15 @@ function jsonReport(text) {
   return a >= 0 && z > a && ok(t.slice(a, z + 1));
 }
 
+// The antigravity brain's report is judged on every run, JSON envelope or
+// plain prose: judgeResult fails a prose-only run ('no JSON result object')
+// and a denied status the same way it does on structured output. Other
+// brains return null — their exit code alone is the verdict.
+export function judgeBrainRun(agentId, code, report) {
+  if (agentId !== "antigravity") return null;
+  return judgeResult({ code, stdout: report });
+}
+
 // The token count one agy brain run reported (judgeResult's {input, output,
 // total} shape): the total when the source gave one, else the reported parts
 // summed. null when nothing usable was reported — a missing count is never a 0.
@@ -803,12 +812,12 @@ export async function drive() {
     // object in the report file: judgeResult reads its status, text and wall.
     // stdout and stderr share the report fd (the spawn's stdio below), so there
     // is no separate stderr to pass — a denial still fails via the JSON status.
-    let judged = null;
-    if (b.id === "antigravity" && jsonReport(report)) {
-      judged = judgeResult({ code, stdout: report });
-      report = judged.text;
+    let judged = judgeBrainRun(b.id, code, report);
+    if (judged && jsonReport(report)) {
       // The goal's final report is read back from this file: keep the text,
-      // not the JSON envelope.
+      // not the JSON envelope. A non-JSON report keeps its original text —
+      // judged.text is "" there and must never overwrite it.
+      report = judged.text;
       try { writeAtomic(reportPath, judged.text); } catch {}
     }
     // agy --print leaves no transcript folder-usage.py reads, so a headless
