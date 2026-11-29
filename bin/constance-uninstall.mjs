@@ -62,10 +62,11 @@ const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { retu
 // Same rule as bin/constance-worktree.mjs worktreeRoot(), but never process.env:
 // the caller's home/env options decide, so tests stay inside a fake home.
 // /var/tmp is only for the real user's own home — under a fake HOME (tests,
-// sandboxes) the root falls back to <home>/.cache so a dry run against a temp
-// home never plans to remove the owner's real worktrees. os.userInfo() reads
-// the passwd entry, so it is not fooled by an overridden $HOME the way
-// os.homedir() is.
+// sandboxes) there is no safe default at all, so the root is skipped (null)
+// rather than guessed: a dry run against a temp home must never plan to
+// remove the owner's real worktrees, and recorded worktrees are skipped with
+// it. os.userInfo() reads the passwd entry, so it is not fooled by an
+// overridden $HOME the way os.homedir() is.
 function defaultWorktreeRoot(home, env = {}) {
   if (env && env.CONSTANCE_WORKTREES) return env.CONSTANCE_WORKTREES;
   let realHome = "";
@@ -73,7 +74,7 @@ function defaultWorktreeRoot(home, env = {}) {
   if (realHome && home && path.resolve(home) === realHome && fs.existsSync("/var/tmp")) {
     return "/var/tmp/constance-worktrees";
   }
-  return path.join(home, ".cache", "constance-worktrees");
+  return null;
 }
 
 // Every constance* state dir (instances A/B/C plus -shared) inside the plugin's
@@ -162,7 +163,11 @@ export function plan({
   stateHome = path.resolve(stateHome || path.join(home, ".local", "state"));
   dataHome = path.resolve(dataHome || path.join(home, ".local", "share"));
   cacheHome = path.resolve(cacheHome || path.join(home, ".cache"));
-  const wtRoot = path.resolve(worktrees || defaultWorktreeRoot(home, env));
+  // worktrees may be null: a fake home with no CONSTANCE_WORKTREES skips the
+  // worktree root entirely (see defaultWorktreeRoot).
+  const wtOpt = worktrees || defaultWorktreeRoot(home, env);
+  const wtRoot = wtOpt ? path.resolve(wtOpt) : "";
+  const worktreesSkipped = !wtRoot;
   const stateDir = path.join(stateHome, "omarchy", "agent-usage-tabs");
 
   const remove = [];
@@ -185,8 +190,13 @@ export function plan({
       else addRemove(p, "Constance job state (jobs, queue, logs, wall/spare/held files)");
     }
   }
-  for (const [wt, repo] of worktreeDirs(wtRoot, recorded)) {
-    if (exists(wt)) addRemove(wt, "Constance copy worktree", { kind: "worktree", repo });
+  // Skipped entirely when there is no safe root: jobs.json records can name
+  // real /var/tmp worktrees even under a fake home, so nothing worktree-shaped
+  // is planned for removal in that case.
+  if (wtRoot) {
+    for (const [wt, repo] of worktreeDirs(wtRoot, recorded)) {
+      if (exists(wt)) addRemove(wt, "Constance copy worktree", { kind: "worktree", repo });
+    }
   }
   for (const proj of projects) {
     const cdir = path.join(path.resolve(proj), ".constance");
@@ -224,7 +234,7 @@ export function plan({
   addKeep(accounts, "Omarchy's own agent account records, not the plugin's");
   for (const rel of AGENT_CONFIGS) addKeep(path.join(home, rel), "the owner's agent config/login — never touched");
 
-  return { scope, home, stateDir, worktreeRoot: wtRoot, remove, keep, live };
+  return { scope, home, stateDir, worktreeRoot: wtRoot || null, worktreesSkipped, remove, keep, live };
 }
 
 const real = (p) => { try { return fs.realpathSync(p); } catch { return path.resolve(p); } };
@@ -235,8 +245,9 @@ const inside = (p, root) => p === root || p.startsWith(root + path.sep);
 // project — is refused even if a plan entry names it.
 function allowedRoots({ home, worktreeRoot, env = {} }) {
   const roots = [real(home)];
-  const wt = real(worktreeRoot || defaultWorktreeRoot(home, env));
-  if (!roots.includes(wt)) roots.push(wt);
+  const wt = worktreeRoot || defaultWorktreeRoot(home, env);
+  const r = wt ? real(wt) : "";
+  if (r && !roots.includes(r)) roots.push(r);
   return roots;
 }
 
@@ -310,6 +321,7 @@ function removePath(p, resolved, lines) {
 // {status, stdout, stderr}; home/worktreeRoot define the allowed roots.
 export function run(planResult, { dryRun = true, git = defaultGit, home, worktreeRoot, force = false, env = {} } = {}) {
   const lines = [];
+  if (planResult.worktreesSkipped) lines.push("worktrees skipped: fake home without CONSTANCE_WORKTREES");
   const live = Array.isArray(planResult.live) ? planResult.live : [];
   if (live.length) {
     const ids = live.map((j) => `${j.id} (${j.status})`).join(", ");
