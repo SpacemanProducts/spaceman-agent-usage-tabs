@@ -42,7 +42,7 @@ const writeData = (claudeSession = 0.1) => fs.writeFileSync(dataFile, JSON.strin
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ]}));
 writeData();
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceUseItOrLoseIt: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceUseItOrLoseIt: false, constanceFirstRunDone: true }));
 
 // Fake grok: the done file path is in the prompt (last argument); it edits the one file
 // the prompt allows and commits it, like the fake in constance.test.mjs but with no
