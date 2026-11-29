@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 // The header terminal button: bin/agent-here.sh starts the default agent in the folder picked in the panel.
 const here = path.dirname(fileURLToPath(import.meta.url));
-const script = path.join(here, "agent-here.sh"), squad = path.join(here, "squad.sh");
+const script = path.join(here, "agent-here.sh"), lister = path.join(here, "list-repos.sh");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "agent-here-test-"));
 const home = path.join(tmp, "home"), bin = path.join(home, ".local/bin"), proj = path.join(tmp, "proj");
 fs.mkdirSync(bin, { recursive: true }); fs.mkdirSync(proj);
@@ -13,7 +13,7 @@ fs.writeFileSync(path.join(bin, "omarchy-agent"), '#!/bin/bash\necho "agent $* i
 const gitEnv = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
 const env = (e) => ({ PATH: "/usr/bin:/bin", HOME: home, SQUAD_PROJECTS: proj, ...gitEnv, ...e });
 const run = (e = {}) => spawnSync("bash", [script], { encoding: "utf8", input: "\n", env: env(e) });
-const repos = () => spawnSync("bash", [squad, "--repos"], { encoding: "utf8", env: env({}) }).stdout.trim().split("\n").filter(Boolean);
+const repos = () => spawnSync("bash", [lister], { encoding: "utf8", env: env({}) }).stdout.trim().split("\n").filter(Boolean);
 const real = (p) => fs.realpathSync(p);
 for (const n of ["alpha", "beta"]) { fs.mkdirSync(path.join(proj, n)); spawnSync("git", ["init", "-q", path.join(proj, n)]); }
 
