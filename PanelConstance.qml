@@ -267,6 +267,7 @@ Column {
           // The rail is the usage ramp reversed: red at the left (max lead),
           // green at the right (max delegation).
           gradient: Gradient {
+            orientation: Gradient.Horizontal
             GradientStop { position: 0.0; color: UsageColors.gradient(1 - 0.0, root.panelUsage) }
             GradientStop { position: 0.2; color: UsageColors.gradient(1 - 0.2, root.panelUsage) }
             GradientStop { position: 0.4; color: UsageColors.gradient(1 - 0.4, root.panelUsage) }
