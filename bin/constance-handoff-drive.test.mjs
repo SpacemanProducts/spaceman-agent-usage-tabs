@@ -72,7 +72,7 @@ writeData();
 // Devin's copy limit is capped at 2 — exactly this goal's two devin jobs —
 // so plan-while-jobs-run (shouldPlan/freeSlots) sees no free session slot
 // while the workers run and no extra "Step: plan" brain session starts.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceSelfMerge: false, constanceUseItOrLoseIt: false, constanceMaxCopiesByAgent: { devin: 2 } }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceSelfMerge: false, constanceUseItOrLoseIt: false, constanceMaxCopiesByAgent: { devin: 2 }, constanceFirstRunDone: true }));
 
 // Fake devin (a copy in its own worktree) and fake grok (in the project folder):
 // each edits the one file its prompt allows and commits. Grok first tries to write
