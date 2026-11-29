@@ -46,7 +46,7 @@ Column {
   Repeater {
     model: [
       { n: "1", t: "One glance is enough — the bar number and each tab's chip colors are the session and weekly meters: green under 60%, amber to 85%, red above. A reset plays a cha-ching and flashes the chip." },
-      { n: "2", t: "Click any tab for its limits, models and tokens by day. Drag chips to reorder; the gear holds the switches, and CS / C run Claude Squad and Constance." },
+      { n: "2", t: "Click any tab for its limits, models and tokens by day. Drag chips to reorder; the gear holds the switches, and C runs Constance." },
       { n: "3", t: "Only installed agents get a tab, and only plan limits, usage and resets are shown — never credit balances or spend. Logins are read-only; nothing is sent anywhere but each vendor's own endpoint." }
     ]
     delegate: Rectangle {
