@@ -600,7 +600,7 @@ Column {
             cursorShape: Qt.PointingHandCursor
             onClicked: root.writeSetting(["constancePractice", String(!root.constancePractice)])
           }
-          PanelToolTip { visible: pracArea.containsMouse; text: "Dry run, on for now: she plans and writes every handoff prompt to the log, but launches nothing and changes no files"; fontFamily: root.fontFamily }
+          PanelToolTip { visible: pracArea.containsMouse; text: "Dry run: she plans and writes every handoff prompt to the log, but launches nothing and changes no files. Off by default."; fontFamily: root.fontFamily }
         }
       }
       Text {
