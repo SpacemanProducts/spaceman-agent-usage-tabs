@@ -39,7 +39,7 @@ process.env.CONSTANCE_PROC = proc;
 // window). The goal's dir is a plain folder — a held job never reaches
 // launchJob, so no git repo or worktree is ever needed.
 fs.mkdirSync(tabs, { recursive: true });
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
