@@ -186,10 +186,12 @@ function battery(w, commands = SAFE_COMMANDS(w), timeoutMs = 60000) { for (const
 // ------------------------------------------------- a running goal, real args
 // jobs.json is written directly (no driver): a running goal, one finished job,
 // one waiting job and one really-running job (a live process whose cmdline says
-// "grok", so sweep's alive() check keeps it running). Practice mode is the
-// default with no settings.json, so delegate logs prompts instead of launching.
+// "grok", so sweep's alive() check keeps it running). Practice mode is off by
+// default since job 921, so this world turns it on: delegate logs prompts
+// instead of launching.
 {
   const w = world(); writeData(w);
+  fs.writeFileSync(path.join(w.tabs, "settings.json"), JSON.stringify({ constancePractice: true }));
   const fake = spawn("bash", ["-c", "exec -a grok sleep 300"], { detached: true, stdio: "ignore" });
   fake.unref();
   const g = { id: "g1", text: "1. add a\n2. add b", dir: w.proj, items: ["add a", "add b"], status: "running",
@@ -241,7 +243,7 @@ function battery(w, commands = SAFE_COMMANDS(w), timeoutMs = 60000) { for (const
   const w3 = JSON.parse(ok(w, "wait", "--timeout", "1").stdout);
   assert.equal(w3.review, null);
   assert.deepEqual(w3.stillRunning.map((j) => j.id), [3]);
-  // status sees the same world; practice is on (no settings.json).
+  // status sees the same world; practice is on (its settings.json).
   const st = JSON.parse(ok(w, "status").stdout);
   assert.equal(st.goal.id, "g1"); assert.equal(st.practice, true);
   assert.ok(st.jobs.some((j) => j.id === 3 && j.status === "running"));

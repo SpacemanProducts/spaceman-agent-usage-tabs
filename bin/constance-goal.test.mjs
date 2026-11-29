@@ -16,6 +16,8 @@ execFileSync("git", ["-C", repo, "init", "-q"]);
 const soon = (h) => new Date(Date.now() + h * 3600e3).toISOString();
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "claude", installed: true, signedIn: true, limits: [{ title: "Session", percent: 0.1, resetsAt: soon(4) }, { title: "Weekly", percent: 0.1, resetsAt: soon(150) }] }] }));
+// Practice is off by default since job 921; this test only reads her prompt.
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true }));
 const got = path.join(root, "prompt.txt");
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash\nprintf '%s' "\${@: -1}" > "${got}"\necho done\n`, { mode: 0o755 });
 fs.writeFileSync(path.join(bin, "busctl"), "#!/bin/bash\nsleep 30\n", { mode: 0o755 });
