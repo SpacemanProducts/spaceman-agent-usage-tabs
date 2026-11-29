@@ -66,19 +66,26 @@ function changedFiles(dir, commit) {
   return r.status === 0 ? r.stdout.split("\n").filter(Boolean) : [];
 }
 
+const ARG_MAX_BYTES = 100_000;
+
 // What she needs to review one finished job: its report, changed files, guard
 // result, earlier jobs in this goal that touched the same files, and its log's
 // tail. `wait` returns it; a review step gets one per job in its prompt.
+// One job's report or task inside a review prompt: long ones are cut, with where to read the rest.
+export const PACKET_MAX = 6000;
+const clipText = (t, where) => typeof t === "string" && t.length > PACKET_MAX
+  ? `${t.slice(0, PACKET_MAX)}\n… [cut: ${t.length - PACKET_MAX} more characters${where ? `; read the rest in ${where}` : ""}]` : t;
+
 export function reviewPacket(next, s) {
   const files = changedFiles(next.dir, next.commit);
   // Earlier finished, merged or accepted jobs in this goal that changed the same files: check against them first.
   const earlier = s.jobs.filter((j) => j.id !== next.id && j.goal === next.goal && ["finished", "merged", "accepted"].includes(j.status) && (j.finishedAt || 0) <= (next.finishedAt || 0))
     .map((j) => ({ id: j.id, agent: j.agent, commit: j.commit, shared: overlaps(changedFiles(j.dir, j.commit), files) })).filter((x) => x.shared.length);
   let tail = ""; try { tail = fs.readFileSync(next.log, "utf8").slice(-2500); } catch {}
-  return { id: next.id, agent: next.agent, worker: next.worker || null, dir: runDir(next), files: next.files, task: next.task, summary: reviewText(next.agent, next.summary), commit: next.commit, changedFiles: files,
+  return { id: next.id, agent: next.agent, worker: next.worker || null, dir: runDir(next), files: next.files, task: clipText(next.task), summary: clipText(reviewText(next.agent, next.summary), next.log), commit: next.commit, changedFiles: files,
     ...(next.status === "merged" ? { selfMerged: true } : {}),
     guardViolation: next.guardViolation || null,
-    checkAgainst: earlier, logTail: reviewText(next.agent, tail) };
+    checkAgainst: earlier.slice(-10), logTail: reviewText(next.agent, tail) };
 }
 
 // The driver's view of a goal's open work, for nextStep(): jobs ready for her
@@ -754,7 +761,20 @@ export async function drive() {
     const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false });
     const reportPath = path.join(store.dir, `report-${g.id}.txt`);
     const fd = fs.openSync(reportPath, "w");
-    const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: ["ignore", fd, fd] });
+    // Linux refuses a single argument near 128 KiB (spawn E2BIG), which killed the driver. A longer
+    // one goes into a file: Claude Code reads it on stdin, other leads are told to open it.
+    let input = "ignore";
+    const long = args.findIndex((a) => Buffer.byteLength(a) > ARG_MAX_BYTES);
+    if (long >= 0) {
+      const file = path.join(store.dir, `prompt-${g.id}.txt`);
+      fs.writeFileSync(file, args[long], { mode: 0o600 });
+      if (cmd === "claude") {
+        args[long] = "Your instructions for this step are the text piped in on standard input. Follow them.";
+        input = fs.openSync(file, "r");
+      } else args[long] = `Your instructions for this step are in the file ${file}. Read all of it, then follow it.`;
+    }
+    const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: [input, fd, fd] });
+    if (input !== "ignore") fs.closeSync(input);
     store.update((s) => { s.goal.started = true; s.goal.brainPid = brain.pid; s.goal.brainId = b.id; s.goal.brainModel = model; s.goal.session = session; });
     store.log({ kind: "step", step: kind, model, text: `Step ${memoryOf(store.read().goal).steps.at(-1)?.n}: ${kind === "review" ? `review of job${batch.length === 1 ? "" : "s"} ${batch.map((j) => j.id).join(", ")}` : "planning"} in a fresh session (${prompt.length} prompt chars)${resumed ? `, after ${resumed}` : ""}.` });
     // Every step leaves a route line: the step, the model she actually runs on,
