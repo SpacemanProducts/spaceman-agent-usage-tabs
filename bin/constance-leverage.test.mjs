@@ -49,11 +49,11 @@ for (const spentPct of [0, 0.4, 0.49]) {
   assert.equal(l.perPct, null);
   assert.equal(l.perSession, null);
   assert.equal(l.vsTarget, null);
-  assert.equal(l.label, "not enough Opus spent to measure yet");
+  assert.equal(l.label, "not enough Lead Chef usage to measure yet");
 }
 assert.equal(leverage({ tokens: 31e6, spentPct: 12.5, name: "Sonnet" }).label, "2.5M per 1% (target 10M)");
 assert.equal(leverage({ tokens: "x", spentPct: 12.5 }).label, "no worker tokens to measure yet");
-assert.equal(leverage({}).label, "not enough Opus spent to measure yet");
+assert.equal(leverage({}).label, "not enough Lead Chef usage to measure yet");
 
 // Samples file: append, read back, filter by sinceAt, skip broken lines.
 const file = path.join(dir, "samples.jsonl");
