@@ -54,6 +54,7 @@ exit 0
 
 const writeSettings = (levels) => fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
   constancePractice: false,
+  constanceFirstRunDone: true,
   ...(levels ? { constanceSandboxLevels: levels } : {}),
 }));
 
