@@ -31,11 +31,12 @@ const kilo = (extra = {}) => ag("kilo", extra);
   assert.equal(v.worst, null);
   assert.equal(v.reason, FALLBACK_NOTE);
 }
-// ---- But a stale snapshot can't prove it stays signed in: cantRead is refused.
+// ---- A freeOnly agent has no meters to go stale: cantRead falls back even on a stale snapshot.
 {
   const v = judge(kilo({ cantRead: "Can't read" }), stale);
-  assert.equal(v.available, false);
-  assert.equal(v.reason, "can't read its limits");
+  assert.equal(v.available, true);
+  assert.equal(v.fallback, true);
+  assert.equal(v.reason, FALLBACK_NOTE);
 }
 // ---- Ordinary refusals still win before the fallback is considered.
 {
@@ -55,7 +56,8 @@ const kilo = (extra = {}) => ag("kilo", extra);
   assert.equal(v.reason, "can't read its limits");
   assert.equal(v.fallback, undefined, "a paid-capable agent never becomes a fallback");
   const devinStale = judge(ag("devin", { cantRead: "x" }), stale);
-  assert.equal(devinStale.reason, "can't read its limits", "devin's fallback also needs freshness");
+  assert.equal(devinStale.reason, FALLBACK_NOTE, "devin (freeOnly) falls back on a stale cantRead too");
+  assert.equal(judge(ag("grok", { cantRead: "x" }), stale).reason, "can't read its limits", "a stale paid-capable agent is still refused");
 }
 // ---- preferOrder: a fallback row ranks after every other OPEN agent,
 // even with a much better scorecard record and a perfect worst reading.
