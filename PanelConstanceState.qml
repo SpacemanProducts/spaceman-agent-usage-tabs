@@ -214,8 +214,9 @@ Item {
   function constanceClaudeLine() {
     var p = root.constance.pace, parts = []
     if (p && p.windows) for (var i = 0; i < p.windows.length; i++) parts.push(p.windows[i].title + " " + Math.round(Number(p.windows[i].used) * 100) + "%")
-    if (parts.length) return "Claude Code (" + root.constanceModel + ") — " + parts.join(" · ")
-    return "Claude Code (" + root.constanceModel + ")" + (p && p.mode && p.mode !== "normal" ? " — " + p.mode + " pace" : "")
+    var chef = root.constanceModel ? "Lead Chef (" + root.constanceModel + ")" : "Lead Chef"
+    if (parts.length) return chef + " — " + parts.join(" · ")
+    return chef + (p && p.mode && p.mode !== "normal" ? " — " + p.mode + " pace" : "")
   }
   // The agent list split for display: Constance herself, agents she can use right now (free agents
   // plus anyone holding a running job), agents waiting on a limit to reset, and the rest.
