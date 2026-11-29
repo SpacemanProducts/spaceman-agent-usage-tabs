@@ -62,7 +62,7 @@ export function makeWorld(prefix) {
     { id: "copilot", installed: true, signedIn: true, limits: [{ title: "Monthly", percent: 0.94 }] }] }));
   writeData();
   // Practice mode is on by default; the loop tests switch it per goal.
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
   // Fake grok: the done file path is in the prompt (last argument). Waits for a go-file so the test can
   // look at a running job. A read-only job only reports; an editing job writes the file named in
   // "Only edit these files: X." and commits it — except "add g", which also leaves a stray file.
