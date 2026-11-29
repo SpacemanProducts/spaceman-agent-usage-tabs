@@ -136,7 +136,7 @@ export function brainCommand({ brain, model, role, prompt, session, resume } = {
   if (id === "antigravity") {
     return {
       cmd: "agy",
-      args: ["--dangerously-skip-permissions", "--output-format", "text",
+      args: ["--dangerously-skip-permissions", "--output-format", "json",
         ...(model ? ["--model", model] : []), "-p", text],
     };
   }
