@@ -138,22 +138,74 @@ Column {
     id: constanceInstanceBox
     width: parent.width
     spacing: Style.space(4)
-    InstanceSwitcher {
-      id: constanceInstanceSwitcher
+    // The switcher doubles as her screen title ("‹ Constance A · folder ›"):
+    // the label gets the C button's six-stripe gradient (PanelSubViews
+    // HeaderButton `stripes`) behind white outlined text. The stripes and the
+    // covering text are measured from the same label()/font the switcher draws,
+    // via the hidden Texts below; the opaque stripes hide the switcher's own
+    // label and the Text on top redraws it.
+    Item {
+      id: constanceTitle
       width: parent.width
-      canAdd: root.constanceNextAddId() !== ""
-      addLabel: "+ " + root.constanceNextAddId()
-      onAddClicked: root.constanceAddInstance()
-      ids: root.constanceSwitchIds()
-      index: root.constanceSwitchIndex()
-      folder: root.constanceSwitchFolder()
-      foreground: root.foreground
-      dim: root.dim
-      fontFamily: root.fontFamily
-      onMoved: function(i) {
-        root.constanceSwitchMoved(i)
-        // step()'s write to index removed the binding above; restore it.
-        index = Qt.binding(function() { return root.constanceSwitchIndex() })
+      height: constanceInstanceSwitcher.implicitHeight
+      readonly property real arrowW: arrowMeasure.implicitWidth + Style.space(12)
+      readonly property real labelX: arrowW + Style.space(6)
+      readonly property real labelY: Style.space(3)
+      InstanceSwitcher {
+        id: constanceInstanceSwitcher
+        width: parent.width
+        height: implicitHeight
+        canAdd: root.constanceNextAddId() !== ""
+        addLabel: "+ " + root.constanceNextAddId()
+        onAddClicked: root.constanceAddInstance()
+        ids: root.constanceSwitchIds()
+        index: root.constanceSwitchIndex()
+        folder: root.constanceSwitchFolder()
+        foreground: root.foreground
+        dim: root.dim
+        fontFamily: root.fontFamily
+        onMoved: function(i) {
+          root.constanceSwitchMoved(i)
+          // step()'s write to index removed the binding above; restore it.
+          index = Qt.binding(function() { return root.constanceSwitchIndex() })
+        }
+      }
+      Text { id: arrowMeasure; visible: false; textFormat: Text.PlainText; text: "‹"; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Text { id: titleMeasure; visible: false; textFormat: Text.PlainText; text: constanceInstanceSwitcher.label(); font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Item {
+        x: constanceTitle.labelX - 1
+        y: constanceTitle.labelY - 1
+        width: titleMeasure.implicitWidth + 2
+        height: titleMeasure.implicitHeight + 2
+        Rectangle {
+          anchors.fill: parent
+          radius: Style.cornerRadius
+          color: "transparent"
+          clip: true
+          Repeater {
+            model: 6
+            Rectangle {
+              x: 0
+              y: index * parent.height / 6
+              width: parent.width
+              height: parent.height / 6
+              color: root.meterColor(index / 5)
+            }
+          }
+        }
+      }
+      Text {
+        x: constanceTitle.labelX
+        y: constanceTitle.labelY
+        width: titleMeasure.implicitWidth
+        height: titleMeasure.implicitHeight
+        textFormat: Text.PlainText
+        text: constanceInstanceSwitcher.label()
+        color: "#ffffff"
+        style: Text.Outline
+        styleColor: Qt.rgba(0, 0, 0, 0.65)
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
       }
     }
     InstanceOverview {
