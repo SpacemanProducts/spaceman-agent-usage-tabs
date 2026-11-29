@@ -497,6 +497,17 @@ Column {
               font.pixelSize: Style.font.caption
             }
             Text {
+              visible: (jobCard.modelData.routeWhy || "") !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              maximumLineCount: 1
+              elide: Text.ElideRight
+              text: "why here: " + jobCard.modelData.routeWhy
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            Text {
               visible: jobCard.open && text !== ""
               width: parent.width
               textFormat: Text.PlainText
