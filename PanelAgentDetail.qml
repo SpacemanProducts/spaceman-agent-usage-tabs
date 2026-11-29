@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell.Io
 import qs.Commons
 import qs.Ui
 import "panel/widgets"
@@ -14,6 +15,11 @@ Column {
   spacing: Style.space(12)
   width: parent.width
   visible: root.showDetail
+
+  // Agents whose own CLI reports a live model list: exactly the keys of
+  // COMMANDS in bin/live-models.mjs (also the agents refresh-models.mjs runs).
+  readonly property var liveModelAgents: ["antigravity", "grok", "opencode", "devin", "kiro", "codex"]
+  readonly property bool hasLiveModels: liveModelAgents.indexOf(String(root.agent && root.agent.id ? root.agent.id : "")) >= 0
 
   // One meter row: title and % used, the bar, and the reset countdown.
   component LimitRow: Column {
@@ -311,9 +317,77 @@ Column {
     width: parent.width
     spacing: Style.space(6)
 
-    PanelSectionHeader {
+    // One calm line when a refresh fails; cleared by the next try or a good exit.
+    property string modelsRefreshError: ""
+
+    // Child of this Item (a Column), never a direct child of KeyboardPanel.
+    Process {
+      id: modelsRefresh
+      running: false
+      onExited: function(code) {
+        modelsRefreshError = code === 0 ? "" : "Refresh didn't work (exit " + code + ")."
+      }
+    }
+
+    Item {
       width: parent.width
-      text: "MODELS" + (root.agent && root.agent.modelScope ? " · " + String(root.agent.modelScope).toUpperCase() : "")
+      height: Math.max(modelsHeader.implicitHeight, refreshModels.visible ? refreshModels.implicitHeight : 0)
+
+      PanelSectionHeader {
+        id: modelsHeader
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        text: "MODELS" + (root.agent && root.agent.modelScope ? " · " + String(root.agent.modelScope).toUpperCase() : "")
+      }
+
+      // Small text button, same style as the "more models" row below; only for
+      // agents with a live list. Runs bin/refresh-models.mjs like the collector.
+      Text {
+        id: refreshModels
+        visible: hasLiveModels
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        text: modelsRefresh.running ? "Refreshing…" : "Refresh models"
+        color: refreshArea.containsMouse && !modelsRefresh.running ? root.foreground : root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        MouseArea {
+          id: refreshArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: Qt.PointingHandCursor
+          enabled: !modelsRefresh.running
+          onClicked: {
+            modelsRefreshError = ""
+            modelsRefresh.command = ["node", root.pluginDir + "/bin/refresh-models.mjs", String(root.agent.id), "--notify", String(root.setting("notifyThreshold", 95)), "--volume", String(root.resetSound ? root.resetVolume : 0)]
+            modelsRefresh.running = true
+          }
+        }
+      }
+    }
+
+    // Freshness note for the models list, dim like the planNote caption above.
+    Text {
+      visible: root.showDetail && String(root.agent.modelsNote || "") !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      text: root.agent ? String(root.agent.modelsNote || "") : ""
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+    }
+
+    Text {
+      visible: modelsRefreshError !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      text: modelsRefreshError
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      elide: Text.ElideRight
     }
 
     Repeater {
