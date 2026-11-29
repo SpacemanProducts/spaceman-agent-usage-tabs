@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import Quickshell.Io
 import qs.Commons
 import qs.Ui
 import "panel/widgets"
@@ -13,6 +14,15 @@ Column {
   property var root
   // The CSV export Process, still owned by Panel.qml (replaces the `csvExporter` id).
   property var csvExporter
+  // One calm line when an on-demand plan re-check exits non-zero.
+  property string planRecheckError: ""
+
+  // plan-recheck drops the marker collect.mjs watches, then the collector run
+  // re-reads every plan now. Same --notify/--volume args the panel's own
+  // collector Process uses (PanelDataIO.qml).
+  function planRecheckCommand() {
+    return ["sh", "-c", 'node "$1"/bin/constance.mjs plan-recheck && node "$1"/bin/collect.mjs --notify ' + String(root.setting("notifyThreshold", 95)) + ' --volume ' + String(root.resetSound ? root.resetVolume : 0), "sh", root.pluginDir]
+  }
 
   // Sandbox access switches read the raw settings.json arrays (constanceKeyringAgents,
   // constanceBrainUnsandboxed); the FileView reloads userSettings after each write.
@@ -179,6 +189,48 @@ Column {
     width: parent.width
     textFormat: Text.PlainText
     text: "Drag a chip to reorder; the first tab becomes Omarchy's default agent. A tab you hide stays hidden until you show it again. Agents you install later appear automatically, at the end."
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    wrapMode: Text.WordWrap
+  }
+  // On-demand plan detection re-check: drops the marker collect.mjs watches,
+  // then runs the collector so every plan is re-read now. Child of this
+  // Column, never a direct child of KeyboardPanel.
+  Process {
+    id: planRecheck
+    running: false
+    environment: root.constanceInstanceEnv()
+    onExited: function(code) {
+      settingsView.planRecheckError = code === 0 ? "" : "Re-check didn't work (exit " + code + ")."
+    }
+  }
+  // Small caption text button, same style as "Refresh models" in PanelAgentDetail.qml.
+  Text {
+    id: planRecheckLabel
+    textFormat: Text.PlainText
+    text: planRecheck.running ? "Re-checking…" : "Re-check plans"
+    color: planRecheckArea.containsMouse && !planRecheck.running ? root.foreground : root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    MouseArea {
+      id: planRecheckArea
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      enabled: !planRecheck.running
+      onClicked: {
+        settingsView.planRecheckError = ""
+        planRecheck.command = settingsView.planRecheckCommand()
+        planRecheck.running = true
+      }
+    }
+  }
+  Text {
+    visible: settingsView.planRecheckError !== ""
+    width: parent.width
+    textFormat: Text.PlainText
+    text: settingsView.planRecheckError
     color: root.dim
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption
