@@ -74,5 +74,10 @@ export function leadTokens(goal, records, agentId) {
     if (!Number.isFinite(start) || start < goal.startedAt || start > until || !Number.isFinite(amount) || amount < 0) continue;
     seen = true; total += amount;
   }
+  if (seen && total > 0) return total;
+  // agy leaves no folder-usage records, so the driver keeps each brain run's
+  // own reported total on the goal instead (constance-driverloop.mjs). Used
+  // only when the records give nothing — never added to them.
+  if (known(goal.leadTokens)) return goal.leadTokens;
   return seen ? total : null;
 }
