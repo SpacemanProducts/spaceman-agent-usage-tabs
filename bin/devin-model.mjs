@@ -14,7 +14,7 @@
 //   - when several windows are open, the one ending latest wins;
 //   - when every window has closed Devin is off (model null) unless
 //     settings.constanceDevinPlanQuota === true AND limitsReadable === true,
-//     in which case the CLI's own default model is used with free:false —
+//     in which case Devin runs with no --model (its own default), free:false —
 //     that spends the owner's paid plan quota, so it is opt-in only;
 //   - a missing constanceDevinPlanQuota setting means off.
 
@@ -125,10 +125,14 @@ function liveList(liveModels) {
   return [];
 }
 
-// -> { model: id|null, free: bool, until, why }
+// -> { on: bool, model: id|null, free: bool, until, why }
+// on:false = Devin is off. on:true with model null = run without --model
+// (only after the free windows, on the owner's plan quota).
 export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings = {}, limitsReadable = false } = {}) {
   const s = settings && typeof settings === "object" ? settings : {};
-  const readable = limitsReadable === true || s.limitsReadable === true;
+  // Only the caller's own limit reading counts; a settings value can never
+  // claim the limits are readable (that would open paid use).
+  const readable = limitsReadable === true;
   const nowMs = typeof now === "string" ? Date.parse(now) : Number(now);
   const at = Number.isFinite(nowMs) ? nowMs : Date.now();
   const live = liveList(liveModels);
@@ -141,23 +145,23 @@ export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings
   if (open.length) {
     const w = open.reduce((a, b) => (b.untilMs > a.untilMs ? b : a));
     const why = `free until ${w.until}${w.note ? ` — ${w.note}` : ""}`;
-    return { model: w.id, free: true, until: w.until, why };
+    return { on: true, model: w.id, free: true, until: w.until, why };
   }
   // A window still open whose model the CLI doesn't list is never passed to
   // `--model`; it reports unconfirmed rather than falling through to "ended".
-  if (openRaw.length) return { model: null, free: false, until: null, why: "model id not confirmed by the installed CLI" };
+  if (openRaw.length) return { on: false, model: null, free: false, until: null, why: "model id not confirmed by the installed CLI" };
 
   const ended = windows.length
     ? windows.reduce((a, b) => (b.untilMs > a.untilMs ? b : a)).until
     : "unknown";
-  const off = { model: null, free: false, until: null };
+  const off = { on: false, model: null, free: false, until: null };
   if (windows.length) {
     const why = `Devin's free models ended ${ended}; turn on 'may use my Devin plan quota' to keep using it`;
     if (s.constanceDevinPlanQuota === true && readable) {
       if (!live.length) return { ...off, why: "plan quota allowed but the installed CLI lists no models" };
-      // The CLI lists its families in priority order; the first variant is
-      // its default (Adaptive today). No default flag exists in `devin models`.
-      return { model: live[0].id, free: false, until: null, why: "free windows ended; using the CLI default on plan quota" };
+      // `devin models` marks no default, so none is guessed: model stays null
+      // with on:true, meaning "pass no --model and let Devin use its own default".
+      return { on: true, model: null, free: false, until: null, why: "free windows ended; Devin uses its own default model on your plan quota" };
     }
     return { ...off, why };
   }
