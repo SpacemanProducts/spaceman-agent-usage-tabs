@@ -628,6 +628,18 @@ function jsonReport(text) {
   return a >= 0 && z > a && ok(t.slice(a, z + 1));
 }
 
+// The token count one agy brain run reported (judgeResult's {input, output,
+// total} shape): the total when the source gave one, else the reported parts
+// summed. null when nothing usable was reported — a missing count is never a 0.
+export function agyRunTokens(tokens) {
+  if (!tokens || typeof tokens !== "object") return null;
+  const n = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const total = n(tokens.total);
+  if (total !== null) return total;
+  const parts = [n(tokens.input), n(tokens.output)].filter((v) => v !== null);
+  return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
+}
+
 // The driver's loop: run her brain one step at a time (constance-steps.mjs
 // decides which), sweeping jobs and filling slots while workers work, and
 // following a goal that hits her own limit wall to its reset. The helpers it
@@ -798,6 +810,11 @@ export async function drive() {
       // not the JSON envelope.
       try { writeAtomic(reportPath, judged.text); } catch {}
     }
+    // agy --print leaves no transcript folder-usage.py reads, so a headless
+    // brain run's tokens would never reach the lead count the Rev Meter shows:
+    // keep the run's own reported total on the goal, summed across runs.
+    const runTok = judged ? agyRunTokens(judged.tokens) : null;
+    if (runTok !== null) store.update((x) => { if (x.goal) x.goal.leadTokens = (Number.isFinite(x.goal.leadTokens) && x.goal.leadTokens >= 0 ? x.goal.leadTokens : 0) + runTok; });
     const close = (outcome) => store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome, code: code ?? -1, outChars: report.length }); x.goal.handoff = m; } });
     const now = store.read().goal;
     if (!now || now.status === "stopped") { close("stopped by the owner"); try { renderHandoffNow(); } catch {} return; }
