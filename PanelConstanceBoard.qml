@@ -387,6 +387,15 @@ Column {
           readonly property bool open: modelData.id !== null && root.constanceCardOpen === modelData.id
           readonly property bool stuck: !!modelData.stuck
           readonly property color tint: stuck ? root.orange : root.constanceStatusColor(modelData.status)
+          // Where the job was routed: "model: X · pool: Y · " ahead of the why line,
+          // only the non-empty parts; a missing route leaves the line exactly as before.
+          function whyHereText() {
+            var r = modelData.route || {};
+            var bits = [];
+            if (r.model) bits.push("model: " + r.model);
+            if (r.pool) bits.push("pool: " + r.pool);
+            return "why here: " + (bits.length ? bits.join(" · ") + " · " : "") + modelData.routeWhy;
+          }
           width: open ? cardFlow.width : cardFlow.half
           height: cardCol.implicitHeight + Style.space(14)
           radius: Style.cornerRadius
@@ -502,7 +511,7 @@ Column {
               textFormat: Text.PlainText
               maximumLineCount: 1
               elide: Text.ElideRight
-              text: "why here: " + jobCard.modelData.routeWhy
+              text: jobCard.whyHereText()
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
