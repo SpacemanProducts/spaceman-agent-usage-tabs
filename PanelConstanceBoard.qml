@@ -447,7 +447,7 @@ Column {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
-            // Stuck: why, in orange, open or closed. After a handoff: who Opus replaced.
+            // Stuck: why, in orange, open or closed. After a handoff: who the Lead Chef replaced.
             Text {
               visible: jobCard.stuck || (jobCard.open && !!jobCard.modelData.handedFrom)
               width: parent.width
@@ -460,14 +460,14 @@ Column {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
-            // Give it to Opus: on every running card Opus doesn't already have; filled orange when stuck.
+            // Give it to the Lead Chef: on every running card the Lead Chef doesn't already have; filled orange when stuck.
             MiniChip {
               visible: !!jobCard.modelData.canTakeOver && !root.constance.practice
               root: panelRoot
-              label: "Give it to Opus"
+              label: "Give it to the Lead Chef"
               strong: jobCard.stuck
               tint: jobCard.stuck ? root.orange : root.foreground
-              tip: "Stop " + jobCard.modelData.worker + " and let Opus finish this job in the same folder, with its partial changes and log. Same sandbox, guardrails and review."
+              tip: "Stop " + jobCard.modelData.worker + " and let the Lead Chef finish this job in the same folder, with its partial changes and log. Same sandbox, guardrails and review."
               onClicked: root.constanceTakeOver(jobCard.modelData.id)
             }
             // Closed: worker, title and the status word only. Time, tokens, items and
