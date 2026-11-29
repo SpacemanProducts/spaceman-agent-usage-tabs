@@ -13,22 +13,32 @@
           "id": "free",
           "name": "Free",
           "priceUsdMonth": 0,
-          "notes": "Free tier reported by agy.",
-          "unsure": false
+          "notes": "Free tier reported by agy; real reply has buckets 3p-weekly and 3p-5h.",
+          "unsure": false,
+          "windows": [
+            "5h",
+            "weekly"
+          ]
         },
         {
           "id": "google-ai-ultra-5x",
           "name": "Google AI Ultra 5x",
           "priceUsdMonth": 100,
-          "notes": "ambiguousWith: Google AI Ultra 20x; agy reports cannot tell the two apart.",
-          "unsure": false
+          "notes": "agy reports \"ultra\" for both Ultra plans; the user picks which.",
+          "unsure": false,
+          "ambiguousWith": [
+            "google-ai-ultra-20x"
+          ]
         },
         {
           "id": "google-ai-ultra-20x",
           "name": "Google AI Ultra 20x",
           "priceUsdMonth": 200,
-          "notes": "ambiguousWith: Google AI Ultra 5x; agy reports cannot tell the two apart.",
-          "unsure": false
+          "notes": "agy reports \"ultra\" for both Ultra plans; the user picks which.",
+          "unsure": false,
+          "ambiguousWith": [
+            "google-ai-ultra-5x"
+          ]
         }
       ],
       "pools": [
@@ -41,11 +51,6 @@
           "id": "gemini",
           "name": "Gemini models",
           "match": "^gemini"
-        },
-        {
-          "id": "orchestrator",
-          "name": "Orchestrator models",
-          "match": "^orchestrator"
         }
       ],
       "models": [
@@ -74,10 +79,10 @@
           "ids": [],
           "family": "orchestrator",
           "version": null,
-          "pool": "orchestrator",
+          "pool": null,
           "tier": "lead",
           "removal": null,
-          "note": "Pickable lead."
+          "note": "Pickable lead. Quota pool not checked yet."
         },
         {
           "name": "Claude Sonnet 5.5",
@@ -119,10 +124,10 @@
           "ids": [],
           "family": "orchestrator",
           "version": null,
-          "pool": "orchestrator",
+          "pool": null,
           "tier": "routine",
           "removal": null,
-          "note": "Tier not verified."
+          "note": "Tier not verified. Quota pool not checked yet."
         },
         {
           "name": "Gemini 4 Argon",
@@ -150,7 +155,9 @@
         },
         {
           "name": "Claude Sonnet 4.6",
-          "ids": ["claude-sonnet-4-6"],
+          "ids": [
+            "claude-sonnet-4-6"
+          ],
           "family": "claude",
           "version": "4.6",
           "pool": "claude-gpt",
@@ -160,7 +167,9 @@
         },
         {
           "name": "Claude Opus 4.6",
-          "ids": ["claude-opus-4-6-thinking"],
+          "ids": [
+            "claude-opus-4-6-thinking"
+          ],
           "family": "claude",
           "version": "4.6",
           "pool": "claude-gpt",
@@ -170,7 +179,9 @@
         },
         {
           "name": "GPT-OSS 120B",
-          "ids": ["gpt-oss-120b-medium"],
+          "ids": [
+            "gpt-oss-120b-medium"
+          ],
           "family": "gpt-oss",
           "version": "120b",
           "pool": "claude-gpt",
@@ -185,7 +196,9 @@
           "Gemini 4 Neon",
           "Orchestrator"
         ],
-        "hard": ["Claude Sonnet 5.5"],
+        "hard": [
+          "Claude Sonnet 5.5"
+        ],
         "routine": [
           "Gemini 4 Hydrogen",
           "Gemini 4 Carbon",
@@ -205,7 +218,10 @@
           "id": "pro",
           "name": "Pro",
           "priceUsdMonth": null,
-          "windows": ["5h", "weekly"],
+          "windows": [
+            "5h",
+            "weekly"
+          ],
           "notes": "Price not verified in this check.",
           "unsure": true
         },
@@ -213,7 +229,10 @@
           "id": "max",
           "name": "Max",
           "priceUsdMonth": 100,
-          "windows": ["5h", "weekly"],
+          "windows": [
+            "5h",
+            "weekly"
+          ],
           "notes": null,
           "unsure": false
         },
@@ -221,7 +240,9 @@
           "id": "ultra",
           "name": "Ultra",
           "priceUsdMonth": 200,
-          "windows": ["weekly"],
+          "windows": [
+            "weekly"
+          ],
           "notes": "No 5-hour limit when verified; weekly allowance is 10x Pro; Fable up to half.",
           "unsure": false
         }
@@ -260,9 +281,15 @@
         }
       ],
       "preference": {
-        "lead": ["Opus 5.5"],
-        "hard": ["Sonnet 5.5"],
-        "routine": ["Haiku 5.5"]
+        "lead": [
+          "Opus 5.5"
+        ],
+        "hard": [
+          "Sonnet 5.5"
+        ],
+        "routine": [
+          "Haiku 5.5"
+        ]
       },
       "freeWindows": []
     },
@@ -277,7 +304,9 @@
           "id": "pro-100",
           "name": "Pro",
           "priceUsdMonth": 100,
-          "windows": ["weekly"],
+          "windows": [
+            "weekly"
+          ],
           "notes": "No 5-hour limit for now.",
           "unsure": true
         },
@@ -285,7 +314,9 @@
           "id": "pro-200",
           "name": "Pro",
           "priceUsdMonth": 200,
-          "windows": ["weekly"],
+          "windows": [
+            "weekly"
+          ],
           "notes": "No 5-hour limit for now.",
           "unsure": true
         },
@@ -293,7 +324,9 @@
           "id": "pro-500",
           "name": "Pro",
           "priceUsdMonth": 500,
-          "windows": ["weekly"],
+          "windows": [
+            "weekly"
+          ],
           "notes": "No 5-hour limit for now.",
           "unsure": true
         }
@@ -312,7 +345,9 @@
         }
       ],
       "preference": {
-        "lead": ["GPT-6.2 Astra"],
+        "lead": [
+          "GPT-6.2 Astra"
+        ],
         "hard": [],
         "routine": []
       },
@@ -329,7 +364,9 @@
           "id": "ultra",
           "name": "Ultra",
           "priceUsdMonth": 200,
-          "windows": ["weekly"],
+          "windows": [
+            "weekly"
+          ],
           "notes": "One weekly pool.",
           "unsure": false
         }
@@ -348,7 +385,9 @@
         }
       ],
       "preference": {
-        "lead": ["Grok 4.7"],
+        "lead": [
+          "Grok 4.7"
+        ],
         "hard": [],
         "routine": []
       },
@@ -365,7 +404,9 @@
           "id": "max",
           "name": "Max",
           "priceUsdMonth": 100,
-          "windows": ["monthly"],
+          "windows": [
+            "monthly"
+          ],
           "notes": "20000 AI credits a month.",
           "unsure": false
         }
@@ -384,7 +425,9 @@
         }
       ],
       "preference": {
-        "lead": ["Opus 5.5"],
+        "lead": [
+          "Opus 5.5"
+        ],
         "hard": [],
         "routine": []
       },
