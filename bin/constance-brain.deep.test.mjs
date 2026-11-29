@@ -165,7 +165,7 @@ assert.equal(brainCommand({ brain: "Antigravity" }).cmd, "claude", "brain id is 
 assert.deepEqual(brainCommand({ brain: "claude", model: "", role: "R", prompt: "P", session: "s" }).args[2], "opus",
   "empty-string model falls back to opus");
 assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P" }).args,
-  ["--dangerously-skip-permissions", "--output-format", "text", "-p", "R\n\nP"],
+  ["--dangerously-skip-permissions", "--output-format", "json", "-p", "R\n\nP"],
   "agy omits --model for an empty-string model");
 assert.deepEqual(brainCommand({ brain: "antigravity", model: 0, role: "R", prompt: "P" }).args.includes("--model"), false,
   "agy omits --model for a falsy model");
