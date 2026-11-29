@@ -1,9 +1,9 @@
 #!/bin/bash
-# Shared by squad.sh (the CS button) and agent-here.sh (the header terminal button): the folder picker's list of recent
+# Shared by folder-picker.py / list-repos.sh and agent-here.sh (the header terminal button): the folder picker's list of recent
 # repos, the last folder used, and making a new project. Source it; it only defines variables and functions.
 state="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/agent-usage-tabs/squad-dir"
 is_repo() { [[ -n $1 ]] && git -C "$1" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
-# Squad branches from HEAD, so a fresh repo needs a first commit.
+# The folder picker and agent-here.sh branch from HEAD, so a fresh repo needs a first commit.
 init_repo() { git -C "$1" init -q && git -C "$1" commit -q --allow-empty -m "Initial commit"; }
 
 # The picker has three things: recent git repos, "Create a new project", and "Browse" for anywhere else.
