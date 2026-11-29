@@ -796,7 +796,7 @@ export async function drive() {
       report = judged.text;
       // The goal's final report is read back from this file: keep the text,
       // not the JSON envelope.
-      try { fs.writeFileSync(reportPath, judged.text); } catch {}
+      try { writeAtomic(reportPath, judged.text); } catch {}
     }
     const close = (outcome) => store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome, code: code ?? -1, outChars: report.length }); x.goal.handoff = m; } });
     const now = store.read().goal;

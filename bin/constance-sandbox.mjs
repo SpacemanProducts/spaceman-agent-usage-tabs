@@ -280,8 +280,33 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
 // the owner's session exports QT_QPA_PLATFORM=wayland;xcb, and with no display
 // socket inside, qml6 (even `qml6 --help`) and other Qt tools abort with
 // SIGABRT and leave a core dump instead of running headless.
-export function sandboxEnv(env = process.env, agent = "", withBus = false) {
-  const e = { ...env, TMPDIR: "/tmp", QT_QPA_PLATFORM: "offscreen" };
+//
+// Only allowlisted variables cross into the box (ENV_KEEP, ENV_KEEP_PREFIX), so a
+// token the owner exported in their shell (GITHUB_TOKEN, OPENAI_API_KEY, AWS_*...)
+// never reaches a worker that has network. Names an account login needs (CODEX_HOME
+// and friends) are on the list; anything else a caller must pass on purpose in `keep`.
+export const ENV_KEEP = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "COLORTERM", "TZ",
+  "NO_COLOR", "FORCE_COLOR", "EDITOR", "VISUAL", "PAGER",
+  "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME",
+  "GOPATH", "GOROOT", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN",
+  "NVM_DIR", "NVM_BIN", "BUN_INSTALL", "PNPM_HOME", "JAVA_HOME", "VIRTUAL_ENV", "PYENV_ROOT",
+  "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+  "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+]);
+export const ENV_KEEP_PREFIX = ["LC_", "XDG_", "CONSTANCE_", "MISE_"];
+const SECRETISH = /(TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|COOKIE|PRIVATE)/i;
+export function sandboxEnv(env = process.env, agent = "", withBus = false, keep = []) {
+  const want = new Set(Array.isArray(keep) ? keep.map(String) : []);
+  const e = {};
+  for (const [k, v] of Object.entries(env || {})) {
+    if (typeof v !== "string") continue;
+    const listed = ENV_KEEP.has(k) || ENV_KEEP_PREFIX.some((p) => k.startsWith(p));
+    // A prefix match never carries a secret-looking name (CONSTANCE_FOO_TOKEN stays out);
+    // only an explicit `keep` name may.
+    if (want.has(k) || (listed && !(SECRETISH.test(k) && !ENV_KEEP.has(k)))) e[k] = v;
+  }
+  e.TMPDIR = "/tmp"; e.QT_QPA_PLATFORM = "offscreen";
   for (const k of ["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY"]) delete e[k];
   if (withBus) e.DBUS_SESSION_BUS_ADDRESS = `unix:path=/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}/bus`;
   return { ...e, ...(profile(agent)?.env || {}) };
@@ -316,7 +341,7 @@ export function sandboxLaunch(argv, opts, bin = "bwrap") {
   }
   const box = [bin, ...sandboxArgs({ ...opts, busSock }), "--", ...argv];
   const cmd = keyring ? ["sh", "-c", PROXY_SH, "sh", busSock, env.DBUS_SESSION_BUS_ADDRESS, ...box] : ["sh", "-c", PLAIN_SH, "sh", ...box];
-  return { cmd, env: sandboxEnv(env, opts.agent, keyring) };
+  return { cmd, env: sandboxEnv(env, opts.agent, keyring, opts.keepEnv) };
 }
 
 // ---------------------------------------------------------------- the self-merge suite
