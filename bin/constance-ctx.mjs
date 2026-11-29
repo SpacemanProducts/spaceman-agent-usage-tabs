@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { judgeAll, LAUNCH } from "./constance-agents.mjs";
+import { pickDevinModel } from "./devin-model.mjs";
 import { copyLimit } from "./constance-ramp.mjs";
 import { pace } from "./constance-pace.mjs";
 import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
@@ -172,7 +173,27 @@ export function boxProblem(id) {
   return sandboxProblem(id, keyringAgents());
 }
 export const judged = (d) => {
-  const list = judgeAll(d, Date.now(), { sandbox: boxProblem });
+  const now = Date.now();
+  // Devin's verdict comes from pickDevinModel (bin/devin-model.mjs): the
+  // catalog's freeWindows checked against the model ids the collector cached
+  // in live-models.json. A missing piece is null, never invented; a throw
+  // leaves devinPick unset so judge() keeps its DEVIN_FREE_UNTIL date check.
+  // No cached live list means nothing to confirm a model against: pass no
+  // devinPick, so a missing live-models.json never makes Devin unavailable.
+  let devinPick;
+  try {
+    const cat = loadCatalog();
+    let liveModels = null;
+    try {
+      const ms = JSON.parse(fs.readFileSync(path.join(STATE, "live-models.json"), "utf8"))?.devin?.models;
+      if (Array.isArray(ms)) liveModels = ms.filter((m) => m && m.id).map((m) => ({ id: m.id, name: m.name ?? m.id }));
+    } catch {}
+    const da = agentOf(d, "devin");
+    const limitsReadable = !!(da && Array.isArray(da.limits) && da.limits.length && !da.cantRead && !da.unsure);
+    if (liveModels && liveModels.length)
+      devinPick = pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
+  } catch { devinPick = undefined; }
+  const list = judgeAll(d, now, { sandbox: boxProblem, devinPick });
   // While a non-Claude agent is her brain it never doubles as a worker.
   const brainId = brainNow().id;
   if (brainId !== "claude")
