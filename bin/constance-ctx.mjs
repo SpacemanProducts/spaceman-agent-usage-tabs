@@ -174,15 +174,10 @@ export function boxProblem(id) {
   if (!bwrapWorks()) return "bubblewrap (bwrap) is missing or can't run here";
   return sandboxProblem(id, keyringAgents());
 }
-export const judged = (d) => {
-  const now = Date.now();
-  // Devin's verdict comes from pickDevinModel (bin/devin-model.mjs): the
-  // catalog's freeWindows checked against the model ids the collector cached
-  // in live-models.json. A missing piece is null, never invented; a throw
-  // leaves devinPick unset so judge() keeps its DEVIN_FREE_UNTIL date check.
-  // No cached live list means nothing to confirm a model against: pass no
-  // devinPick, so a missing live-models.json never makes Devin unavailable.
-  let devinPick;
+// pickDevinModel()'s verdict for the current data, or undefined (no cached live
+// list, or anything threw). judged() and the Devin launch both use it, so the model
+// that made Devin available is the model it is launched on.
+export function devinPickNow(d = readData(), now = Date.now()) {
   try {
     const cat = loadCatalog();
     let liveModels = null;
@@ -193,8 +188,19 @@ export const judged = (d) => {
     const da = agentOf(d, "devin");
     const limitsReadable = !!(da && Array.isArray(da.limits) && da.limits.length && !da.cantRead && !da.unsure);
     if (liveModels && liveModels.length)
-      devinPick = pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
-  } catch { devinPick = undefined; }
+      return pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
+  } catch {}
+  return undefined;
+}
+export const judged = (d) => {
+  const now = Date.now();
+  // Devin's verdict comes from pickDevinModel (bin/devin-model.mjs): the
+  // catalog's freeWindows checked against the model ids the collector cached
+  // in live-models.json. A missing piece is null, never invented; a throw
+  // leaves devinPick unset so judge() keeps its DEVIN_FREE_UNTIL date check.
+  // No cached live list means nothing to confirm a model against: pass no
+  // devinPick, so a missing live-models.json never makes Devin unavailable.
+  const devinPick = devinPickNow(d, now);
   let claudeWorker = false;
   try { claudeWorker = readSettings().constanceClaudeWorker === true; } catch {}
   const list = judgeAll(d, now, { sandbox: boxProblem, devinPick, claudeWorker });
