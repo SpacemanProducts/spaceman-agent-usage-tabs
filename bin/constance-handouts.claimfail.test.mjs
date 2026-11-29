@@ -51,7 +51,7 @@ fs.writeFileSync(path.join(bin, "devin"), `#!/bin/bash\ntouch "$(pwd)/spawned.ma
 
 // Practice mode OFF so handOut really launches; devin judges available (fresh
 // reading, every meter under the red line, still inside its free window).
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
