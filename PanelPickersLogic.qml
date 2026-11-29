@@ -5,13 +5,13 @@ import Quickshell.Io
 // Folder/name picker logic, extracted verbatim from Panel.qml lines 520-871:
 // the agentHereOpen flag, all folder-picker state (folderUsage*, folderPins,
 // folderRestored, hiddenFolderTimes, folderPreferencesReady, showHiddenFolders,
-// folderPicker*), the folder/squad picker functions (folderActivityByPath,
+// folderPicker*), the folder picker functions (folderActivityByPath,
 // folderPickerEntry, folderIsPinned, folder*Hidden, folderEntryVisible,
 // folderCandidates, refreshFolderPickerScan, ensureVisibleStartFolder,
 // startFolderRepos, hiddenFolderRepos, runFolderPreferenceAction,
 // toggleFolderPin, hideFolder, restoreFolder, folderUsageEntries,
 // refreshFolderUsage, toggleAgentHere, agentHereCommand, launchAgentHere),
-// the squad picker state (squadOpen, squadHasCs, squadRepos, squadRepo,
+// the shared folder picker state (squadRepos, squadRepo,
 // squadNewName, squadZenity), the agentHere launch state
 // (agentHereReady/agentHereError/agentHereStarting), and the Process objects
 // behind folderBrowser, nameAsker and FolderPicker: agentLauncher, repoLister,
@@ -204,7 +204,7 @@ Item {
   function toggleAgentHere() {
     agentHereOpen = !agentHereOpen
     if (agentHereOpen) {
-      squadOpen = false; root.addOpen = false; root.settingsOpen = false; root.constanceOpen = false; root.welcomeOpen = false; root.weeklyOpen = false
+      root.addOpen = false; root.settingsOpen = false; root.constanceOpen = false; root.welcomeOpen = false; root.weeklyOpen = false
       squadRepo = ""; squadNewName = ""
       if (!repoLister.running) repoLister.running = true
       if (!zenityCheck.running) zenityCheck.running = true
@@ -238,11 +238,8 @@ Item {
     }
   }
 
-  // Squad: pick an installed agent, then Claude Squad (`cs -p <agent>`) opens in a terminal in a git repo
-  // folder (bin/squad.sh finds it). If cs isn't installed the picker says how to get it instead.
-  property bool squadOpen: false
-  property string squadHasCs: "unknown"
-  // The folder step: recent repos, a repo picked with Browse, or a new project named in a small dialog.
+  // Folder picker: shared state for picking where an agent runs — recent repos
+  // (bin/squad.sh --repos finds them), a picked repo folder, or a new project name.
   property var squadRepos: []
   property string squadRepo: ""
   property string squadNewName: ""
