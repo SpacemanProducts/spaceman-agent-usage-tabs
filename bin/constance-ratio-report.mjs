@@ -93,7 +93,7 @@ function lessonsOf(r, fixes) {
   const lines = [];
   for (const f of fixes) {
     if (f.rule === 0) lines.push(`Keep more ready tasks queued: ${r.idleSlotMinutes} slot-minutes sat idle this goal.`);
-    else if (f.rule === 1) lines.push("Send review steps to free agents when their limits allow; The Lead Chef should plan, not re-check.");
+    else if (f.rule === 1) lines.push("Send review steps to free agents when their limits allow; the Lead Chef should plan, not re-check.");
     else if (f.rule === 2) lines.push("Split delegated tasks smaller or choose a stronger agent: too many jobs came back.");
     else if (f.rule === 3) lines.push("Delegate more routine work: free tokens per 1% of her session ran below target.");
   }
