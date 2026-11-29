@@ -31,7 +31,14 @@ export const LAUNCH = {
   antigravity: { cli: "agy", args: (p) => ["--dangerously-skip-permissions", "-p", p], skip: "--dangerously-skip-permissions" },
   grok: { cli: "grok", args: (p) => ["--permission-mode", "bypassPermissions", "-p", p], skip: "--permission-mode bypassPermissions" },
   copilot: { cli: "copilot", args: (p) => ["--allow-all", "--no-ask-user", "-p", p], skip: "--allow-all" },
-  devin: { cli: "devin", freeOnly: true, args: (p) => ["--permission-mode", "dangerous", "--respect-workspace-trust", "false", "--model", "swe-2-flash-medium", "-p", p], skip: "--permission-mode dangerous --respect-workspace-trust false" },
+  devin: { cli: "devin", freeOnly: true, args: (p, o = {}) => {
+    const a = ["--permission-mode", "dangerous", "--respect-workspace-trust", "false"];
+    // o.model: a string is pinned via --model, null means no --model flag at
+    // all (Devin uses its own default), undefined keeps the free-model pin.
+    const model = o.model === undefined ? "swe-2-flash-medium" : o.model;
+    if (model !== null) a.push("--model", model);
+    return [...a, "-p", p];
+  }, skip: "--permission-mode dangerous --respect-workspace-trust false" },
   codex: { cli: "codex", args: (p) => ["exec", "--dangerously-bypass-approvals-and-sandbox", p], skip: "--dangerously-bypass-approvals-and-sandbox" },
   cursor: { cli: "cursor-agent", args: (p) => ["-p", "--yolo", "--trust", p], skip: "--yolo --trust" },
   // kilo run is already inside its worktree (spawn cwd), so no --dir; the model
@@ -39,9 +46,9 @@ export const LAUNCH = {
   kilo: { cli: "kilo", freeOnly: true, args: (p) => kiloArgs(p, "kilo/kilo-auto/free"), skip: "--auto" },
 };
 
-export function launchCommand(id, prompt) {
+export function launchCommand(id, prompt, o = {}) {
   const l = LAUNCH[id];
-  return l ? [l.cli, ...l.args(prompt)] : null;
+  return l ? [l.cli, ...l.args(prompt, o)] : null;
 }
 
 // How many copies of the same agent Constance may run at once (a copy is a
@@ -85,9 +92,14 @@ function statsOf(limits) {
 // { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
 // `account`/`accountId` name the login she would use ("" / null for a
 // single-account agent, so those look exactly as before).
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null } = {}) {
+export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
+  // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present
+  // it replaces the DEVIN_FREE_UNTIL date check, so a newer free window in
+  // model-catalog.json takes effect without a code change.
+  const dp = a.id === "devin" && devinPick && typeof devinPick === "object" ? devinPick : null;
+  if (dp && dp.on === true) { base.devinModel = dp.model ?? null; base.devinModelWhy = dp.why ?? null; }
   const no = (reason) => ({ ...base, reason });
   if (a.id === "claude") return no("Constance herself (the paid plan)");
   if (a.installed === false) return no("not installed");
@@ -99,7 +111,10 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null }
   const boxed = sandbox ? sandbox(a.id) : "";
   if (boxed) return no(`can't run sandboxed: ${boxed}`);
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
-  if (a.id === "devin" && now >= DEVIN_FREE_UNTIL) return no("free SWE-2 Flash window ended: would charge");
+  if (a.id === "devin") {
+    if (dp) { if (dp.on !== true) return no(dp.why || "Devin is off"); }
+    else if (now >= DEVIN_FREE_UNTIL) return no("free SWE-2 Flash window ended: would charge");
+  }
   if (a.signedIn === false) return no("sign-in needed");
   // Freshness is computed before the limit-reading checks: a freeOnly agent
   // needs no reading at all, but a stale snapshot can't prove it stays signed in.
@@ -129,10 +144,10 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null }
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` };
 }
 
-export function judgeAll(data, now = Date.now(), { sandbox = null } = {}) {
+export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null } = {}) {
   const generatedAt = Number(data?.generatedAt) || 0;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
-  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox }));
+  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick }));
 }
 
 // The env that pins a CLI to a registered account's home, or {} when the job
