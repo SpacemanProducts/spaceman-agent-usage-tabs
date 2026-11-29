@@ -186,7 +186,7 @@ const ag = (id, extra = {}) => ({ id, name: id, installed: true, signedIn: true,
 
 // ---- launchCommand edges.
 {
-  assert.equal(launchCommand("claude", "x"), null, "claude has no worker launch");
+  assert.deepEqual(launchCommand("claude", "x"), ["claude", "--dangerously-skip-permissions", "-p", "x"], "claude worker launch (opt-in via constanceClaudeWorker)");
   assert.equal(launchCommand("kimi", "x"), null, "unknown agents have no launch");
   assert.equal(launchCommand("nope", "x"), null);
   // Every launch ends with the prompt as the final argument.

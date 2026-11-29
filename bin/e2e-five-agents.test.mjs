@@ -176,20 +176,14 @@ try {
   const noBox = judgeAll(workerData, Date.now(), { sandbox: () => "bwrap missing" });
   for (const r of noBox.filter((x) => x.id !== "claude"))
     assert.equal(r.reason, "can't run sandboxed: bwrap missing", `${r.id} refused without a sandbox`);
-  // claudeWorker exists as a judge() option and lifts the Lead Chef refusal,
-  // but claude has no LAUNCH entry, so it is still refused ("no headless
-  // launch known"). TODO(constanceClaudeWorker): no settings key is wired to
-  // the option either — judged() in constance-ctx.mjs calls judgeAll without
-  // claudeWorker — so the owner has no way to turn "Claude may work as a
-  // worker" on today; this asserts today's refusal plus how far the option
-  // gets once it is passed.
+  // Claude stays Lead-Chef-only unless the owner turns on constanceClaudeWorker
+  // (constance-ctx.mjs passes it to judgeAll); opted in, it has a sandboxed LAUNCH entry.
   const claudeEntry = workerData.agents.find((a) => a.id === "claude");
   const now = Date.now();
-  assert.equal(judge(claudeEntry, { now, generatedAt: now, sandbox: boxed }).available, false, "settings can't enable it yet");
+  assert.equal(judge(claudeEntry, { now, generatedAt: now, sandbox: boxed }).available, false, "claude is not a worker by default");
   const opted = judge(claudeEntry, { now, generatedAt: now, sandbox: boxed, claudeWorker: true });
-  assert.equal(opted.available, false, "claude still has no headless launch even opted in");
-  assert.equal(opted.reason, "no headless launch known", `the Lead Chef refusal lifts first: ${opted.reason}`);
-  console.log("e2e-five-agents (b) workers: codex/grok/antigravity/copilot available sandboxed, claude refused — TODO: constanceClaudeWorker setting not wired to judgeAll yet");
+  assert.equal(opted.available, true, `claude works when opted in: ${opted.reason}`);
+  console.log("e2e-five-agents (b) workers: codex/grok/antigravity/copilot available sandboxed, claude only when opted in");
 
   // ---- (c) the brain's agent doubles as a worker only on a large plan with room.
   const agyUltra = agent("antigravity", {
