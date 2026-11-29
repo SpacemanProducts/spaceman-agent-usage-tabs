@@ -8,6 +8,8 @@
 //     see can't prove it is under its limit);
 //   - the reading is fresh (data.json written in the last FRESH_MS);
 //   - it can't start charging: no bring-your-own-key agents, and Devin only while SWE-2 Flash is free;
+//     a free-models-only agent (LAUNCH freeOnly) can't charge at all, so unreadable or missing
+//     limits don't disqualify it — it comes back as a last-resort fallback instead (see preferOrder);
 //   - it can run inside the sandbox (bin/constance-sandbox.mjs), because it runs with its prompts off.
 // Pure functions; bin/constance.mjs feeds them data.json.
 import fs from "node:fs";
@@ -19,6 +21,7 @@ import { scoreRows } from "./constance-scorecard.mjs";
 
 export const RED = 0.85;                               // the panel's red line: a meter above it is near the wall
 export const FRESH_MS = 15 * 60 * 1000;
+export const FALLBACK_NOTE = "free models only; lowest-priority fallback";
 // Same date as DEVIN_FLASH_FREE_UNTIL in bin/collect.mjs (constance-agents.test.mjs checks they match).
 export const DEVIN_FREE_UNTIL = Date.UTC(2026, 11, 4, 18, 0);
 
@@ -98,14 +101,21 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null }
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
   if (a.id === "devin" && now >= DEVIN_FREE_UNTIL) return no("free SWE-2 Flash window ended: would charge");
   if (a.signedIn === false) return no("sign-in needed");
-  if (a.cantRead) return no("can't read its limits");
-  if (a.unsure) return no("reading is unsure");
-  // Fresh means 0 <= age < FRESH_MS: a generatedAt in the future is a corrupt
-  // clock or bad write, and stale data must not pose as brand new.
+  // Freshness is computed before the limit-reading checks: a freeOnly agent
+  // needs no reading at all, but a stale snapshot can't prove it stays signed in.
   const age = now - generatedAt;
-  if (!(age >= 0 && age < FRESH_MS)) return no("usage reading is out of date");
+  const fresh = age >= 0 && age < FRESH_MS;
+  // A free-models-only agent can't charge (its launch pins a free model and the
+  // paid-model/cost checks still fail any job that bills), so cantRead or an
+  // empty limits list make it a fallback, not a refusal. `worst` stays null:
+  // there is no reading to rank it by, and preferOrder puts fallbacks last.
+  const freeOnly = LAUNCH[a.id].freeOnly === true;
+  const fallback = () => ({ ...base, available: true, fallback: true, reason: FALLBACK_NOTE });
+  if (a.cantRead) return freeOnly && fresh ? fallback() : no("can't read its limits");
+  if (a.unsure) return no("reading is unsure");
+  if (!fresh) return no("usage reading is out of date");
   const srcs = sourcesOf(a).map((s) => ({ ...s, st: statsOf(s.limits) })).filter((s) => s.st);
-  if (!srcs.length) return no("reports no limits");
+  if (!srcs.length) return freeOnly ? fallback() : no("reports no limits");
   // Her pick: a source under the red line with the most room; when every source
   // is blocked she still names the one closest to freeing up.
   const open = srcs.filter((s) => !s.st.hit && s.st.worst < RED);
@@ -152,8 +162,11 @@ export function accountEnv(agentId, accountId, env = process.env) {
 // lowest fullest-limit percent (`worst`; a missing reading sorts last, it
 // can't prove room), then the free-models-only preference
 // (LAUNCH[id].freeOnly or a row's own freeOnly flag — such an agent can't
-// charge, so it wins ties), then id. A row with available:false gets no
-// free-models boost. Fully deterministic: exact ties keep input order.
+// charge, so it wins ties), then id. A fallback row (judge()'s freeOnly
+// verdict with no readable limits, marked fallback:true) ranks after every
+// other agent — it is the last resort, never the first pick. A row with
+// available:false gets no free-models boost. Fully deterministic: exact
+// ties keep input order.
 export function preferOrder(rows, card = null) {
   const list = Array.isArray(rows) ? rows.slice() : [];
   const idOf = (r) => (typeof r === "string" ? r : r && r.id) || "";
@@ -163,10 +176,13 @@ export function preferOrder(rows, card = null) {
     return Number.isFinite(w) ? w : Infinity;
   };
   const freeOnly = (r) => open(r) && ((r !== null && typeof r === "object" && r.freeOnly === true) || LAUNCH[idOf(r)]?.freeOnly === true);
+  const isFallback = (r) => open(r) && r !== null && typeof r === "object" && r.fallback === true;
   const record = new Map();
   if (card) for (const row of scoreRows(card)) record.set(row.agent, { rate: row.acceptRate ?? 0.7, tokens: row.avgTokens ?? Infinity });
   const recOf = (r) => record.get(idOf(r)) || { rate: 0.7, tokens: Infinity };
   return list.map((r, i) => ({ r, i })).sort((a, b) => {
+    const fbA = isFallback(a.r) ? 1 : 0, fbB = isFallback(b.r) ? 1 : 0;
+    if (fbA !== fbB) return fbA - fbB;
     const ra = recOf(a.r), rb = recOf(b.r);
     if (ra.rate !== rb.rate) return rb.rate - ra.rate;
     if (ra.tokens !== rb.tokens) return ra.tokens - rb.tokens;
