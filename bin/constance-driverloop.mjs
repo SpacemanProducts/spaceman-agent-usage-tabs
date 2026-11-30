@@ -805,7 +805,8 @@ export async function drive() {
     const long = args.findIndex((a) => Buffer.byteLength(a) > ARG_MAX_BYTES);
     if (long >= 0) {
       const file = path.join(store.dir, `prompt-${g.id}.txt`);
-      fs.writeFileSync(file, args[long], { mode: 0o600 });
+      writeAtomic(file, args[long]);
+      fs.chmodSync(file, 0o600);
       if (cmd === "claude") {
         args[long] = "Your instructions for this step are the text piped in on standard input. Follow them.";
         input = fs.openSync(file, "r");
