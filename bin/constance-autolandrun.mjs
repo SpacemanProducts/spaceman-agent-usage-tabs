@@ -115,6 +115,23 @@ const mergeReason = (m) => tailText(m?.output || m?.reason || "merge failed", 80
 //   { landed: false, status: "refused", reason, log?, retried? }  a gate said no
 //   { landed: false, status: "conflict", reason, retried? }   rebase or merge conflict
 //   { landed: false, status: "failed",  reason, retried? }    anything else
+// Rounds a landing may retry when other landings keep moving the branch, and
+// the random back-off between them (CONSTANCE_LAND_RETRY_MS caps it; 0 = none).
+export const LAND_ROUNDS = 6;
+export function backoffMs(env = process.env, rand = Math.random) {
+  const raw = env.CONSTANCE_LAND_RETRY_MS;
+  const cap = raw != null && raw !== "" && Number.isFinite(Number(raw)) ? Math.max(0, Number(raw)) : 1500;
+  if (cap === 0) return 0;
+  const floor = Math.min(200, cap);
+  return Math.round(floor + rand() * (cap - floor));
+}
+async function landBackoff(deps) {
+  const ms = typeof deps.backoffMs === "function" ? deps.backoffMs() : backoffMs();
+  if (!(ms > 0)) return;
+  if (typeof deps.sleep === "function") return deps.sleep(ms);
+  await new Promise((r) => setTimeout(r, ms));
+}
+
 export async function runLanding(job = {}, deps = {}) {
   const settings = settingsOf(deps);
   if (!autoLandEnabled(settings)) return { landed: false, status: "skipped", reason: "auto-land is off" };
@@ -193,10 +210,10 @@ export async function runLanding(job = {}, deps = {}) {
       if (!again.land) {
         return { landed: false, status: "refused", reason: again.reason, log: again.log, retried: true };
       }
-      // One extra round at most: a hold whose rebase moved again releases the
-      // lock so the affected tests can rerun outside it (the lock's fn must
-      // stay synchronous), then the next hold rebases once more. A branch
-      // that still moves on that last rebase fails like a red test run.
+      // Up to LAND_ROUNDS holds: a hold whose rebase moved again releases the
+      // lock, waits a short random back-off, reruns the affected tests outside
+      // it (the lock's fn must stay synchronous), then the next hold rebases
+      // once more. A branch that still moves on the last round is refused.
       for (let round = 0; ; round++) {
         const res = await deps.withMergeLock(() => {
           const rb = rebase();
@@ -206,10 +223,14 @@ export async function runLanding(job = {}, deps = {}) {
           return deps.selfMergeBranch(repo, branch);
         });
         if (res && res.moved) {
-          if (round >= 1) {
-            return { landed: false, status: "refused", reason: "branch kept moving during landing", retried: true };
+          if (round >= LAND_ROUNDS - 1) {
+            return { landed: false, status: "refused", reason: "branch kept moving during landing", retried: true, attempts: round + 2 };
           }
           retried = true;
+          // Many copies finishing at once keep moving the branch under each
+          // other: back off a short random while so the landings spread out,
+          // then retest on the next rebase (never merge untested work).
+          await landBackoff(deps);
           const movedAgain = decideOn(await runAffected());
           if (!movedAgain.land) {
             return { landed: false, status: "refused", reason: movedAgain.reason, log: movedAgain.log, retried: true };
