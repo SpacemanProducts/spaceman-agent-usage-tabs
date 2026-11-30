@@ -36,6 +36,16 @@ for (const base of ["/var/tmp", path.dirname(new URL(".", import.meta.url).pathn
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-opus-"));
 if (!path.isAbsolute(root)) throw new Error(`scratch root is not absolute: ${root}`);
+// The fallback base is the project root, so a run killed before the try below
+// (a suite timeout's SIGTERM, an exception in the setup that follows) would
+// leave constance-opus-* behind. Remove it on every exit path, not only in
+// the finally: 'exit' covers throws and process.exit, the signal handlers
+// cover termination signals (SIGKILL still can't be caught).
+const cleanup = () => { if (root) try { fs.rmSync(root, { recursive: true, force: true }); } catch {} };
+process.on("exit", cleanup);
+for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(sig, () => { cleanup(); process.exit(128 + (os.constants.signals[sig] || 1)); });
+}
 const state = path.join(root, "state"), repo = path.join(root, "repo");
 // A fake home and projects folder (the guard snapshots them), a quiet busctl and a recording notify-send.
 const fakeHome = path.join(root, "home");
