@@ -15,7 +15,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { kiloArgs, costCheck } from "./kilo-free.mjs";
+import { kiloArgs, costCheck, pickFreeModel, KILO_DEFAULT_MODEL } from "./kilo-free.mjs";
 import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
@@ -48,14 +48,32 @@ export const LAUNCH = {
   }, skip: "--permission-mode dangerous --respect-workspace-trust false" },
   codex: { cli: "codex", args: (p, o = {}) => ["exec", "--dangerously-bypass-approvals-and-sandbox", ...(o.model ? ["-m", o.model] : []), p], skip: "--dangerously-bypass-approvals-and-sandbox" },
   cursor: { cli: "cursor-agent", args: (p, o = {}) => ["-p", "--yolo", "--trust", ...(o.model ? ["--model", o.model] : []), p], skip: "--yolo --trust" },
-  // kilo run is already inside its worktree (spawn cwd), so no --dir; the model
-  // is pinned to the free router and costCheck fails the job if it ever bills.
-  kilo: { cli: "kilo", freeOnly: true, args: (p) => kiloArgs(p, "kilo/kilo-auto/free"), skip: "--auto" },
+  // kilo run is already inside its worktree (spawn cwd), so no --dir. o.model
+  // wins only while kiloArgs proves it free; an absent or refused model falls
+  // back to the best explicitly-free id in the collector's live `kilo models`
+  // list, then to the free auto router — never a paid model. costCheck still
+  // fails the job if the run ever bills.
+  kilo: { cli: "kilo", freeOnly: true, args: (p, o = {}) => {
+    if (o.model != null && o.model !== "") {
+      try { return kiloArgs(p, o.model); } catch {}
+    }
+    return kiloArgs(p, pickFreeModel([], { live: kiloLiveModels(), fallback: KILO_DEFAULT_MODEL }));
+  }, skip: "--auto" },
 };
 
 export function launchCommand(id, prompt, o = {}) {
   const l = LAUNCH[id];
   return l ? [l.cli, ...l.args(prompt, o)] : null;
+}
+
+// The collector's cached `kilo models` list (live-models.json sits next to the
+// constance state dir). Only the cache is read — a launch never runs the CLI
+// itself; a missing or unreadable cache just means no live picks.
+function kiloLiveModels() {
+  try {
+    const ms = JSON.parse(fs.readFileSync(path.join(path.dirname(constanceStateDir()), "live-models.json"), "utf8"))?.kilo?.models;
+    return Array.isArray(ms) ? ms : [];
+  } catch { return []; }
 }
 
 // How many copies of the same agent Constance may run at once (a copy is a
