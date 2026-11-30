@@ -98,6 +98,45 @@ function readBody(req) {
 
 const bad = (msg, code = 400) => Object.assign(new Error(msg), { code });
 
+// Goal text is owner-written and can quote prompts, reports or folders, so
+// nothing the status endpoint returns may carry a filesystem path or an email
+// to the phone. Absolute paths (/a/b, /home/…, /tmp/…, /var/…) collapse to
+// their last folder/file name ("…" when there is none) and ~/… to the same;
+// emails become "[email]". Plain text is untouched. The path lookbehind keeps
+// "a/b", "1/2" and "and/or" from matching.
+const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/g;
+const PATH_RE = /(?<![\w/.-])(?:~(?:\/[^\s]*)?|\/[^\s]+)(?![\w])/g;
+const TRAILING_PUNCT = /[.,;:!?)\]}'"`]+$/;
+
+function lastPathName(p) {
+  const core = p.replace(/\/+$/, "");
+  const base = core.slice(Math.max(core.lastIndexOf("/"), core.lastIndexOf("\\")) + 1);
+  return base === "" || base === "~" ? "…" : base;
+}
+
+export function redact(text) {
+  return String(text ?? "")
+    .replace(EMAIL_RE, "[email]")
+    .replace(PATH_RE, (m) => {
+      const trail = m.match(TRAILING_PUNCT);
+      const core = trail ? m.slice(0, -trail[0].length) : m;
+      return lastPathName(core) + (trail ? trail[0] : "");
+    });
+}
+
+// Every string in the status payload is scrubbed — goal text, checklist items
+// and notes, pause reasons, pace titles — so no path or email can leak.
+function scrubStatus(v) {
+  if (typeof v === "string") return redact(v);
+  if (Array.isArray(v)) return v.map(scrubStatus);
+  if (v && typeof v === "object") {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) out[k] = scrubStatus(x);
+    return out;
+  }
+  return v;
+}
+
 // A goal's folder: omitted means the last used one; otherwise it must be an
 // existing absolute directory under the home folder.
 function resolveGoalDir(dir, { home, lastDir }) {
@@ -217,7 +256,7 @@ export function createHandler(ctx) {
     }
 
     try {
-      if (req.method === "GET" && pathname === "/api/status") return sendJson(res, 200, await deps.status());
+      if (req.method === "GET" && pathname === "/api/status") return sendJson(res, 200, scrubStatus(await deps.status()));
 
       if (req.method === "POST" && pathname === "/api/goal") {
         const ct = String(req.headers["content-type"] || "");

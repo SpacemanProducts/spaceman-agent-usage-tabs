@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { startPhone, readToken, tokenFile } from "./constance-phone.mjs";
+import { startPhone, readToken, tokenFile, redact } from "./constance-phone.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "constance-phone-"));
 const home = tmp();
@@ -138,5 +138,49 @@ assert.equal((await req(bad.port, { path: "/api/status", token: "nope" })).statu
 assert.equal((await req(bad.port, { path: "/api/status", token: t1 })).status, 429, "blocked: even the right token -> 429 for 60 s");
 assert.equal((await req(bad.port, { method: "GET", path: "/" })).status, 200, "the bootstrap page still loads while blocked");
 bad.close();
+
+// --- redact: paths collapse to their last name, emails to [email] ---
+assert.equal(redact("fix /home/spaceman/proj/x.mjs now"), "fix x.mjs now", "absolute path -> last name");
+assert.equal(redact("see ~/code/app and /tmp/scratch/f.txt"), "see app and f.txt", "~ and /tmp paths");
+assert.equal(redact("under /var/tmp/deep/nested/dir/"), "under dir", "trailing slash keeps the last folder");
+assert.equal(redact("mail bob@example.com or root@host.org.uk"), "mail [email] or [email]", "emails");
+assert.equal(redact("plain text, ratios 1/2 and a/b stay"), "plain text, ratios 1/2 and a/b stay", "plain text unchanged");
+assert.equal(redact("ends with /a/b."), "ends with b.", "sentence punctuation survives");
+assert.equal(redact("no secrets"), "no secrets", "plain string unchanged");
+
+// --- /api/status never returns a path or an email, even in goal text ---
+const dirty = startPhone({
+  stateDir,
+  settings: { constancePhone: true },
+  port: 0,
+  deps: {
+    home,
+    status: () => ({
+      goal: {
+        text: "work in /home/spaceman/secret-proj, mail owner@example.com",
+        items: [
+          { n: 1, text: "edit ~/code/app/main.mjs", state: "todo", note: "see /tmp/scratch-out" },
+          { n: 2, text: "plain item", state: "done" },
+        ],
+        done: 1,
+        total: 2,
+        line: "1 of 2 done",
+      },
+      jobs: { running: 0, held: 0, finished: 1, other: 0 },
+      paused: { owner: false, reason: "" },
+      pace: { windows: [{ title: "Session", used: 0.5 }] },
+    }),
+  },
+});
+await dirty.ready;
+const ds = await req(dirty.port, { path: "/api/status", token: t1 });
+dirty.close();
+assert.equal(ds.status, 200, "dirty status still answers 200");
+assert.equal(ds.text.includes("/home/"), false, "no /home/ anywhere in the status response");
+assert.equal(ds.text.includes("@"), false, "no @ anywhere in the status response");
+assert.equal(ds.json.goal.text, "work in secret-proj, mail [email]", "goal text keeps only the last folder name");
+assert.equal(ds.json.goal.items[0].text, "edit main.mjs", "item text redacted");
+assert.equal(ds.json.goal.items[0].note, "see scratch-out", "item note redacted");
+assert.equal(ds.json.goal.items[1].text, "plain item", "plain item text unchanged");
 
 console.log("constance-phone.test.mjs ok");
