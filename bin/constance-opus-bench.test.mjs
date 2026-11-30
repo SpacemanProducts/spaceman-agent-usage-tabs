@@ -21,6 +21,7 @@ assert.equal(tokens(0), 0); assert.equal(tokens(1), 1); assert.equal(tokens(8), 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.dirname(here);
 const benchHome = path.join(repoRoot, ".opus-bench-home");
+try {
 fs.mkdirSync(benchHome, { recursive: true });
 // runBench's scratch root falls back /var/tmp -> ~/.cache (benchHome/.cache
 // while HOME points here) -> os.tmpdir(). Every worker's own sandbox binds a
@@ -40,6 +41,10 @@ if (underTmp(scratchBase)) {
   throw new Error(`constance-opus-bench: scratch root would be under /tmp (${scratchBase}); worker sandboxes hide /tmp — make /var/tmp writable`);
 }
 try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
+} catch (e) {
+  fs.rmSync(benchHome, { recursive: true, force: true });
+  throw e;
+}
 const savedHome = process.env.HOME;
 process.env.HOME = benchHome;
 // constance-firstrun.mjs's mayLaunchReal() refuses the first real delegate on a
