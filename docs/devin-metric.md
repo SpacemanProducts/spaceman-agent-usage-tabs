@@ -10,9 +10,10 @@ report" button. Both are pure Node ESM with their own `*.test.mjs`.
 
 `sample(state)` turns one plain snapshot into a record
 `{ t, active, limitPaused, running, ready, inReview, max, cause }`.
-Devin is the only worker allowed up to 10 concurrent copies
-(`PUBLISHED_MAX` in `constance-ramp.mjs`), so the unit is "slots of 10"
-(`SLOTS = 10`); the real `max` passed in is `limitOf("devin")`, which the
+Devin is the only worker allowed up to 20 concurrent copies (the
+configured ceiling in `CAPS`, `constance-ramp.mjs`; 10 was Devin's published
+limit and 20 is unverified: if Devin refuses more sessions those jobs stay
+held and the refusal is logged). The metric's unit is still `SLOTS = 10`; the real `max` passed in is `limitOf("devin")`, which the
 `constanceMaxCopies` setting can lower.
 
 - Only jobs whose `agent` is `"devin"` count by default (`agent:"*"`

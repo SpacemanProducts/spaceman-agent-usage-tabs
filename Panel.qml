@@ -725,7 +725,11 @@ Panel {
     anchorItem: button
     owner: root
     bar: root.bar
-    open: root.opened
+    // The folder chooser / project-name box (zenity) opened under the card, which
+    // covered its confirm button: hide the card while either runs and bring it
+    // back when it exits. root.opened is untouched, and the content is declared
+    // directly (eager), so the goal text, view and folder choice survive.
+    open: root.opened && !(folderBrowser.running || nameAsker.running)
     yielding: folderBrowser.running || nameAsker.running
     focusTarget: root.autoOpened ? null : keyCatcher
     // An automatic (reset) open must never take the keyboard: override the

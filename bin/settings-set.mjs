@@ -3,7 +3,7 @@
 // folder), never to shell.json.
 // Usage: settings-set.mjs <key> <true|false>   |   settings-set.mjs hidden <agentId> <true|false>
 //        |   settings-set.mjs volume <0-100>   |   settings-set.mjs order <id,id,...|reset>
-//        |   settings-set.mjs maxCopies <1-10> [agent]   |   settings-set.mjs constanceMilk <0-100>
+//        |   settings-set.mjs maxCopies <1-20> [agent]   |   settings-set.mjs constanceMilk <0-100>
 //        |   settings-set.mjs constanceBrain <claude|antigravity|grok|codex|copilot>   (alias: brain)
 //        |   settings-set.mjs constanceBrainModel <id|empty>   |   settings-set.mjs constanceBrainConfirmed <true|false>
 //        |   settings-set.mjs constancePlanPick <agent> <planId|empty>
@@ -34,14 +34,14 @@ export function applyVolume(current, value) {
   return { ...base, resetVolume: n };
 }
 
-// Constance's most copies of one agent at once: an integer 1-10 (10 is Devin's
-// published concurrent session limit; constance-ramp.mjs applies it). With an
+// Constance's most copies of one agent at once: an integer 1-20 (20 is Constance's
+// configured Devin ceiling, not Devin-confirmed; constance-ramp.mjs applies it). With an
 // agent id the limit is per-agent in `constanceMaxCopiesByAgent` (only agents
 // with a CAPS entry can run copies); without one it stays the shared
 // `constanceMaxCopies` fallback.
 export function applyMaxCopies(current, value, agent) {
   const n = Number(value);
-  if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 1 || n > 10) throw new Error(`maxCopies must be an integer 1-10: ${value}`);
+  if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 1 || n > 20) throw new Error(`maxCopies must be an integer 1-20: ${value}`);
   const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
   if (agent === undefined) return { ...base, constanceMaxCopies: n };
   const id = String(agent).trim();

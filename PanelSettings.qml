@@ -320,10 +320,10 @@ Column {
   SettingStepper {
     width: parent.width
     label: "Copies at once, all agents"
-    subtitle: "Auto keeps each agent's own published limit (Devin 10, Kilo 2, the rest 1). A number lowers every copy-capable agent together; per-agent limits are on the Constance board."
+    subtitle: "Auto keeps each agent's own published limit (Devin 20, a configured ceiling; Kilo 2, the rest 1). A number lowers every copy-capable agent together; per-agent limits are on the Constance board."
     valueText: settingsView.maxCopiesSetting > 0 ? String(settingsView.maxCopiesSetting) : "Auto"
     onStep: function(delta) {
-      var n = Math.max(1, Math.min(10, (settingsView.maxCopiesSetting || 1) + delta))
+      var n = Math.max(1, Math.min(20, (settingsView.maxCopiesSetting || 1) + delta))
       root.writeSetting(["maxCopies", String(n)])
     }
   }

@@ -5,10 +5,10 @@ import path from "node:path";
 import { copyLimit, copiesFor, roomForCopy, readMachine, PUBLISHED_MAX, CAPS } from "./constance-ramp.mjs";
 
 // The capability table: per-agent published copy counts.
-assert.deepEqual(CAPS, { devin: { copies: 10 }, kilo: { copies: 2 } });
+assert.deepEqual(CAPS, { devin: { copies: 20 }, kilo: { copies: 2 } });
 
 // copiesFor: listed agents get their count; anything else gets 1.
-assert.equal(copiesFor("devin"), 10);
+assert.equal(copiesFor("devin"), 20);
 assert.equal(copiesFor("kilo"), 2);
 assert.equal(copiesFor("grok"), 1, "unlisted agent is single-copy");
 assert.equal(copiesFor(null), 1, "null agent");
@@ -17,28 +17,28 @@ assert.equal(copiesFor({}), 1, "object agent");
 assert.equal(copiesFor(42), 1, "numeric agent");
 
 // PUBLISHED_MAX stays derived from CAPS with the same keys and values.
-assert.deepEqual(PUBLISHED_MAX, { devin: 10, kilo: 2 });
+assert.deepEqual(PUBLISHED_MAX, { devin: 20, kilo: 2 });
 assert.deepEqual(Object.keys(PUBLISHED_MAX).sort(), Object.keys(CAPS).sort());
 for (const [id, cap] of Object.entries(CAPS)) assert.equal(PUBLISHED_MAX[id], copiesFor(id));
 
 // The limit: a listed agent's published count by default, lowered (never raised) by the setting.
-assert.equal(PUBLISHED_MAX.devin, 10);
-assert.equal(copyLimit("devin"), 10);
-assert.equal(copyLimit("devin", {}), 10);
+assert.equal(PUBLISHED_MAX.devin, 20);
+assert.equal(copyLimit("devin"), 20);
+assert.equal(copyLimit("devin", {}), 20);
 assert.equal(copyLimit("devin", { constanceMaxCopies: 3 }), 3);
 assert.equal(copyLimit("devin", { constanceMaxCopies: 1 }), 1);
-assert.equal(copyLimit("devin", { constanceMaxCopies: 50 }), 10, "never above the published limit");
-assert.equal(copyLimit("devin", { constanceMaxCopies: 0 }), 10, "nonsense falls back to the default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: "x" }), 10);
+assert.equal(copyLimit("devin", { constanceMaxCopies: 50 }), 20, "never above the published limit");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 0 }), 20, "nonsense falls back to the default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: "x" }), 20);
 assert.equal(copyLimit("grok", { constanceMaxCopies: 5 }), 1, "other agents stay single-job");
 
 // constanceMaxCopiesByAgent: per-agent beats the scalar, is clamped to the
 // published max, and a bad value falls through to the scalar.
 assert.equal(copyLimit("devin", { constanceMaxCopies: 3, constanceMaxCopiesByAgent: { devin: 5 } }), 5, "per-agent beats scalar");
-assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { kilo: 7 } }), 10, "another agent's per-agent value does not change devin");
+assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { kilo: 7 } }), 20, "another agent's per-agent value does not change devin");
 assert.equal(copyLimit("devin", { constanceMaxCopies: 4, constanceMaxCopiesByAgent: { devin: 0 } }), 4, "bad per-agent falls back to scalar");
-assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { devin: "x" } }), 10, "non-number per-agent falls back to the default");
-assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { devin: 50 } }), 10, "per-agent above the published max clamps");
+assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { devin: "x" } }), 20, "non-number per-agent falls back to the default");
+assert.equal(copyLimit("devin", { constanceMaxCopiesByAgent: { devin: 50 } }), 20, "per-agent above the published max clamps");
 assert.equal(copyLimit("devin", { constanceMaxCopies: 6, constanceMaxCopiesByAgent: { devin: Infinity } }), 6, "Infinity per-agent falls back to scalar");
 assert.equal(copyLimit("grok", { constanceMaxCopiesByAgent: { grok: 5 } }), 1, "unknown agent stays single-copy");
 
@@ -59,12 +59,12 @@ assert.equal(roomForCopy({ ...calm, memTotal: 8 * G, memAvailable: 2.1 * G }, { 
 assert.equal(roomForCopy(null, { running: 0, ramp, now }).ok, true);
 assert.match(roomForCopy(null, { running: 1, ramp, now }).reason, /can't read/);
 
-// Ramping to 10 on a calm machine: all start at once, and it stops at the limit.
+// Ramping to 20 on a calm machine: all start at once, and it stops at the limit.
 let started = [];
 for (let step = 0; step < 40 && started.length < copyLimit("devin"); step++) {
   if (roomForCopy(calm, { running: started.length, lastStartAt: started.at(-1) || 0, ramp, now }).ok) started.push(now + step);
 }
-assert.equal(started.length, 10, "ten copies start");
+assert.equal(started.length, 20, "twenty copies start");
 
 // readMachine parses /proc-style files.
 const proc = fs.mkdtempSync(path.join(os.tmpdir(), "ramp-proc-"));
@@ -76,3 +76,14 @@ assert.equal(readMachine(proc, 4), null, "missing meminfo is unreadable");
 fs.rmSync(proc, { recursive: true, force: true });
 assert.ok(readMachine("/proc"), "the real /proc reads");
 console.log("constance-ramp: ok");
+
+// memoryAllows: the memory check alone, for any job start (read-only too).
+{
+  const { memoryAllows } = await import("./constance-ramp.mjs");
+  const G = 1024 ** 3;
+  assert.equal(memoryAllows({ memTotal: 16 * G, memAvailable: 8 * G }).ok, true);
+  const low = memoryAllows({ memTotal: 16 * G, memAvailable: 1 * G });
+  assert.equal(low.ok, false); assert.match(low.reason, /low memory/);
+  assert.equal(memoryAllows(null).ok, true, "unreadable machine allows the start");
+  assert.equal(memoryAllows({ memTotal: 16 * G, memAvailable: 8 * G }, null).ok, false, "malformed ramp fails closed");
+}

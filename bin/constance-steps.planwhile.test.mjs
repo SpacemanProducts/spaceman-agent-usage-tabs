@@ -66,13 +66,13 @@ try {
   assert.equal(dl.decideStep({ goal, jobs: copies(8) }).action, "wait",
     "15 ready tasks hits READY_MAX: wait");
 
-  // All ten Devin copies running: no free session slot, so wait even with a
+  // All twenty Devin copies running: no free session slot, so wait even with a
   // short queue. A second project keeps this scenario's queue at 5.
   const proj2 = path.join(root, "proj2"); fs.mkdirSync(proj2);
   const goal2 = { id: "gQ", status: "running", dir: proj2, text: "Other work.\n1. do it" };
   queue(goal2, proj2, 5, "d");
-  assert.equal(dl.decideStep({ goal: goal2, jobs: copies(10, goal2, proj2) }).action, "wait",
-    "10 running copies hold every Devin slot: wait");
+  assert.equal(dl.decideStep({ goal: goal2, jobs: copies(20, goal2, proj2) }).action, "wait",
+    "20 running copies hold every Devin slot: wait");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }

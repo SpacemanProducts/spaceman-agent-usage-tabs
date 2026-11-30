@@ -13,12 +13,12 @@ const { CLI, root, state, bin, repo, tabs, fakeHome, worktrees, proc, env, run, 
 // store unless settings.json carries constanceFirstRunDone: true. The testkit
 // writes only { constancePractice: false }, so every fake settings.json this
 // file (re)writes keeps that key alongside its own.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10 }));
 
 // Practice with a Devin copy: the logged prompt is the one a real copy would get —
 // its own worktree under the worktree root for the pwd check and the done file,
 // not the main folder — yet no worktree or branch is created.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true, constanceFirstRunDone: true, constanceMaxCopies: 10 }));
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 $C delegate --agent devin --files p1.txt --task "add p1" >> "${root}/practice-copy.out" 2>&1
@@ -52,7 +52,7 @@ assert.ok(await until(() => status().goal && status().goal.status === "done"), "
   assert.ok(lt.includes(`(a real run works in ${wt} on constance/job-${pl.job})`));
   assert.ok(lt.indexOf("Goal") < lt.lastIndexOf("Practice job"), "oldest first");
 }
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10 }));
 
 // Devin copies: two editing jobs run at once, each in its own worktree/branch,
 // tracked as Devin 1 and Devin 2. Both finish together; each is reviewed and

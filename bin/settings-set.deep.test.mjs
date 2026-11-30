@@ -118,7 +118,7 @@ try {
     // QUIRK: "010" is three digits, rejected by the 1-2 digit regex even though
     // it is numerically 10. Assert current behaviour.
     assert.throws(() => applyMaxCopies({}, "010"), /maxCopies must be/);
-    for (const bad of ["0", "11", "99", "-1", "1.5", "1e1", " 5", "", null, undefined, NaN]) {
+    for (const bad of ["0", "21", "99", "-1", "1.5", "1e1", " 5", "", null, undefined, NaN]) {
       assert.throws(() => applyMaxCopies({}, bad), /maxCopies must be/, `rejects ${String(bad)}`);
     }
     assert.deepEqual(applyMaxCopies(null, "3"), { constanceMaxCopies: 3 });
