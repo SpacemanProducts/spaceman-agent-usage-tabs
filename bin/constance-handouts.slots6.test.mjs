@@ -2,7 +2,8 @@
 // unreviewed copies: of 10 Devin copy jobs where 4 are finished (waiting for
 // review) and 6 are running, copySlots counts only the 6 — a finished job
 // frees its copy slot the moment it lands — so fillSlots sees 4 free Devin
-// slots and hands out exactly 4 ready tasks. The finished jobs' files stay
+// slots (the test pins constanceMaxCopies: 10, Devin's published CAPS ceiling
+// is higher) and hands out exactly 4 ready tasks. The finished jobs' files stay
 // locked through review: a ready task sharing a finished job's file is
 // refused by conflicts() inside handOut and stays queued. A fake /proc
 // reports low memory, so every handed copy is born "held" — nothing real
@@ -50,7 +51,10 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
   { id: "grok", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+// constanceMaxCopies: 10 pins Devin's copy limit at the 10 this test's job
+// count assumes (CAPS.devin.copies is the owner's higher ceiling); without it
+// limitOf("devin") would leave 14 free slots instead of 4.
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10 }));
 
 try {
   const H = await import("./constance-handouts.mjs");
