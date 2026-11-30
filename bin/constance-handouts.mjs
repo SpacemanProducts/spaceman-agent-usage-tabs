@@ -36,6 +36,7 @@ import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
 import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, devinPickNow } from "./constance-ctx.mjs";
 import { routeJob } from "./constance-planroute.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
+import { mayLaunchReal } from "./constance-firstrun.mjs";
 
 export { isProtectedPath, cleanupRejected };
 
@@ -296,6 +297,9 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
   const g = store.read().goal;
   if (!g || g.status !== "running") throw new Error("No goal is running (stopped or paused), so nothing is handed out.");
   if (!agent || !task) throw new Error("delegate needs --agent ID and --task TEXT");
+  // First run: no real job launches until the owner confirmed the setup card
+  // (brain, plan, sandbox). Practice handoffs launch nothing, so they pass.
+  if (!practiceMode()) { const gate = mayLaunchReal(readSettings()); if (!gate.ok) throw new Error(gate.why); }
   const banned = files.filter(isProtectedPath);
   if (banned.length) throw new Error(`Only Constance writes ${banned.join(", ")}: no worker may be given .git/ or .constance/ files.`);
   // Second-try rule: work sent back twice is never resent as it was; it is split
