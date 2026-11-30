@@ -138,6 +138,27 @@ const claimsDir = (shared) => path.join(shared, "repos");
 const claimFile = (shared, key) => path.join(claimsDir(shared), `${createHash("sha1").update(key).digest("hex")}.json`);
 const readClaim = (file) => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
 
+// Remove the claim at `file` only when it is still the same bytes the caller
+// just judged stale. The file is renamed aside first — claims are only ever
+// created with O_EXCL and never overwritten, so whatever the rename moves is
+// exactly what sat at `file` — then re-read and unlinked only on an exact
+// content match. A different claim means a racer replaced the stale one
+// between our read and the rename: it is restored (link+unlink, which fails
+// rather than clobber if `file` was re-created meanwhile) or left aside, and
+// false is returned so the caller reports the repo as held instead of
+// deleting a live claim. A vanished file returns true so the wx retry runs.
+function dropClaim(file) {
+  let before;
+  try { before = fs.readFileSync(file, "utf8"); } catch { return true; }
+  const aside = `${file}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  try { fs.renameSync(file, aside); } catch { return true; }
+  let after;
+  try { after = fs.readFileSync(aside, "utf8"); } catch { after = null; }
+  if (after === before) { try { fs.unlinkSync(aside); } catch {} return true; }
+  try { fs.linkSync(aside, file); fs.unlinkSync(aside); } catch {}
+  return false;
+}
+
 // Claim `dir`'s repository for instance `id`. Throws when another LIVE instance
 // holds it; a dead holder's claim is taken over. Returns { repo, release() }.
 // opts.pid is stored in the claim (default process.pid): a short-lived command
@@ -161,8 +182,12 @@ export function claimRepo(id, dir, shared, { env = process.env, pid = process.pi
       if (held && held.instance !== id && holderAlive) {
         throw new Error(`repo ${repo} is already claimed by Constance ${held.instance}`);
       }
-      // Same instance re-claiming, or a dead holder: take the claim over.
-      try { fs.unlinkSync(file); } catch {}
+      // Same instance re-claiming, or a dead holder: take the claim over —
+      // but only the stale claim we just read, never a racer's fresh one.
+      if (!dropClaim(file)) {
+        const now = readClaim(file);
+        throw new Error(`repo ${repo} is already claimed${now && now.instance ? ` by Constance ${now.instance}` : ""}`);
+      }
     }
   }
   return { repo, release: () => releaseClaim(file, id, pid) };
