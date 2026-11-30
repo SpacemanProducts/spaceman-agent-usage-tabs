@@ -9,11 +9,29 @@ import { execFileSync } from "node:child_process";
 import { buildBrief, briefFor, rulesLines, neverTouch } from "./constance-brief.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-brief-"));
+// Point git at the scratch root so no child (here or inside the module under
+// test) reads the real home's gitconfig or system config.
+const home = path.join(root, "home");
+const xdgConfig = path.join(home, "xdg-config");
+fs.mkdirSync(xdgConfig, { recursive: true });
+const gitEnv = {
+  ...process.env,
+  HOME: home,
+  XDG_CONFIG_HOME: xdgConfig,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+process.env.GIT_CONFIG_NOSYSTEM = "1";
 const cacheDir = path.join(root, "cache");
 const repo = path.join(root, "app");
 fs.mkdirSync(path.join(repo, "bin"), { recursive: true });
 fs.mkdirSync(path.join(repo, "src"), { recursive: true });
-const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8", env: gitEnv });
 git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
 
 fs.writeFileSync(path.join(repo, "bin", "x.test.mjs"), "// t\n");
