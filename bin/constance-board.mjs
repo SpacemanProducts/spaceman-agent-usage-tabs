@@ -4,6 +4,7 @@
 import { jobItems, checklist } from "./constance-checklist.mjs";
 import { jobTokens, fmtTokens } from "./constance-tokens.mjs";
 import { stageProgress, revMeter } from "./constance-meters.mjs";
+import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
 
@@ -69,6 +70,24 @@ export function cards({ jobs = [], goal = null, queue = [], live = {}, names = (
 
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+
+// The driver's crash sentence for the board's Now line (constance-drivercrash.mjs
+// crashLine), or "" when there is nothing calm to say: no crashes at all, or the
+// newest is over an hour old. While the restart budget is spent the "stays
+// stopped" sentence always shows — the cap only counts the last 10 minutes, so
+// it is recent by definition.
+const CRASH_VISIBLE_MS = 3600e3;
+export function crashNote(stateDir, { now = Date.now() } = {}) {
+  if (!shouldRestart(stateDir, { now })) return crashLine(stateDir, { now });
+  return readCrashes(stateDir, CRASH_VISIBLE_MS, now).length ? crashLine(stateDir, { now }) : "";
+}
+
+// The Now line with the crash sentence prepended as one calm line; "" leaves it
+// unchanged. No error card — a missing or stale crash log is simply silence.
+export function nowWithCrash(text, stateDir, opts) {
+  const c = crashNote(stateDir, opts);
+  return c ? `${c} ${text}` : text;
+}
 
 // "Devin 2 is fixing the guard; 2 jobs waiting for review."
 export function nowLine({ goal = null, jobs = [], names = (id) => id, goalQueue = [], queuePaused = "", queueHeld = false } = {}) {
