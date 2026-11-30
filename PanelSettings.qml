@@ -252,6 +252,11 @@ Column {
     }
   }
   PanelSectionHeader { width: parent.width; text: "CONSTANCE" }
+  PanelDoctorCard {
+    width: parent.width
+    root: settingsView.root
+    pluginDir: root.pluginDir
+  }
   SettingSwitch {
     width: parent.width
     label: "Claude may work as a worker"
