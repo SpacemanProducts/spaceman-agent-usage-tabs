@@ -274,8 +274,8 @@ function unreserveCmd() {
     store.log({ kind: "note", text: `unreserve: cleared ${cleared.length} stuck job${cleared.length === 1 ? "" : "s"} (${cleared.map((c) => c.id).join(", ")}).` });
     return;
   }
-  if (!rows.length) { out("No stuck jobs: nothing is holding files it can't finish or start."); return; }
   if (process.argv.includes("--json")) { out(rows); return; }
+  if (!rows.length) { out("No stuck jobs: nothing is holding files it can't finish or start."); return; }
   out(rows.map((r) => `${r.id}. ${r.agent || "?"} — ${r.status} — ${r.reason}${r.files.length ? ` — files: ${r.files.join(", ")}` : ""}`).join("\n"));
   out("Run `unreserve --yes` to stop them and free their files.");
 }
