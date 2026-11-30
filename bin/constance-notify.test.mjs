@@ -81,7 +81,12 @@ assert.equal(agentInText("strategy session"), null, "agy inside a word does not 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-notify-"));
 const repo = path.join(root, "repo"), stateDir = path.join(root, "state");
 fs.mkdirSync(repo); fs.mkdirSync(stateDir, { recursive: true });
-const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
+// Point git's env inside the scratch root so it never reads the real home
+// (~/.gitconfig, XDG config); local repo config still carries the identity.
+const gitHome = path.join(root, "home"), gitXdg = path.join(root, "xdg-config");
+fs.mkdirSync(gitHome, { recursive: true }); fs.mkdirSync(gitXdg, { recursive: true });
+const gitEnv = { ...process.env, HOME: gitHome, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: gitXdg };
+const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8", env: gitEnv });
 git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
 fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-qm", "init");
 
