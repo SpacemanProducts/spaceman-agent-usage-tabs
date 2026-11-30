@@ -289,7 +289,7 @@ export function copyRoom(s, agent, machine) {
 // The actual handoff, shared by `delegate` and the queue's auto-next: checks the
 // agent is still available, enforces strike caps and file conflicts, builds the
 // prompt (project rules + guardrails), snapshots the world, and launches. Agents
-// with copyLimit > 1 (Devin, up to 10, lowered by settings constanceMaxCopies)
+// with copyLimit > 1 (Devin, up to 20, lowered by settings constanceMaxCopies)
 // get an editing job in their own git worktree on their own branch, tracked as a
 // numbered worker; it merges into the repo only after review accepts it. Copies
 // ramp up: when the machine has no room yet (constance-ramp.mjs), the job is
