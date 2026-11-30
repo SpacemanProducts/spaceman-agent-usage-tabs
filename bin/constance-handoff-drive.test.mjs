@@ -49,6 +49,14 @@ if (!root) {
     try { root = fs.mkdtempSync(path.join(base, "constance-hodrive-")); break; } catch {}
   }
 }
+// The scratch root can land in the project root (that base is the writable
+// one inside the self-merge suite box), so it must go away however the test
+// ends: the finally at the bottom covers the test body, but a failed assert
+// or throw during the setup below runs before that try is reached. rmSync is
+// synchronous, so it is safe in an exit handler; force makes the finally's
+// own rm a no-op second call.
+const dropScratchRoot = () => { if (root) fs.rmSync(root, { recursive: true, force: true }); };
+process.on("exit", dropScratchRoot);
 // The scratch root holds the fake agents on PATH and the go-file the workers
 // wait on. bwrap rebinds /tmp and mounts an empty tmpfs over the home inside
 // each worker, so scratch under /tmp is invisible to them and every copy job
