@@ -170,7 +170,7 @@ const visible = (names) => names.filter((n) => !n.startsWith("."));
 // ".vscode") from ever being mistaken for scratch.
 const scratchName = (n) => {
   if (n === ".tmp-home" || n === ".tmp" || n === "tmp") return true;
-  if (/-[A-Za-z0-9]{6,}$/.test(n)) return true;
+  { const d = /-([A-Za-z0-9]{6,})$/.exec(n); if (d && /[0-9A-Z]/.test(d[1])) return true; } // a digit or capital: "my-feature" is never scratch
   const m = /^.*\.([A-Za-z0-9]{6,})$/.exec(n);
   return !!(m && /[0-9]/.test(m[1]));
 };
