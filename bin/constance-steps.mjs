@@ -23,7 +23,7 @@ import { parseItemArg } from "./constance-checklist.mjs";
 
 export const MAX_NUDGES = 3;
 export const REVIEW_BATCH = 5;              // this many waiting reviews start a batch at once
-export const REVIEW_WAIT_MS = 10 * 60e3;    // else the oldest waits at most this long while others run
+export const REVIEW_WAIT_MS = 25 * 60e3;    // else the oldest waits at most this long while others run
 // Risky finished jobs (kind "hard" or a guard violation) get a closer look, so
 // they are reviewed first and never more than RISKY_BATCH of them share one
 // batch: a bigger backlog of them is reviewed in batches of RISKY_BATCH alone.
@@ -84,7 +84,14 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
   if (reviewable.length) {
     const oldest = Math.min(...reviewable.map((j) => Number(j.finishedAt) || now));
     if (spent && !inFlight.length) return { action: "done", why: "no progress after the nudges" };
-    if (!spent && (!inFlight.length || reviewable.length >= batch || now - oldest >= waitMs)) {
+    // A review step is a fresh brain session (~70K tokens of startup), so a
+    // partial batch waits for more jobs to land instead of reviewing one or two
+    // at a time. It starts at once when nothing else is in flight, when no
+    // in-flight job can still finish (only held or queued ones are left), when
+    // the batch is full, when the oldest has waited REVIEW_WAIT_MS, or when a
+    // risky job waits — those never sit in a queue.
+    const moreComing = inFlight.some((j) => j.status !== "held" && j.status !== "waiting");
+    if (!spent && (!inFlight.length || !moreComing || reviewable.length >= batch || now - oldest >= waitMs || reviewable.some(isRisky))) {
       const ids = reviewBatch(reviewable, batch).map((j) => j.id);
       return paced({ action: "review", jobs: ids, ...nudge });
     }
