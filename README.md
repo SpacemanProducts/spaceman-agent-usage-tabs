@@ -33,19 +33,18 @@ The header has four square buttons, all the same style: **+** (add an account), 
 (Constance) and the gear (settings). All four open as **their own screen**: the agent chips and usage meters are
 hidden, only that screen's options are shown, and a **Back** button in the header returns to the normal view.
 
-## What's new in 1.59.0
+## What's new in 1.60.0
 
-The big Constance release — full detail in [CHANGELOG.md](CHANGELOG.md):
+A Constance round of guardrails, reach and honest numbers — full detail in [CHANGELOG.md](CHANGELOG.md):
 
-- **Model catalog** (`model-catalog.json`): per-agent plans, pools, tiers and free windows in one editable JSON; live CLI lists still win.
-- **Plan detection + "Re-check plans"** (`bin/plan-detect.mjs`): login signals map to an exact plan, owner picks kept; the button sits in Settings.
-- **Lead Chef picker**: choose the lead's model under the Brain chips (`PanelLeadChefPicker.qml`).
-- **Five lead-capable agents**: Claude, Codex, Grok, Antigravity and Copilot can all hold her brain (`LEAD_CANDIDATES` in `bin/constance-leadpick.mjs`).
-- **`C doctor`**: a plain-words setup check per agent, each failure with the exact fix.
-- **`C uninstall`**: removes Constance's state, worktrees and per-project `.constance/` folders — dry run by default, `--yes` deletes.
-- **`C joblog --export`**: her per-job launch log as jsonl or csv, straight to a file if you like.
-- **Scoreboard**: job outcomes per agent (and per agent+model) over this goal, today or this week.
-- **First-run card**: on a new machine she asks once — brain, per-agent plan and sandbox level — before the first real job.
+- **Devin ceiling raised to 20 copies** (`bin/constance-ramp.mjs`): up from 10 — Constance's configured ceiling, not a limit Devin has confirmed; `constanceMaxCopies`/`constanceMaxCopiesByAgent` still lower it, shared across instances.
+- **Phone control** (`bin/constance-phone.mjs`): off unless `constancePhone: true`; binds only 127.0.0.1, every request needs a bearer token from a 0600 file, and it's meant to be reached through Tailscale Serve or an SSH tunnel, never directly.
+- **Per-agent keyring login** (`bin/constance-keyring-login.mjs`): `constanceKeyringLogin` hands one agent's login into its sandbox as an env var or a 0600 file in the job's temp folder, instead of opening the whole desktop keyring.
+- **Landing retries** (`bin/constance-autolandrun.mjs`): a landing that loses the rebase race retries on a short back-off instead of giving up.
+- **Tokens stay honest** (`bin/constance-tokens.mjs`): sessions shared between jobs are attributed by run window, and jobs she can't count show as "(N uncounted)"; the scorecard now aims for ~3M-token jobs.
+- **Scratch isn't a strike** (`bin/constance-guard.mjs`, `bin/constance-strikes.mjs`): a leftover test-temp folder is reported, not punished, and strikes expire after 20 clean jobs in a row.
+- **Bigger review batches** (`bin/constance-steps.mjs`, `bin/constance-batchreview.mjs`): routine self-merged jobs are reviewed in batches of five instead of three.
+- **Small fixes:** the panel now hides while the folder chooser is up, and the first-run card's Confirm saves correctly.
 
 ## Quick start (new to Omarchy?)
 
@@ -292,9 +291,9 @@ you give her a goal.
   B or C state dir without a terminal, but launching still goes through `CONSTANCE_INSTANCE` —
   there is no separate launcher.
 - **Copy limits:** `constanceMaxCopies` caps how many copies any agent runs at once, and `constanceMaxCopiesByAgent` caps a single
-  agent — Devin's ceiling is 10, shared with the other Constances.
+  agent — Devin's ceiling is up to 20, shared with the other Constances.
 - **Devin slots:** while a goal runs she meters how full her Devin slots stay and names the main reason the empty ones sit idle.
-  All Constance instances share Devin's 10 running sessions (job 535). Each status beat writes one sample to `metric.jsonl` —
+  All Constance instances share Devin's up-to-20 running sessions (job 535). Each status beat writes one sample to `metric.jsonl` —
   the slots-filled % and the idle causes — so the day's metric is there to read.
 - **Ready queue:** a queued task that doesn't name an agent goes to the first copy agent with a free slot, so it doesn't wait
   for a particular agent to finish. A task that has to wait — its files are busy, or its agent has no free slot — says why in
