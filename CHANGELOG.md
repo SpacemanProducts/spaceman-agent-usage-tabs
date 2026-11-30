@@ -4,6 +4,8 @@ One short entry per feature release, newest first; small fix versions are folded
 they belong to. The full history, patch by patch, is in git (`git log`).
 
 ## 1.60.0 - 2026-11-30
+
+- Fixed before release: the new "wait before the usage pause" hold no longer overrides Keep going or the ride to a close reset. The three per-agent keyring login switches are removed from Settings until that login works safely.
 - **Devin copies go up to 20, and read-only jobs wait for memory too** (`bin/constance-ramp.mjs` `CAPS`, `constanceMaxCopies` in settings 1–20 with steppers in `PanelSettings.qml` and `PanelConstanceBoard.qml`): the ceiling is Constance's own configured number, not one Devin has confirmed. A read-only job now gets the same free-memory check and is held when memory is low (`memoryAllows` in `bin/constance-handouts.mjs`).
 - **The panel card hides while the folder chooser or name box is open** (`Panel.qml` `yielding`, `bin/panel-yield.test.mjs`): the card steps aside so zenity's confirm button is never covered, and comes back with goal text, view and folder kept — including after Cancel.
 - **Phone control for Constance** (`bin/constance-phone.mjs`, `docs/remote-control.md`): off by default (`constancePhone`), listens on 127.0.0.1:8765 only, and every request but the bootstrap page needs a bearer token kept in a 0600 `phone-token` file in the state dir. It only does status, add goal, pause and resume, is reached through Tailscale Serve (tailnet only, never Funnel) or an SSH tunnel, costs nothing, and when the laptop sleeps the phone simply can't reach it — nothing runs.

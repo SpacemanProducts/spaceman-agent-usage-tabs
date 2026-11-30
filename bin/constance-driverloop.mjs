@@ -33,7 +33,7 @@ import { buildReport, writeReport, lastReportAt } from "./constance-morning.mjs"
 import { readMilk, milkPrompt } from "./constance-milk.mjs";
 import { readLessons, lessonsBlock, rulesBlock, readProjectRules } from "./constance-lessons.mjs";
 import { nextModel, modelName } from "./constance-model.mjs";
-import { canResume, keptGoing, readKeepGoing, keepGoingFile } from "./constance-pace.mjs";
+import { canResume, keptGoing, readKeepGoing, keepGoingFile, STOP_AT } from "./constance-pace.mjs";
 import { resumePlan } from "./constance-resume.mjs";
 import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
@@ -170,6 +170,18 @@ const sessionPct = () => {
   } catch { return NaN; }
 };
 
+// The Session share (percent) the "a step would hit the pause" hold applies to,
+// or NaN when the normal pause line is not in force: the owner pressed Keep
+// going, or the reset is close. constance-pace.mjs lets her work on in both.
+const holdPct = () => {
+  try {
+    const ws = paceNow(readData()).windows;
+    const w = ws.find((x) => x && x.title === "Session");
+    if (!w || !Number.isFinite(w.used) || w.nearReset || ws.some((x) => x && x.used >= STOP_AT)) return NaN;
+    return w.used * 100;
+  } catch { return NaN; }
+};
+
 // One {instance, ready, running} row per instance for pool.nextInstance().
 // Sibling rows come from a plain read of their jobs.json and queue — a few
 // small files, no locks, cheap enough for a once-per-step check; an
@@ -237,7 +249,7 @@ export function decideStep(s) {
     } catch {}
   }
   const planning = !!(g?.brainPid && alive(g.brainPid, brainCli(g.brainId)));
-  const pct = sessionPct();
+  const pct = holdPct();
   const step = nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
     pace: Number.isFinite(pct) ? { used: pct / 100 } : null,
     stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
