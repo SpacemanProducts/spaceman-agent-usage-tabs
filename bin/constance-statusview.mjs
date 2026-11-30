@@ -9,7 +9,7 @@ import path from "node:path";
 import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, leadInfo, writeAtomic, out } from "./constance-ctx.mjs";
 import { tokenMeter, matchJobs, snapshots, readRecords, usageFile, refreshInBackground, refreshNow } from "./constance-tokens.mjs";
 import { checklist } from "./constance-checklist.mjs";
-import { cards, nowLine, history, meters } from "./constance-board.mjs";
+import { cards, nowLine, nowWithCrash, history, meters } from "./constance-board.mjs";
 import { leadTokens as leadTokenTotal } from "./constance-meters.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
 import { queueView, readyTasks } from "./constance-queue.mjs";
@@ -185,7 +185,7 @@ function boardView(s, d, records, p, agents) {
     week: weekBoard(s, d),
     cards: cards({ jobs: s.jobs, goal: s.goal, queue: s.goal && ["running", "paused"].includes(s.goal.status) ? queueView(s.goal.dir, store.dir, s.goal.id) : [], live, names: name }),
     // A merged job still waits for her review, so the Now line counts it with the finished ones.
-    now: nowLine({ goal: s.goal, jobs: s.jobs.map((j) => (j.status === "merged" ? { ...j, status: "finished" } : j)), names: name, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }),
+    now: nowWithCrash(nowLine({ goal: s.goal, jobs: s.jobs.map((j) => (j.status === "merged" ? { ...j, status: "finished" } : j)), names: name, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }), store.dir),
     history: history({ records: readHistory(), log, goal: s.goal, jobs: s.jobs, live }),
     goalQueue: gq,
     scorecard: scorecardView(name, s.goal?.dir, agents),
