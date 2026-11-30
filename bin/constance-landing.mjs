@@ -20,6 +20,7 @@ import { runLanding } from "./constance-autolandrun.mjs";
 import { settling } from "./constance-jobs.mjs";
 import { sendBackAdvice } from "./constance-retry.mjs";
 import { recordReview, readScorecard, rankAgents } from "./constance-scorecard.mjs";
+import { finishRecord } from "./constance-joblog.mjs";
 import { preferOrder } from "./constance-agents.mjs";
 import { handOut } from "./constance-handouts.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
@@ -368,6 +369,16 @@ export function score(j, verdict) {
   } catch (e) { store.log({ kind: "note", job: j.id, text: `Scorecard not updated: ${e.message}` }); }
 }
 
+// The job log's finish line (item 10): files touched, when the run ended and
+// the review verdict, folded into the job's launch record by readLog.
+// Best-effort — a log failure must never change the review's result.
+function logFinish(j, verdict, note) {
+  try {
+    const cur = store.read().jobs.find((x) => x.id === j.id) || j;
+    finishRecord(store.dir, { jobId: cur.id, status: cur.status, filesTouched: cur.changedFiles || cur.files || [], finishedAt: cur.endedAt || Date.now(), review: { verdict, note } });
+  } catch {}
+}
+
 export function review() {
   const id = Number(process.argv[3]), verdict = process.argv[4], note = arg("--note");
   if (!["accept", "send-back"].includes(verdict)) fail("Usage: review ID accept|send-back --note TEXT");
@@ -400,6 +411,7 @@ export function review() {
     store.log({ kind: "review", job: id, agent: found.agent, worker: found.worker, verdict, text: note });
     const j = store.update((s) => { const x = s.jobs.find((y) => y.id === id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } return x; });
     score(j, verdict);
+    logFinish(j, verdict, note);
     out(`Job ${id} ${j.status}.${dep("autoNext")(j)}`);
     return;
   }
@@ -407,6 +419,7 @@ export function review() {
   store.log({ kind: "review", job: id, agent: j.agent, worker: j.worker, verdict, text: note });
   const cleaned = verdict === "send-back" && j.worktree ? ` ${cleanupRejected(j)}` : "";
   score(j, verdict);
+  logFinish(j, verdict, note);
   const extra = verdict === "accept" ? dep("autoNext")(j) : `${cleaned}${(() => { const a = sendBackAdvice(store.read().jobs, j); return a ? ` ${a}` : ""; })()}`;
   out(`Job ${id} ${j.status}.${extra}`);
 }
@@ -440,6 +453,7 @@ export function reviewMerged(j, verdict, note) {
     markReviewed(reviewsFile(), j.id, "ok");
     store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } });
     score(j, "accept");
+    logFinish(j, "accept", note);
     out(`Job ${j.id} accepted; its self-merge of ${j.branch || "the branch"} is confirmed.${dep("autoNext")(j)}`);
     return;
   }
@@ -453,6 +467,7 @@ export function reviewMerged(j, verdict, note) {
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "sent back"; x.revertedAt = Date.now(); x.reviewNote = note; x.reviewedAt = Date.now(); } });
   store.log({ kind: "revert", job: j.id, agent: j.agent, worker: j.worker, text: `reverted the self-merge of ${j.branch || "the branch"}${note ? `: ${note}` : ""}` });
   score(j, "send-back");
+  logFinish(j, "send-back", note);
   out(`Job ${j.id} sent back; its self-merge was reverted.`);
 }
 
