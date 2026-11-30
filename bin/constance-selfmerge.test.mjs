@@ -12,8 +12,20 @@ import { runSuite, selfMerge, addPending, pendingReviews, markReviewed, revertMe
 import { mergeBranch } from "./constance-worktree.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-sm-"));
-const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
-const sh = (dir, ...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8" });
+// Point every home-ish env var inside the scratch root (removed with it on
+// exit) so no git child this test spawns — the helpers below or the modules
+// they call — can read the real home folder's gitconfig.
+const gitHome = path.join(root, "home"), gitXdg = path.join(root, "xdg-config");
+fs.mkdirSync(gitHome, { recursive: true }); fs.mkdirSync(gitXdg, { recursive: true });
+const GIT_ENV = {
+  HOME: gitHome,
+  XDG_CONFIG_HOME: gitXdg,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
+Object.assign(process.env, GIT_ENV);
+const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", env: { ...process.env } });
+const sh = (dir, ...a) => spawnSync("git", ["-C", dir, ...a], { encoding: "utf8", env: { ...process.env } });
 const okSuite = () => ({ ok: true, failed: [], output: "" });
 const ALL = { ownTests: true, guard: true, diff: true };
 
