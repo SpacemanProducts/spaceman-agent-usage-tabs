@@ -28,6 +28,7 @@ import { jobRecord, appendRecord } from "./constance-joblog.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
 import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
 import { readScorecard, scoreRows, sizeHint } from "./constance-scorecard.mjs";
+import { effectiveStrikes } from "./constance-strikes.mjs";
 import { parseItemArg } from "./constance-checklist.mjs";
 import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
@@ -317,7 +318,9 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
   try { brief = briefFor(dir, { cacheDir: path.join(store.dir, "briefs") }); } catch {}
   // Guardrail strikes shrink what this agent may touch: after a violation it gets
   // smaller tasks only, enforced here rather than left to her judgment.
-  const strikes = Number(store.read().guards?.[agent]?.strikes) || 0;
+  let recentJobs = [];
+  try { recentJobs = readScorecard(store.dir).agents?.[agent]?.recent || []; } catch {}
+  const strikes = effectiveStrikes(store.read().guards?.[agent], recentJobs);
   const cap = fileCap(strikes);
   if (files.length > cap) throw new Error(`${agent} broke a guardrail before, so it gets smaller tasks: at most ${cap} file${cap === 1 ? "" : "s"} per job (it asked for ${files.length}). Split the work or pick another agent.`);
   const practice = practiceMode();
