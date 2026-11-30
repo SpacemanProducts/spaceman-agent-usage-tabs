@@ -51,6 +51,16 @@ assert.match(stuckCheck(job({ startedAt: now - 130 * MIN }), { now, expected: 60
 
 // activitySignature: moves on a new file, an edit, a commit and log output; ignores .constance/.
 {
+  // Point every home-ish env var inside a scratch dir so nothing this test spawns
+  // (git reads ~/.gitconfig, here and inside activitySignature's own git calls)
+  // can touch the real home folder.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "constance-stuck-home-"));
+  process.on("exit", () => { try { fs.rmSync(home, { recursive: true, force: true }); } catch {} });
+  for (const [v, d] of [["HOME", "home"], ["XDG_CONFIG_HOME", "xdg-config"]]) {
+    const p = path.join(home, d); fs.mkdirSync(p, { recursive: true }); process.env[v] = p;
+  }
+  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+  process.env.GIT_CONFIG_NOSYSTEM = "1";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "constance-stuck-"));
   const git = (...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
   git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
