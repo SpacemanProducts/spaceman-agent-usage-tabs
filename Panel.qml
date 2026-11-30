@@ -635,6 +635,7 @@ Panel {
   // --- the block's ids, re-exposed so root.X keeps working -----------------
   property alias settingsWriter: dataIO.settingsWriter
   readonly property string settingsWriteError: dataIO.settingsWriteError
+  readonly property string lastError: dataIO.lastError
   property alias csvExporter: dataIO.csvExporter
   property alias surpriseStateWriter: dataIO.surpriseStateWriter
   property alias testNotifier: dataIO.testNotifier
@@ -841,11 +842,13 @@ Panel {
             root: root
           }
 
+          // One calm line: the no-agents status, or the last failure that has
+          // no status line of its own (dataIO.lastError). Never a card.
           Text {
-            visible: root.agents.length === 0 && !root.settingsOpen && !root.subView
+            visible: root.lastError !== "" || (root.agents.length === 0 && !root.settingsOpen && !root.subView)
             width: parent.width
             topPadding: Style.space(24)
-            text: "No supported agent CLIs found."
+            text: root.lastError !== "" ? root.lastError : "No supported agent CLIs found."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.body
