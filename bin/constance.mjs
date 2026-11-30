@@ -71,6 +71,8 @@ import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
+import { detectRefusal } from "./constance-refusal.mjs";
+import { pauseAgent } from "./constance-pauses.mjs";
 import { judgeResult } from "./agy-headless.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
@@ -157,6 +159,7 @@ function sweep() {
       // A kilo run that billed fails on the spot: no guard, commit, retry or self-merge.
       if (kiloPaidFail(j)) { dropJobTmp(j); continue; }
       if (agyJudgeFail(j)) { dropJobTmp(j); continue; }
+      if (refusalFail(j)) { dropJobTmp(j); continue; }
       guardFinished(j); commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
     finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
@@ -377,6 +380,25 @@ function agyJudgeFail(j) {
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished") { x.status = "failed"; x.reviewNote = judged.why; } });
   store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} failed: ${judged.why}` });
   return judged;
+}
+
+// A job that just finished without a done file (or failed outright) may have
+// hit a wall the agent itself reported — a paywall, an exhausted quota, a
+// rate limit. detectRefusal reads the log tail (a done file or a clean exit
+// is never a refusal); on a hit the job is marked refused — not finished, so
+// it is never reviewed, sent back or retried, and its files are free for a
+// new job — the agent is paused until the wall's stated reset (default 30
+// min), and one calm line goes in the log.
+function refusalFail(j) {
+  const hit = detectRefusal(j.agent, tailFile(j.log, 65536), {
+    exitCode: Number.isFinite(j.exitCode) ? j.exitCode : Number.isFinite(j.code) ? j.code : null,
+    doneFile: j.doneSource === "done-file",
+  });
+  if (!hit) return null;
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && (x.status === "finished" || x.status === "failed")) { x.status = "refused"; x.refusal = { kind: hit.kind, reason: hit.reason, until: hit.until }; } });
+  pauseAgent(store.dir, j.agent, { reason: hit.reason, until: hit.until });
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} refused: ${hit.reason}` });
+  return hit;
 }
 
 // After a delegated run ends, check it stayed inside its guardrails: only its
