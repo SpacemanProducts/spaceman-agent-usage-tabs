@@ -10,14 +10,18 @@
 //        |   settings-set.mjs constanceKeyringAgent <agent> <true|false>
 //        |   settings-set.mjs constanceBrainUnsandboxed <json-array-of-agent-ids>
 //        |   settings-set.mjs constanceClaudeWorker <true|false>
+//        |   settings-set.mjs constanceSelfMerge|constanceAutoLand <true|false>
+//        |   settings-set.mjs constanceLaneCost <0.01-0.5>   |   settings-set.mjs constanceMaxLanes <0-10>
+//        |   settings-set.mjs constanceBrainEffort|constanceWorkerEffort <low|medium|high|xhigh|max|empty>
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { catalogIds } from "./catalog.mjs";
 import { BRAINS } from "./constance-brain.mjs";
 import { CAPS } from "./constance-ramp.mjs";
+import { EFFORTS } from "./agy-headless.mjs";
 
-export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota"];
+export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota", "constanceSelfMerge", "constanceAutoLand"];
 export const CORE_IDS = ["claude", "antigravity", "grok", "codex", "copilot", "cursor", "opencode", "kimi", "kiro", "devin", "amp"];
 // The catalog agents (agents-catalog.json) are real tabs too: they can be hidden and reordered like the rest.
 export const AGENT_IDS = [...CORE_IDS, ...catalogIds()];
@@ -146,6 +150,38 @@ export function applyBrainUnsandboxed(current, value) {
   return out;
 }
 
+// Constance's backlog-lane pacing cost (bin/constance-leverage.mjs reads
+// constanceLaneCost): a float 0.01-0.5, the share of a session one extra
+// lane is assumed to use. Anything outside the range or not a number throws.
+export function applyLaneCost(current, value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0.01 || n > 0.5) throw new Error(`constanceLaneCost must be a number 0.01-0.5: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  return { ...base, constanceLaneCost: n };
+}
+
+// Constance's extra backlog lanes (constanceMaxLanes): an integer 0-10; 0
+// means no extra lanes beyond the pace plan.
+export function applyMaxLanes(current, value) {
+  const n = Number(value);
+  if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 0 || n > 10) throw new Error(`constanceMaxLanes must be an integer 0-10: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  return { ...base, constanceMaxLanes: n };
+}
+
+// Constance's effort overrides for agy launches (constanceBrainEffort and
+// constanceWorkerEffort): one of agy-headless.mjs's EFFORTS, trimmed and
+// lower-cased. An empty value deletes the key = Auto (agy's own default).
+export function applyEffort(current, key, value) {
+  const chosen = String(value ?? "").trim().toLowerCase();
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const out = { ...base };
+  if (!chosen) { delete out[key]; return out; }
+  if (!EFFORTS.includes(chosen)) throw new Error(`${key} must be one of ${EFFORTS.join(", ")} or empty: ${value}`);
+  out[key] = chosen;
+  return out;
+}
+
 // A tab the user hides stays hidden (by agent id) until they unhide it, even
 // across uninstall/reinstall. Hiding an id twice, or unhiding one never hidden,
 // is harmless.
@@ -271,6 +307,9 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "constancePlanPick" ? applyPlanPick(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceKeyringAgent" ? applyKeyringAgent(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceBrainUnsandboxed" ? applyBrainUnsandboxed(current, process.argv[3])
+      : process.argv[2] === "constanceLaneCost" ? applyLaneCost(current, process.argv[3])
+      : process.argv[2] === "constanceMaxLanes" ? applyMaxLanes(current, process.argv[3])
+      : process.argv[2] === "constanceBrainEffort" || process.argv[2] === "constanceWorkerEffort" ? applyEffort(current, process.argv[2], process.argv[3])
       : applySetting(current, process.argv[2], process.argv[3]);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next) + "\n", { mode: 0o600 });
