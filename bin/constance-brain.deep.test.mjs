@@ -165,8 +165,8 @@ assert.equal(brainCommand({ brain: "Antigravity" }).cmd, "claude", "brain id is 
 assert.deepEqual(brainCommand({ brain: "claude", model: "", role: "R", prompt: "P", session: "s" }).args[2], "opus",
   "empty-string model falls back to opus");
 assert.deepEqual(brainCommand({ brain: "antigravity", model: "", role: "R", prompt: "P" }).args,
-  ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "-p", "R\n\nP"],
-  "agy omits --model for an empty-string model and defaults --print-timeout to 1800s");
+  ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--effort", "high", "-p", "R\n\nP"],
+  "agy omits --model for an empty-string model, defaults --print-timeout to 1800s and --effort to high");
 assert.deepEqual(brainCommand({ brain: "antigravity", model: 0, role: "R", prompt: "P" }).args.includes("--model"), false,
   "agy omits --model for a falsy model");
 // agy's --print-timeout: 0/negative/unset -> 1800s, a positive timeoutSec wins.
