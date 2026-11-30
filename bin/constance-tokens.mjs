@@ -8,8 +8,10 @@
 //   - a copy's own worktree belongs to that job alone, so every session that agent
 //     started there during the job is the job's;
 //   - a job in the shared project folder needs exactly ONE session of its agent that
-//     started during it, and no other job of the same agent in that folder whose run
-//     also covers it. Anything else (none yet, several, an overlap) is "can't tell".
+//     started during it that is its own: the only same-agent job whose run covers that
+//     session, or, when runs overlap, the one the record's hint names (job id, session,
+//     pid, done file, worktree). Anything else (none yet, several, an unresolved overlap)
+//     is "can't tell", and the meter shows how many jobs are uncounted.
 // Agents whose records aren't tokens (Copilot reports AI credits) or that have no
 // per-folder records at all are "can't tell" too. Nothing is ever estimated.
 //
@@ -32,26 +34,48 @@ export const launched = (j) => !!j.startedAt && !["held", "waiting"].includes(j.
 const endOf = (j, now) => (j.status === "running" ? now : j.finishedAt || j.stoppedAt || now);
 const folderOf = (j) => j.worktree || (j.copy ? "" : j.dir);   // a copy whose worktree was dropped has no live folder
 
+// A record's own hint naming its job: job id, session id, pid, a done-<id>.json path or
+// the worktree. Returns the one candidate the hint names, else null (never a guess).
+export function hintOwner(r, cands) {
+  const hit = cands.filter((k) =>
+    (r.job != null && String(r.job) === String(k.id)) ||
+    (r.session && (k.session === r.session || k.sessionId === r.session)) ||
+    (Number(r.pid) > 0 && Number(k.pid) === Number(r.pid)) ||
+    (typeof (r.doneFile || r.done) === "string" && path.basename(r.doneFile || r.done) === `done-${k.id}.json`) ||
+    (r.worktree && k.worktree === r.worktree));
+  return hit.length === 1 ? hit[0] : null;
+}
+
 // { [jobId]: { tokens, sessions } | { tokens: null, why } } from the live records.
 export function matchJobs(jobs, records, now = Date.now()) {
   const out = {};
   const runs = jobs.filter(launched);
+  const covers = (k, r) => Number(r.start) >= k.startedAt - SLACK_MS && Number(r.start) <= endOf(k, now);
   for (const j of runs) {
     const folder = folderOf(j);
     if (!folder) { out[j.id] = { tokens: null, why: "its worktree is gone" }; continue; }
-    const start = j.startedAt - SLACK_MS, end = endOf(j, now);
-    const mine = records.filter((r) => r && typeof r === "object" && r.agent === j.agent && r.folder === folder &&
-      Number(r.start) >= start && Number(r.start) <= end);
+    let mine = records.filter((r) => r && typeof r === "object" && r.agent === j.agent && r.folder === folder && covers(j, r));
+    let unsure = 0;
+    if (!j.worktree && mine.length) {
+      // Shared folder: a session is this job's when this is the only same-agent job whose run
+      // covers it, or when the record's own hint names this job among those that do.
+      const rivals = runs.filter((k) => k.agent === j.agent && !k.worktree && folderOf(k) === folder);
+      const claimed = [];
+      for (const r of mine) {
+        const cands = rivals.filter((k) => covers(k, r));
+        const owner = cands.length === 1 ? cands[0] : hintOwner(r, cands);
+        if (owner === j) claimed.push(r); else if (!owner) unsure++;
+      }
+      mine = claimed;
+      if (unsure && !mine.length) { out[j.id] = { tokens: null, why: "another job of the same agent ran in that folder at the same time" }; continue; }
+    }
     if (mine.some((r) => r.unit !== "tokens")) { out[j.id] = { tokens: null, why: "its agent reports credits, not tokens" }; continue; }
     if (!mine.length) { out[j.id] = { tokens: null, why: "no session of its agent found in its folder yet" }; continue; }
     // A session that reported no amount, a non-finite number, or a negative one, means the total can't be told.
     if (mine.some((r) => r.amount == null || Number(r.amount) < 0 || (typeof r.amount === "number" && !Number.isFinite(r.amount)))) { out[j.id] = { tokens: null, why: "a session reported no usable token total" }; continue; }
     if (!j.worktree) {
       if (mine.length > 1) { out[j.id] = { tokens: null, why: "several sessions of its agent started in that folder during it" }; continue; }
-      const r = mine[0];
-      const rival = runs.some((k) => k.id !== j.id && k.agent === j.agent && !k.worktree && folderOf(k) === folder &&
-        Number(r.start) >= k.startedAt - SLACK_MS && Number(r.start) <= endOf(k, now));
-      if (rival) { out[j.id] = { tokens: null, why: "another job of the same agent ran in that folder at the same time" }; continue; }
+      if (unsure) { out[j.id] = { tokens: null, why: "another job of the same agent ran in that folder at the same time" }; continue; }
     }
     out[j.id] = { tokens: mine.reduce((n, r) => n + (Number.isFinite(Number(r.amount)) ? Number(r.amount) : 0), 0), sessions: mine.map((r) => r.session) };
   }
@@ -95,9 +119,11 @@ const startOfDay = (now) => { const d = new Date(now); d.setHours(0, 0, 0, 0); r
 
 // The panel's meter. `name(agentId)` gives the display name.
 //   workers: one per running job — { job, name, tokens, count: "124K tokens", text: "Devin 3  124K tokens" }
-//   goal:    { total, byAgent: [{ agent, name, tokens }], cantTell }   (null without a goal)
-//   today:   { total, cantTell }   (jobs started today, any goal)
-//   line:    "This goal 1.2M (Devin 900K · Grok 300K) + 1 job can't tell · Today 2.4M + 1 job can't tell"
+//   goal:    { total, byAgent: [{ agent, name, tokens }], cantTell, counted, uncounted }   (null without a goal)
+//   today:   { total, cantTell, counted, uncounted }   (jobs started today, any goal)
+//   counted / uncounted at top level too (all launched jobs); uncounted = launched jobs whose
+//   tokens are still can't-tell or unknown (the same number as cantTell, kept for old readers)
+//   line:    "This goal 1.2M (1 uncounted) (Devin 900K · Grok 300K) · Today 2.4M (1 uncounted)"
 export function tokenMeter({ jobs = [], goal = null, records = [], now = Date.now(), name = (id) => id } = {}) {
   const live = matchJobs(jobs, records, now);
   const count = (j) => jobTokens(j, live);
@@ -107,24 +133,27 @@ export function tokenMeter({ jobs = [], goal = null, records = [], now = Date.no
     return { job: j.id, name: who, tokens, count: shown, why: tokens === null ? live[j.id]?.why || "" : "", text: `${who}  ${shown}` };
   });
   const sum = (list) => {
-    let total = 0, cantTell = 0;
+    let total = 0, cantTell = 0, counted = 0;
     const by = new Map();
     for (const j of list) {
       const n = count(j);
       if (n === null) { cantTell++; continue; }
+      counted++;
       total += n;
       by.set(j.agent, (by.get(j.agent) || 0) + n);
     }
-    return { total, cantTell, byAgent: [...by].map(([agent, tokens]) => ({ agent, name: name(agent), tokens })).sort((a, b) => b.tokens - a.tokens) };
+    return { total, cantTell, counted, uncounted: cantTell, byAgent: [...by].map(([agent, tokens]) => ({ agent, name: name(agent), tokens })).sort((a, b) => b.tokens - a.tokens) };
   };
   const runs = jobs.filter(launched);
   const g = goal && goal.id != null ? sum(runs.filter((j) => j.goal === goal.id)) : null;
   const t = sum(runs.filter((j) => j.startedAt >= startOfDay(now)));
-  const unknown = (n) => (n ? ` + ${n} job${n === 1 ? "" : "s"} ${CANT_TELL}` : "");
+  const all = sum(runs);
+  const unknown = (n) => (n ? ` (${n} uncounted)` : "");
   const parts = [];
-  if (g) parts.push(`This goal ${fmtTokens(g.total)}${g.byAgent.length ? ` (${g.byAgent.map((a) => `${a.name} ${fmtTokens(a.tokens)}`).join(" · ")})` : ""}${unknown(g.cantTell)}`);
-  parts.push(`Today ${fmtTokens(t.total)}${unknown(t.cantTell)}`);
-  return { workers, goal: g, today: { total: t.total, cantTell: t.cantTell }, line: parts.join(" · "), live };
+  if (g) parts.push(`This goal ${fmtTokens(g.total)}${unknown(g.uncounted)}${g.byAgent.length ? ` (${g.byAgent.map((a) => `${a.name} ${fmtTokens(a.tokens)}`).join(" · ")})` : ""}`);
+  parts.push(`Today ${fmtTokens(t.total)}${unknown(t.uncounted)}`);
+  return { workers, goal: g, today: { total: t.total, cantTell: t.cantTell, counted: t.counted, uncounted: t.uncounted },
+    counted: all.counted, uncounted: all.uncounted, line: parts.join(" · "), live };
 }
 
 // ---------------------------------------------------------------- records on disk

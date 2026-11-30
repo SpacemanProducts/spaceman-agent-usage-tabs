@@ -278,7 +278,7 @@ assert.equal(fmtTokens(1.5e13), "15T");
   const m = tokenMeter();
   assert.deepEqual(m.workers, []);
   assert.equal(m.goal, null);
-  assert.deepEqual(m.today, { total: 0, cantTell: 0 });
+  assert.deepEqual(m.today, { total: 0, cantTell: 0, counted: 0, uncounted: 0 });
   assert.equal(m.line, "Today 0");
 }
 
@@ -322,9 +322,9 @@ assert.equal(fmtTokens(1.5e13), "15T");
   assert.deepEqual(m.workers.map((w) => w.job), [1, 3], "only running jobs, sorted by id");
   assert.equal(m.workers[0].name, "DEVIN", "name() is the fallback when worker is unset");
   assert.equal(m.goal.cantTell, 2);
-  assert.match(m.line, /\+ 2 jobs can't tell/);
+  assert.match(m.line, /\(2 uncounted\)/);
   const one = tokenMeter({ jobs: [jobs[0]], goal: { id: "g" }, records: [], now });
-  assert.match(one.line, /\+ 1 job can't tell/);
+  assert.match(one.line, /\(1 uncounted\)/);
 }
 
 // byAgent is sorted by tokens descending and carries the display name.
