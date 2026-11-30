@@ -112,6 +112,41 @@ export function isProtectedPath(p) {
 export const reviewsFile = () => path.join(store.dir, "reviews.json");
 export const selfMergeOn = () => readSettings().constanceSelfMerge !== false;
 
+// A landing refused because the branch kept moving during landing gets another
+// try: runSelfMerge records a re-arm (landRearms + landRearmAt) and the next
+// sweeps re-run it once the cooldown passes, at most LAND_REARM_MAX times per
+// job. After that the job simply stays finished for the normal review, with
+// mergeError keeping the reason. CONSTANCE_LAND_REARM_MS shortens the cooldown
+// in tests (default 60 s).
+export const LAND_REARM_MAX = 2;
+export const landRearmMs = () => {
+  const raw = process.env.CONSTANCE_LAND_REARM_MS;
+  const n = raw == null || raw === "" ? NaN : Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 60e3;
+};
+// True while a tried job's re-arm cooldown has passed and re-arms remain.
+export const landingRearmDue = (j, now = Date.now()) =>
+  !!j && j.selfMergeTried === true && !j.selfMerging
+  && (j.landRearms || 0) < LAND_REARM_MAX
+  && Number.isFinite(j.landRearmAt) && now >= j.landRearmAt;
+
+// Record one re-arm for a landing that kept moving, or leave the job for
+// review once LAND_REARM_MAX re-arms are spent. Returns { rearmed, waitMs }.
+export function rearmLanding(id, reason) {
+  const j = store.read().jobs.find((k) => k.id === id);
+  if (!j || j.status !== "finished") return { rearmed: false };
+  const rearms = j.landRearms || 0;
+  if (rearms >= LAND_REARM_MAX) {
+    store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x && x.status === "finished") x.mergeError = reason; });
+    store.log({ kind: "note", job: id, agent: j.agent, worker: j.worker, text: `self-merge of ${j.branch || "the branch"} kept moving during landing after ${LAND_REARM_MAX} re-arms; left for review.` });
+    return { rearmed: false };
+  }
+  const ms = landRearmMs();
+  store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x && x.status === "finished") { x.landRearms = rearms + 1; x.landRearmAt = Date.now() + ms; x.mergeError = reason; } });
+  store.log({ kind: "note", job: id, agent: j.agent, worker: j.worker, text: `self-merge of ${j.branch || "the branch"} kept moving during landing; re-armed ${rearms + 1}/${LAND_REARM_MAX} in ${Math.round(ms / 1000)}s.` });
+  return { rearmed: true, waitMs: ms };
+}
+
 // The agent's own word ("tests pass" in its report) is never a merge signal:
 // a self-merge needs the project's real test commands (testCommands in
 // constance-selfmerge.mjs), run sandboxed. A project without one never
@@ -150,7 +185,11 @@ export function maybeSelfMerge(j) {
     const fresh = store.read().jobs.find((k) => k.id === j.id);
     // guardChecked with no guardViolation is the guard's clean bill; without it
     // there is no proof the run stayed inside its list, so no self-merge.
-    if (!fresh || fresh.status !== "finished" || fresh.selfMergeTried || fresh.selfMerging || fresh.guardViolation?.length || !fresh.guardChecked) return;
+    if (!fresh || fresh.status !== "finished" || fresh.selfMerging || fresh.guardViolation?.length || !fresh.guardChecked) return;
+    // A job tried once waits for review — except a landing re-armed after the
+    // branch kept moving, which tries again once its cooldown has passed.
+    const rearming = fresh.selfMergeTried === true && landingRearmDue(fresh);
+    if (fresh.selfMergeTried && !rearming) return;
     // Auto-land runs only the tests the branch diff can reach, so it needs no
     // project test command; the self-merge path still does. Either way the
     // checks above run before the flag is set, so a refused job is never left
@@ -160,7 +199,7 @@ export function maybeSelfMerge(j) {
       return;
     }
     if (!branchDiffOk(fresh)) return;
-    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished" && !x.selfMergeTried) { x.selfMergeTried = true; x.selfMerging = true; x.selfMergeAt = Date.now(); delete x.settling; } });
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished" && (!x.selfMergeTried || landingRearmDue(x))) { x.selfMergeTried = true; x.selfMerging = true; x.selfMergeAt = Date.now(); delete x.settling; delete x.landRearmAt; } });
     const marked = store.read().jobs.find((k) => k.id === j.id);
     if (marked?.selfMerging) spawnSelfMerge(marked);
   } catch (e) {
@@ -248,6 +287,9 @@ async function landCopy(j, id) {
       };
     },
     withMergeLock: (fn) => withMergeLock(fn, { waitMs: 60 * 60 * 1000, pollMs: 200 }),
+    // runLanding's "Already up to date" guard: the repo's HEAD read inside the
+    // merge lock, right before the merge — same check selfMerge() does.
+    repoHead: (repo) => safeGit(repo, ["rev-parse", "HEAD"]).stdout.trim(),
     // Same re-check the selfMerge path's merge callback does: a review that
     // landed while the tests ran wins, and the merge must not fire on a job
     // it already took.
@@ -341,6 +383,15 @@ export async function runSelfMerge(id) {
     if (m.conflict || m.flagged) {
       store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) { x.status = "conflict"; x.mergeError = m.reason || ""; delete x.selfMerging; delete x.selfMergePid; } });
       store.log({ kind: "merge", job: j.id, agent: j.agent, worker: j.worker, text: `self-merge ${m.conflict ? "conflict" : "failed"} on ${j.branch}: ${(m.reason || "").slice(-300)}` });
+      return;
+    }
+    // A landing refused because the branch kept moving is not a dead end: it
+    // is re-armed after a cooldown (bounded by LAND_REARM_MAX) so a later sweep
+    // lands it once the other copies finish, instead of sitting finished
+    // forever. Every attempt still runs the affected tests after the last
+    // rebase inside runLanding — nothing merges untested.
+    if ((m.reason || "").includes("branch kept moving during landing")) {
+      rearmLanding(id, m.reason || "branch kept moving during landing");
       return;
     }
     store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `self-merge didn't land ${j.branch}: ${m.reason || "unknown"}` });
