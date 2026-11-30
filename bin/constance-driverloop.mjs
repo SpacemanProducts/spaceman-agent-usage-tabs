@@ -37,7 +37,7 @@ import { canResume, keptGoing, readKeepGoing, keepGoingFile } from "./constance-
 import { resumePlan } from "./constance-resume.mjs";
 import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
-import { judgeResult } from "./agy-headless.mjs";
+import { judgeResult, REVIEW_SCHEMA } from "./agy-headless.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { handOut } from "./constance-handouts.mjs";
@@ -786,7 +786,7 @@ export async function drive() {
     const session = randomUUID();
     const mark = stepView(st).mark;
     store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
-    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false, settings });
+    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false, settings, jsonSchema: kind === "review" ? REVIEW_SCHEMA : undefined });
     const reportPath = path.join(store.dir, `report-${g.id}.txt`);
     const fd = fs.openSync(reportPath, "w");
     const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: ["ignore", fd, fd] });
