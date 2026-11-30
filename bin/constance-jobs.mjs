@@ -10,7 +10,9 @@ import path from "node:path";
 
 // "failed": a copy whose self-merge found its worktree dirty — it frees its
 // copy slot and its files (never counted by copySlots or conflicts).
-export const STATUSES = ["waiting", "running", "finished", "accepted", "sent back", "stopped", "conflict", "failed"];
+// "refused": the agent hit a wall it reported (paywall, quota, rate limit) —
+// like "failed" it frees its files and is never reviewed or sent back.
+export const STATUSES = ["waiting", "running", "finished", "accepted", "sent back", "stopped", "conflict", "failed", "refused"];
 
 export function stateDir(env = process.env) {
   const base = env.XDG_STATE_HOME || path.join(env.HOME || os.homedir(), ".local/state");
