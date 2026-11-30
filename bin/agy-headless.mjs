@@ -104,8 +104,9 @@ function braceDepth(s) {
 }
 
 // Finds every complete top-level JSON object in text and returns the LAST one
-// that parses. Tolerates leading log lines, plain text and pretty-printed
-// docs; a doc that never balances is ignored.
+// that parses, as {obj, start, end} with start/end bounding the object's raw
+// text span (end exclusive) inside the input. Tolerates leading log lines,
+// plain text and pretty-printed docs; a doc that never balances is ignored.
 function lastJsonObject(text) {
   const s = String(text ?? "");
   let found = null;
@@ -129,7 +130,7 @@ function lastJsonObject(text) {
     if (end < 0) break; // nothing after here can balance either
     try {
       const parsed = JSON.parse(s.slice(i, end + 1));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found = parsed;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) found = { obj: parsed, start: i, end: end + 1 };
     } catch {}
     i = end; // skip inside this doc; a later { starts the next candidate
   }
@@ -161,18 +162,30 @@ function readTokens(usage) {
 }
 
 // Judges one finished `agy --print` run. Inputs are injected: code = exit
-// code, stdout/stderr = captured output. Returns
+// code, stdout/stderr = captured output. With merged:true the caller could
+// not separate the streams (stdout and stderr shared one fd), so stdout IS
+// the merged log: the result is still the LAST JSON object in it, and every
+// byte outside that object's text span counts as stderr text for the denial
+// and wall checks — the object's own answer never does. With merged false or
+// absent behaviour is exactly as before. Returns
 // {ok, status, text, tokens, denied, wall, why}:
 //  - non-zero exit is always a failure;
 //  - a permission/approval denial notice on stderr fails even at exit 0;
+//    in merged mode the notice can sit in the log lines around the result
+//    object (agy exits 0 on a denied approval, so this is the only catch);
 //  - the result is the LAST JSON object on stdout (log lines tolerated);
 //    its status field decides success vs error/failed/cancelled/denied;
 //  - token counts come only from reported usage fields, else null;
 //  - quota/limit wording sets wall:true.
-export function judgeResult({ code, stdout, stderr } = {}) {
+export function judgeResult({ code, stdout, stderr, merged } = {}) {
   const out = String(stdout ?? "");
-  const err = String(stderr ?? "");
-  const obj = lastJsonObject(out);
+  const hit = lastJsonObject(out);
+  const obj = hit ? hit.obj : null;
+  let err = String(stderr ?? "");
+  if (merged) {
+    const outside = hit ? out.slice(0, hit.start) + "\n" + out.slice(hit.end) : out;
+    if (outside.trim()) err = err ? `${err}\n${outside}` : outside;
+  }
   const statusRaw = obj && typeof obj.status === "string" ? obj.status.toLowerCase() : null;
   const status = statusRaw ?? (obj ? "unknown" : "error");
   const text = obj
