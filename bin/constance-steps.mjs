@@ -22,8 +22,25 @@ import { shouldPlan } from "./constance-slots.mjs";
 import { parseItemArg } from "./constance-checklist.mjs";
 
 export const MAX_NUDGES = 3;
-export const REVIEW_BATCH = 3;              // this many waiting reviews start a batch at once
+export const REVIEW_BATCH = 5;              // this many waiting reviews start a batch at once
 export const REVIEW_WAIT_MS = 10 * 60e3;    // else the oldest waits at most this long while others run
+// Risky finished jobs (kind "hard" or a guard violation) get a closer look, so
+// they are reviewed first and never more than RISKY_BATCH of them share one
+// batch: a bigger backlog of them is reviewed in batches of RISKY_BATCH alone.
+export const RISKY_BATCH = 3;
+const isRisky = (j) => j.kind === "hard" || j.routeKind === "hard"
+  || (Array.isArray(j.guardViolation) ? j.guardViolation.length > 0 : !!j.guardViolation);
+const byAge = (a, b) => (Number(a.finishedAt) || 0) - (Number(b.finishedAt) || 0) || (a.id || 0) - (b.id || 0);
+
+// The jobs one review step gets: risky ones first (oldest finish first inside
+// each group), capped so one session never gets a pile — the same
+// Math.max(batch * 2, 6) ceiling as before, scaled with the bigger batch.
+function reviewBatch(jobs, batch) {
+  const risky = jobs.filter(isRisky).sort(byAge);
+  if (risky.length > RISKY_BATCH) return risky.slice(0, RISKY_BATCH);
+  const safe = jobs.filter((j) => !isRisky(j)).sort(byAge);
+  return [...risky, ...safe].slice(0, Math.max(batch * 2, 6));
+}
 
 // A fingerprint of progress: anything that moves the goal between two steps
 // (a new job, a job finishing, a review, a ticked item).
@@ -41,12 +58,25 @@ export function progressMark({ jobs = [], items = [] }) {
 // lastUnclean: the last step was cut off (a crash, restart, limit pause or failed run).
 // freeSlots/readyTasks/planning feed shouldPlan(): with jobs in flight a free
 // session slot, a queue under READY_MAX and open items mean a plan step, not a wait.
+// pace {used, perStep} holds any step that would likely hit the 90% usage pause.
 export function nextStep({ openItems = [], inFlight = [], reviewable = [], practice = false, needsOwner = false, stepsDone = 0,
   nudges = 0, lastMark = null, mark = null, lastUnclean = false, now = Date.now(), batch = REVIEW_BATCH, waitMs = REVIEW_WAIT_MS,
-  freeSlots = 0, readyTasks = 0, planning = false } = {}) {
+  freeSlots = 0, readyTasks = 0, planning = false, pace = null } = {}) {
   // Practice is one dry-run planning step, and an owner flag ends the goal after the step that raised it.
   if (stepsDone > 0 && (practice || needsOwner)) return { action: "done", why: practice ? "practice run" : "needs the owner" };
-  if (!openItems.length && !inFlight.length && !reviewable.length) return stepsDone > 0 ? { action: "done", why: "nothing open" } : { action: "plan" };
+  // A step that would probably run into the 90% usage pause waits for the reset
+  // instead of starting and being cut off mid-step. pace = { used, perStep }:
+  // the session fraction already spent (0..1) and the fraction one step is
+  // expected to cost (default 0.03). No pace — or no usable `used` — changes
+  // nothing, and a "done"/"wait" answer is never overridden.
+  const paceWait = { action: "wait", why: "a step now would likely hit the usage pause" };
+  const paced = (step) => {
+    if (!pace || step.action === "done" || step.action === "wait") return step;
+    const used = Number(pace.used), per = Number(pace.perStep);
+    if (!Number.isFinite(used) || used + (Number.isFinite(per) ? per : 0.03) < 0.9) return step;
+    return paceWait;
+  };
+  if (!openItems.length && !inFlight.length && !reviewable.length) return stepsDone > 0 ? { action: "done", why: "nothing open" } : paced({ action: "plan" });
   const stalled = stepsDone > 0 && lastMark !== null && mark !== null && lastMark === mark;
   const nudge = stalled ? { nudge: true } : {};
   // The nudges are spent. That ends the goal only when no job is still out.
@@ -55,14 +85,14 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
     const oldest = Math.min(...reviewable.map((j) => Number(j.finishedAt) || now));
     if (spent && !inFlight.length) return { action: "done", why: "no progress after the nudges" };
     if (!spent && (!inFlight.length || reviewable.length >= batch || now - oldest >= waitMs)) {
-      const ids = reviewable.slice().sort((a, b) => (a.finishedAt || 0) - (b.finishedAt || 0) || a.id - b.id).slice(0, Math.max(batch * 2, 6)).map((j) => j.id);
-      return { action: "review", jobs: ids, ...nudge };
+      const ids = reviewBatch(reviewable, batch).map((j) => j.id);
+      return paced({ action: "review", jobs: ids, ...nudge });
     }
   }
   // A cut-off step never finished handing work out: items with no job at all get
   // a planning step now, not after the running jobs come back. (A clean planning
   // step may hold an item back on purpose, so that waits.)
-  if (lastUnclean && openItems.some((i) => i.state === "todo" && !(i.jobs || []).length)) return { action: "plan" };
+  if (lastUnclean && openItems.some((i) => i.state === "todo" && !(i.jobs || []).length)) return paced({ action: "plan" });
   if (inFlight.length) {
     // Jobs in flight don't idle a free agent slot: shouldPlan() (constance-slots.mjs)
     // plans while a session slot is free, the ready queue is under READY_MAX and
@@ -80,8 +110,16 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
     // planning again changes nothing, and holding an item back until other jobs
     // land is not a stall. With only queued or held jobs left she is nudged.
     const moving = inFlight.some((j) => j.status !== "held" && j.status !== "waiting");
-    if (!(stalled && (moving || spent)) && shouldPlan({ freeSlots, readyTasks, openItems: unplanned, planning })) {
-      return { action: "plan", ...nudge };
+    // While copies are in flight and the ready queue still has tasks, a plan
+    // step would only pile more work on top of work already queued to fill the
+    // free slots — so it waits. The exception is an open item no job has been
+    // tagged to at all: that one needs a plan step now.
+    const readyN = Array.isArray(readyTasks) ? readyTasks.length
+      : readyTasks && typeof readyTasks === "object" ? Object.keys(readyTasks).length : Number(readyTasks) || 0;
+    const jobless = openItems.some((i) => !(i.jobs || []).length);
+    const queueFeeds = readyN > 0 && !jobless;
+    if (!(stalled && (moving || spent)) && !queueFeeds && shouldPlan({ freeSlots, readyTasks, openItems: unplanned, planning })) {
+      return paced({ action: "plan", ...nudge });
     }
     return { action: "wait", why: `${inFlight.length} job${inFlight.length === 1 ? "" : "s"} in flight` };
   }
@@ -90,7 +128,7 @@ export function nextStep({ openItems = [], inFlight = [], reviewable = [], pract
   // (afterGoal() reports the conflict to the owner).
   if (stepsDone > 0 && openItems.every((i) => i.state === "problem")) return { action: "done", why: "only merge-conflict items are left" };
   if (stalled && nudges >= MAX_NUDGES) return { action: "done", why: "no progress after the nudges" };
-  return { action: "plan", ...nudge };
+  return paced({ action: "plan", ...nudge });
 }
 
 // How the last step ended, as the next session is told it ("" = cleanly).
@@ -99,6 +137,22 @@ export function resumedFrom(step) {
   if (!step.endedAt) return `an interrupted session (step ${step.n}, ${step.kind}: a restart or a crash)`;
   if (!step.outcome || step.outcome === "ok") return "";
   return `step ${step.n} (${step.kind}), which ended: ${step.outcome}`;
+}
+
+// One job's packet inside a review prompt, kept short: the report capped at
+// REPORT_CHARS and the log tail at its last LOG_TAIL_LINES lines, so a batch
+// of five stays readable in one session.
+const REPORT_CHARS = 1500;
+const LOG_TAIL_LINES = 20;
+function clipPacket(j) {
+  const c = { ...j };
+  if (typeof c.summary === "string" && c.summary.length > REPORT_CHARS)
+    c.summary = `${c.summary.slice(0, REPORT_CHARS)}\n… [report cut at ${REPORT_CHARS} characters]`;
+  if (typeof c.logTail === "string") {
+    const lines = c.logTail.split("\n");
+    if (lines.length > LOG_TAIL_LINES) c.logTail = ["…", ...lines.slice(-(LOG_TAIL_LINES - 1))].join("\n");
+  }
+  return c;
 }
 
 // The step's first (and only) message. `handoff` is the rendered file's text.
@@ -116,7 +170,8 @@ export function stepPrompt({ kind, dir = "", handoff, handoffPath = "", lessons 
   P.push("", `=== ${handoffPath || ".constance/handoff.md"} ===`, String(handoff || "").trimEnd(), "=== end of handoff ===");
   if (kind === "review") {
     P.push("", "Jobs to review (oldest finish first). For each: check its report against the goal; read the full diff yourself only when the change is risky or the report doesn't add up; compare with any job listed under checkAgainst. Fix small problems yourself or send it back with a new delegate (`--again ID`). Then `C review ID accept|send-back --note \"...\"`.");
-    for (const j of batch) P.push("", JSON.stringify(j));
+    P.push(`Each job's report is capped at ${REPORT_CHARS} characters and its log tail at the last ${LOG_TAIL_LINES} lines; open the job's own files when you need more.`);
+    for (const j of batch) P.push("", JSON.stringify(clipPacket(j)));
   }
   P.push("", "Before you end: record what the next session must know — `C handoff decide \"...\"` for each decision you made, `C handoff problem \"...\"` for anything unresolved (`C handoff solved N` when one is fixed), and `C handoff next \"...\"` for notes to the next session. One line each. For every item marked merged but NOT confirmed that has no open job, check the whole item in the code, then `C check N --note \"...\"` or delegate what is missing. If the goal is finished (every item ticked, no open jobs), end with the short plain report for the owner.");
   return P.join("\n") + lessons + (milk ? "\n" + milk : "") + rules;
