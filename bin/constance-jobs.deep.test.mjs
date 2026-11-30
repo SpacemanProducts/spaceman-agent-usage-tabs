@@ -66,10 +66,13 @@ try {
   const mk = (id, status, extra = {}) => ({ id, status, dir: "/p", files: ["f.js"], ...extra });
   for (const st of STATUSES) {
     const hit = conflicts([mk(1, st)], "/p", ["f.js"]).length === 1;
-    const expected = ["waiting", "running", "finished"].includes(st);
+    const expected = ["waiting", "running", "finished", "conflict"].includes(st);
     assert.equal(hit, expected, `status "${st}" ${expected ? "blocks" : "does not block"}`);
   }
   assert.equal(conflicts([mk(1, "held")], "/p", ["f.js"]).length, 1, "held is not in STATUSES but still reserves files");
+  // A conflict job keeps its worktree and branch, so a new job on the same dir
+  // still collides with the files it reserved.
+  assert.equal(conflicts([mk(1, "conflict")], "/p", ["f.js"]).length, 1, "conflict blocks a new job on the same dir");
   // j.repo wins over j.dir for the folder match.
   const repoJob = { id: 1, status: "running", repo: "/r", dir: "/d", files: ["f.js"] };
   assert.equal(conflicts([repoJob], "/r", ["f.js"]).length, 1, "repo is the match key when present");
