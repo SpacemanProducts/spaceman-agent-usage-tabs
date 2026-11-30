@@ -94,13 +94,46 @@ assert.deepEqual(m.goal.byAgent.map((a) => [a.name, a.tokens]), [["Devin", 16290
 assert.equal(m.goal.cantTell, 3);
 // Today: the same jobs (all started today); yesterday's job is out.
 assert.equal(m.today.total, m.goal.total);
-assert.equal(m.line, "This goal 1.9M (Devin 1.6M · Grok 300K) + 3 jobs can't tell · Today 1.9M + 3 jobs can't tell");
+assert.equal(m.line, "This goal 1.9M (3 uncounted) (Devin 1.6M · Grok 300K) · Today 1.9M (3 uncounted)");
+assert.equal(m.goal.uncounted, 3);
+assert.equal(m.today.uncounted, 3);
+assert.ok(!m.line.includes(CANT_TELL), "the uncounted number is shown once, never also as can't tell");
 
 // No goal: only the today part; nothing launched today: plain zero, no "can't tell".
 const quiet = tokenMeter({ jobs: [jobs[9]], goal: null, records: [], now, name: (id) => names[id] });
 assert.equal(quiet.goal, null);
 assert.equal(quiet.line, "Today 0");
 assert.deepEqual(quiet.workers, []);
+
+// Shared folder, read-only jobs of one agent: a session inside exactly one job's run is
+// that job's; an overlap is settled by the record's hint, else left uncounted.
+{
+  const min = 60e3;
+  const ro = (id, from, to) => ({ id, goal: "g1", agent: "devin", dir: "/p", status: "finished", startedAt: now - from * min, finishedAt: now - to * min });
+  const a = ro(101, 60, 30), b = ro(102, 40, 10);
+  const r = (start, amount, extra = {}) => ({ agent: "devin", folder: "/p", session: "s" + start, start: now - start * min, amount, unit: "tokens", ...extra });
+  const uniq = matchJobs([a, b], [r(50, 100), r(15, 200)], now);
+  assert.equal(uniq[101].tokens, 100, "inside A's run only");
+  assert.equal(uniq[102].tokens, 200, "inside B's run only");
+  const byHint = matchJobs([a, b], [r(50, 100), r(35, 300, { doneFile: "/tmp/.constance/done-102.json" })], now);
+  assert.equal(byHint[101].tokens, 100, "the overlap session is B's by its hint, so A keeps its own");
+  assert.equal(byHint[102].tokens, 300);
+  const byJob = matchJobs([a, b], [r(35, 300, { job: 101 })], now);
+  assert.equal(byJob[101].tokens, 300);
+  assert.match(byJob[102].why, /no session/);
+  const none = matchJobs([a, b], [r(50, 100), r(35, 300)], now);
+  assert.equal(none[101].tokens, null, "an unresolved overlap session might be A's: uncounted");
+  assert.equal(none[102].tokens, null);
+  assert.match(none[102].why, /another job/);
+  const mt = tokenMeter({ jobs: [a, b], goal: { id: "g1" }, records: [r(50, 100), r(35, 300)], now, name: () => "Devin" });
+  assert.equal(mt.uncounted, 2);
+  assert.equal(mt.counted, 0);
+  assert.equal(mt.line, "This goal 0 (2 uncounted) · Today 0 (2 uncounted)");
+  const ok = tokenMeter({ jobs: [a, b], goal: { id: "g1" }, records: [r(50, 100), r(15, 200)], now, name: () => "Devin" });
+  assert.equal(ok.uncounted, 0);
+  assert.equal(ok.counted, 2);
+  assert.equal(ok.line, "This goal 300 (Devin 300) · Today 300");
+}
 
 // Records on disk and the background refresh's throttle.
 const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "constance-tokens-"));

@@ -59,7 +59,9 @@ try {
 
   // ---- afterGoal's tidy-up check (constance-tidyup.mjs, wired in job 482)
   // Practice off so the tidy-up block runs; settings.json sits next to data.json.
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  // constanceMaxCopies pins Devin's copy limit to 10 for the decideStep
+  // copy-slot checks below (CAPS.devin.copies is 20; the test fills all slots).
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: 10 }));
   const begun = [];
   dl.bindDriverDeps({ recordHistory: () => recorded++, tellOwner: () => told++, resolveDir: (d) => d,
     beginGoal: (text, dir) => { begun.push({ text, dir }); return { busy: false }; }, spawnWatcher: () => {} });
@@ -141,7 +143,8 @@ try {
 
   // ---- decideStep's in-flight planning (freeSlots/readyTasks/planning)
   // Scoped to the goal's project dir: copy slots and the ready queue only
-  // count for g.dir. Devin's published copy cap is 10.
+  // count for g.dir. Devin's copy cap is pinned to 10 by constanceMaxCopies
+  // in the fake settings.json written above.
   const proj = path.join(root, "proj"); fs.mkdirSync(proj);
   addTask(proj, { task: "queued one", files: ["q1.txt"], goal: "gS" }, store.dir);
   addTask(proj, { task: "queued two", files: ["q2.txt"], goal: "gS" }, store.dir);
@@ -149,7 +152,7 @@ try {
   const copyJob = (n) => job({ id: 100 + n, goal: "gS", agent: "devin", dir: proj, copy: n, status: "running", files: [`w${n}.txt`] });
   // A running job, free Devin slots, a ready queue under 15 and open items: plan.
   assert.equal(dl.decideStep({ goal: gS, jobs: [copyJob(1)] }).action, "plan");
-  // All ten copy slots held: no room to plan into, so wait.
+  // All ten copy slots held (the pinned limit): no room to plan into, so wait.
   assert.equal(dl.decideStep({ goal: gS, jobs: Array.from({ length: 10 }, (_, i) => copyJob(i + 1)) }).action, "wait");
   // A live planning brain already owns the decision: not plan. Its pid is a
   // real process whose cmdline names the brain's cli ("grok").

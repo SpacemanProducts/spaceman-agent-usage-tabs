@@ -56,6 +56,8 @@ import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
 import { tellOwner } from "./constance-tellowner.mjs";
 import { addLesson } from "./constance-lessons.mjs";
 import { checkRun, restoreRun } from "./constance-guard.mjs";
+import { noteClean, noteViolation } from "./constance-strikes.mjs";
+import { readScorecard } from "./constance-scorecard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
 import { peekNext, finishTask, queueView } from "./constance-queue.mjs";
 import { dropWorktree, worktreeRoot } from "./constance-worktree.mjs";
@@ -403,7 +405,15 @@ function guardFinished(j) {
   const violations = [...res.violations.filter((v) => !v.startsWith("changed files outside its list"))];
   if (badPaths.length) violations.push(`changed files outside its list: ${badPaths.join(", ")}`);
   if ((res.notices || []).length) store.log({ kind: "guard-notice", job: j.id, agent: j.agent, text: res.notices.join("; ") });
-  if (!violations.length) return;
+  if (!violations.length) {
+    // A clean pass counts toward expiring the agent's strikes (20 in a row).
+    let recent = [];
+    try { recent = readScorecard(store.dir).agents?.[j.agent]?.recent || []; } catch {}
+    let expired = false;
+    store.update((s) => { const g = s.guards?.[j.agent]; if (g) expired = noteClean(g, recent); });
+    if (expired) store.log({ kind: "guard", job: j.id, agent: j.agent, text: `${j.agent} had 20 clean jobs in a row: its guardrail strikes expired.` });
+    return;
+  }
   const did = restoreRun({ dir, badPaths, addedProjects: res.addedProjects || [],
     addedHome: res.addedHome || [], removedHome: res.removedHome || [], removedProjects: res.removedProjects || [] });
   const lesson = `${j.agent} broke a guardrail on job ${j.id}: ${violations.join("; ")}.`;
@@ -412,7 +422,7 @@ function guardFinished(j) {
     const x = s.jobs.find((k) => k.id === j.id);
     if (x) { x.guardViolation = violations; x.guardBadPaths = badPaths; }
     const g = (s.guards ||= {})[j.agent] ||= { strikes: 0, violations: [] };
-    g.strikes += 1; g.violations.push({ job: j.id, at: Date.now(), what: violations });
+    g.strikes += 1; noteViolation(g); g.violations.push({ job: j.id, at: Date.now(), what: violations });
   });
   store.log({ kind: "guard", job: j.id, agent: j.agent, text: `${violations.join("; ")}. ${did.join("; ") || "Nothing was reverted."} Lesson logged; ${j.agent} gets smaller tasks now.` });
 }

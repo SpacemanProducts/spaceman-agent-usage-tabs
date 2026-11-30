@@ -29,6 +29,9 @@ Column {
   function keyringAgents() { var l = root.userSettings.constanceKeyringAgents; return Array.isArray(l) ? l : [] }
   function unsandboxedBrains() { var l = root.userSettings.constanceBrainUnsandboxed; return Array.isArray(l) ? l : [] }
   function toggleKeyringAgent(id) { root.writeSetting(["constanceKeyringAgent", id, keyringAgents().indexOf(id) >= 0 ? "false" : "true"]) }
+  // Per-agent keyring login (constanceKeyringLogin, an object like {copilot: true}).
+  function keyringLogin() { var o = root.userSettings.constanceKeyringLogin; return o && typeof o === "object" && !Array.isArray(o) ? o : {} }
+  function toggleKeyringLogin(id) { root.writeSetting(["constanceKeyringLogin", id, keyringLogin()[id] === true ? "false" : "true"]) }
   function toggleBrainUnsandboxed(id) {
     var l = unsandboxedBrains().slice()
     var i = l.indexOf(id)
@@ -320,10 +323,10 @@ Column {
   SettingStepper {
     width: parent.width
     label: "Copies at once, all agents"
-    subtitle: "Auto keeps each agent's own published limit (Devin 10, Kilo 2, the rest 1). A number lowers every copy-capable agent together; per-agent limits are on the Constance board."
+    subtitle: "Auto keeps each agent's own published limit (Devin 20, a configured ceiling; Kilo 2, the rest 1). A number lowers every copy-capable agent together; per-agent limits are on the Constance board."
     valueText: settingsView.maxCopiesSetting > 0 ? String(settingsView.maxCopiesSetting) : "Auto"
     onStep: function(delta) {
-      var n = Math.max(1, Math.min(10, (settingsView.maxCopiesSetting || 1) + delta))
+      var n = Math.max(1, Math.min(20, (settingsView.maxCopiesSetting || 1) + delta))
       root.writeSetting(["maxCopies", String(n)])
     }
   }
@@ -409,6 +412,23 @@ Column {
       subtitle: "Opens every stored secret to that agent's sandbox. Off by default."
       checked: settingsView.keyringAgents().indexOf(modelData.agent) >= 0
       onToggled: settingsView.toggleKeyringAgent(modelData.agent)
+    }
+  }
+  // The safer path: the host reads only that agent's one login into a private
+  // 0600 job file (or variable) and deletes it after; no keyring, no bus inside.
+  Repeater {
+    model: [
+      { agent: "copilot", label: "Copilot: pass only its own login into the sandbox" },
+      { agent: "cursor", label: "Cursor: pass only its own login into the sandbox" },
+      { agent: "antigravity", label: "Antigravity: pass only its own login into the sandbox" }
+    ]
+    SettingSwitch {
+      required property var modelData
+      width: settingsView.width
+      label: modelData.label
+      subtitle: "Safer: reads that one login on the host into a private file for the job and deletes it after; the sandbox never sees the keyring. Off by default."
+      checked: settingsView.keyringLogin()[modelData.agent] === true
+      onToggled: settingsView.toggleKeyringLogin(modelData.agent)
     }
   }
   Repeater {

@@ -1,7 +1,8 @@
 // constance-single.compat.test.mjs — the pre-instance layout: only the base
 // Constance state dir exists (no constance-b/constance-c siblings, no shared
-// pool dir). fillSlots() must still hand out Devin's full 10-copy limit as a
-// lone instance would: copy numbers 1..10, constance/job-N branches, every job
+// pool dir). fillSlots() must still hand out a lone instance's full copy
+// allowance — pinned to 10 via constanceMaxCopies since CAPS.devin.copies is
+// now 20 — as copy numbers 1..10, constance/job-N branches, every job
 // born held on the low-memory fake /proc, and no sibling or pool-lock path
 // created. Run: node bin/constance-single.compat.test.mjs
 import assert from "node:assert/strict";
@@ -48,7 +49,9 @@ const proj = fs.realpathSync(proj0);
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+// constanceMaxCopies pins Devin's copy limit to 10 so the expectations below
+// stay fixed even though CAPS.devin.copies is 20.
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: 10, constanceFirstRunDone: true }));
 
 try {
   const H = await import("./constance-handouts.mjs");

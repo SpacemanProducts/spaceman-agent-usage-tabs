@@ -24,6 +24,7 @@ const TABS = path.join(process.env.XDG_STATE_HOME, "omarchy/agent-usage-tabs");
 fs.mkdirSync(TABS, { recursive: true });
 
 const V = await import("./constance-statusview.mjs");
+const { copiesFor } = await import("./constance-ramp.mjs");
 const { store, readData } = await import("./constance-ctx.mjs");
 const DIR = store.dir;
 const iso = (ms) => new Date(Date.now() + ms).toISOString();
@@ -52,7 +53,7 @@ assert.ok("overview" in p, "statusPayload missing overview");
 assert.equal(p.overview.rows.length, 1, "one instance row");
 assert.equal(p.overview.rows[0].state, "idle", "no goal -> idle row");
 assert.equal(p.overview.rows[0].devinsRunning, 0);
-assert.equal(p.overview.poolMax, 10, "non-array copies -> default devin pool limit");
+assert.equal(p.overview.poolMax, copiesFor("devin"), "non-array copies -> default devin pool limit");
 assert.equal(p.overview.totalRunning, 0);
 assert.equal(p.overview.metric, "not available", "metricToday null -> not available");
 

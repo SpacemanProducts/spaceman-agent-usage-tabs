@@ -75,7 +75,7 @@ the claim when the goal ends (`releaseRepo`,
 `constance-driverloop.mjs:415-421`), only while a sibling dir exists —
 a lone instance never creates the shared dir.
 
-## Sharing Devin's 10 sessions
+## Sharing Devin's 20 sessions
 
 Two layers exist; only one is wired.
 
@@ -87,8 +87,9 @@ sibling instance's `jobs.json` read read-only — a missing dir is skipped,
 never created (`siblingStateDirs`, `constance-handouts.mjs:232`). It feeds
 the free-slot counts in `fillSlots` (`constance-handouts.mjs:136-140,145-147`) and
 `claimCopy` (`constance-handouts.mjs:265`), so the per-agent limit —
-Devin's published cap of 10 (`PUBLISHED_MAX`), lowered by
-`constanceMaxCopies` — is enforced
+Devin's configured ceiling of 20 (`CAPS.devin.copies`, surfaced as
+`PUBLISHED_MAX` — a configured ceiling, not a limit Devin has
+confirmed), lowered by `constanceMaxCopies` — is enforced
 against the TOTAL across A, B and C, not per instance. Because every
 instance counts every sibling's jobs before launching, two instances can't
 both take the last slot: when at least one sibling state dir exists on
@@ -118,7 +119,7 @@ POOL_FILE), `constance-pool.memory.test.mjs` (a smoke test asserting only
 the POOL_FILE export), plus the pool-gate and fake-pool suites
 (`constance-driverloop.pool.test.mjs`, `constance-fakepool.test.mjs`,
 `constance-fakepool-metric.test.mjs`, `constance-prove.test.mjs`,
-`constance-single.compat.test.mjs`). So the 10-session cap holds via the
+`constance-single.compat.test.mjs`). So the 20-session ceiling holds via the
 jobs.json counting above, serialized by the pool lock file whenever a
 sibling state dir exists.
 
@@ -240,7 +241,7 @@ jobs and log the panel shows when more than one state dir exists.
   (`poolPlanGate`, `constance-driverloop.mjs:196-208`, called from
   `decideStep` at :238 — it only engages when a sibling instance has a
   live goal). The shared slot-registry functions (`acquire`, `release`,
-  `memoryOk`) no longer exist; the 10-session cap is enforced by
+  `memoryOk`) no longer exist; the 20-session ceiling is enforced by
   `copySlotsEverywhere`/`claimCopy` counting every instance's `jobs.json`
   under the pool lock.
 - `constance-instances.mjs`: `nextJobId`, `branchFor`, `worktreeFor`,

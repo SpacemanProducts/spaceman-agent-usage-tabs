@@ -9,8 +9,11 @@ import path from "node:path";
 // Per-agent capabilities, keyed by agent id. `copies` is the published number
 // of concurrent copies Constance may run for that agent (each gets its own
 // worktree). An agent with no entry gets one job and no worktree copies.
+// Devin's 20 is Constance's configured ceiling (raised from 10, Devin's earlier
+// published figure), not a limit Devin has confirmed; the owner lowers it with
+// constanceMaxCopies, and a copy Devin refuses is kept waiting, never forced.
 export const CAPS = {
-  devin: { copies: 10 },
+  devin: { copies: 20 },
   kilo: { copies: 2 },
 };
 
@@ -90,6 +93,17 @@ export function roomForCopy(machine, { running = 0, lastStartAt = 0, now = Date.
   if (!machine || !numeric(machine.memTotal) || !numeric(machine.memAvailable)) return unreadable;
   const memNeed = Math.max(ramp?.minFreeBytes, ramp?.minFreeShare * machine.memTotal);
   if (!numeric(memNeed)) return { ok: false, reason: "can't read the memory floor, so no copy starts" };
+  if (machine.memAvailable < memNeed) return { ok: false, reason: `low memory: ${gib(machine.memAvailable)} GiB free (starts at ${gib(memNeed)} GiB)` };
+  return { ok: true, reason: "" };
+}
+
+// The free-memory part of roomForCopy on its own, for any job start (read-only
+// jobs too): { ok, reason }. An unreadable machine allows the start; a
+// malformed ramp fails closed.
+export function memoryAllows(machine, ramp = RAMP) {
+  if (!machine || !numeric(machine.memTotal) || !numeric(machine.memAvailable)) return { ok: true, reason: "" };
+  const memNeed = Math.max(ramp?.minFreeBytes, ramp?.minFreeShare * machine.memTotal);
+  if (!numeric(memNeed)) return { ok: false, reason: "can't read the memory floor, so no job starts" };
   if (machine.memAvailable < memNeed) return { ok: false, reason: `low memory: ${gib(machine.memAvailable)} GiB free (starts at ${gib(memNeed)} GiB)` };
   return { ok: true, reason: "" };
 }

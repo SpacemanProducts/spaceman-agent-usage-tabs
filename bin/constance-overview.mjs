@@ -10,6 +10,7 @@
 // text from jobs.json, status/items/jobs optional overrides. A missing or broken
 // jobs.json yields an idle row, never a throw.
 import fs from "node:fs";
+import { copiesFor } from "./constance-ramp.mjs";
 import path from "node:path";
 import { checklist } from "./constance-checklist.mjs";
 
@@ -76,12 +77,12 @@ function metricPct(metricToday) {
 }
 
 export function overview(opts = {}) {
-  const { instances = [], poolMax = 10, metricToday = null } = opts && typeof opts === "object" ? opts : {};
+  const { instances = [], poolMax = copiesFor("devin"), metricToday = null } = opts && typeof opts === "object" ? opts : {};
   const rows = (Array.isArray(instances) ? instances : []).map(row);
   return {
     rows,
     totalRunning: rows.reduce((n, r) => n + r.devinsRunning, 0),
-    poolMax: Number.isFinite(Number(poolMax)) && Number(poolMax) >= 0 ? Math.floor(Number(poolMax)) : 10,
+    poolMax: Number.isFinite(Number(poolMax)) && Number(poolMax) >= 0 ? Math.floor(Number(poolMax)) : copiesFor("devin"),
     metric: metricPct(metricToday),
   };
 }

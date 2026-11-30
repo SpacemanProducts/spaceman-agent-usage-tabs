@@ -23,18 +23,18 @@ const NOW = 1_700_000_000_000;
 // ---- copyLimit: coercion corners -------------------------------------------
 
 assert.equal(copyLimit("devin"), PUBLISHED_MAX.devin, "default is the published max");
-assert.equal(copyLimit("devin", undefined), 10);
-assert.equal(copyLimit("devin", null), 10, "null settings fall back to default");
-assert.equal(copyLimit("devin", {}), 10, "missing key falls back to default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: undefined }), 10);
-assert.equal(copyLimit("devin", { constanceMaxCopies: null }), 10, "Number(null)=0 -> invalid -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: "" }), 10, "Number(\"\")=0 -> invalid -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: NaN }), 10);
-assert.equal(copyLimit("devin", { constanceMaxCopies: Infinity }), 10, "Infinity is not finite -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: -Infinity }), 10);
-assert.equal(copyLimit("devin", { constanceMaxCopies: -3 }), 10, "negative -> invalid -> default (never lowered below 1)");
-assert.equal(copyLimit("devin", { constanceMaxCopies: 0 }), 10);
-assert.equal(copyLimit("devin", { constanceMaxCopies: 0.9 }), 10, "floor(0.9)=0 -> invalid -> default");
+assert.equal(copyLimit("devin", undefined), 20);
+assert.equal(copyLimit("devin", null), 20, "null settings fall back to default");
+assert.equal(copyLimit("devin", {}), 20, "missing key falls back to default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: undefined }), 20);
+assert.equal(copyLimit("devin", { constanceMaxCopies: null }), 20, "Number(null)=0 -> invalid -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: "" }), 20, "Number(\"\")=0 -> invalid -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: NaN }), 20);
+assert.equal(copyLimit("devin", { constanceMaxCopies: Infinity }), 20, "Infinity is not finite -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: -Infinity }), 20);
+assert.equal(copyLimit("devin", { constanceMaxCopies: -3 }), 20, "negative -> invalid -> default (never lowered below 1)");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 0 }), 20);
+assert.equal(copyLimit("devin", { constanceMaxCopies: 0.9 }), 20, "floor(0.9)=0 -> invalid -> default");
 assert.equal(copyLimit("devin", { constanceMaxCopies: 1 }), 1);
 assert.equal(copyLimit("devin", { constanceMaxCopies: 1.9 }), 1, "floored, not rounded");
 assert.equal(copyLimit("devin", { constanceMaxCopies: 2.9 }), 2);
@@ -45,18 +45,18 @@ assert.equal(copyLimit("devin", { constanceMaxCopies: "2.9" }), 2, "string floor
 assert.equal(copyLimit("devin", { constanceMaxCopies: "0x8" }), 8, "hex string coerces via Number()");
 assert.equal(copyLimit("devin", { constanceMaxCopies: "1e1" }), 10, "exponent string coerces");
 assert.equal(copyLimit("devin", { constanceMaxCopies: true }), 1, "Number(true)=1 -> limit 1");
-assert.equal(copyLimit("devin", { constanceMaxCopies: false }), 10, "Number(false)=0 -> invalid -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: 1e308 }), 10, "huge finite -> clamped to published");
-assert.equal(copyLimit("devin", { constanceMaxCopies: 11 }), 10, "above published -> clamped");
-assert.equal(copyLimit("devin", { constanceMaxCopies: 10 }), 10, "exactly published allowed");
+assert.equal(copyLimit("devin", { constanceMaxCopies: false }), 20, "Number(false)=0 -> invalid -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 1e308 }), 20, "huge finite -> clamped to published");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 21 }), 20, "above published -> clamped");
+assert.equal(copyLimit("devin", { constanceMaxCopies: 20 }), 20, "exactly published allowed");
 assert.equal(copyLimit("Devin", { constanceMaxCopies: 5 }), 1, "agent ids are case-sensitive");
 assert.equal(copyLimit("", { constanceMaxCopies: 5 }), 1);
 assert.equal(copyLimit(undefined, { constanceMaxCopies: 5 }), 1);
 assert.equal(copyLimit(null, { constanceMaxCopies: 5 }), 1);
 assert.equal(copyLimit(42, { constanceMaxCopies: 5 }), 1, "non-string id -> single job");
 assert.equal(copyLimit("grok"), 1);
-assert.equal(copyLimit("devin", 5), 10, "non-object settings -> default");
-assert.equal(copyLimit("devin", "3"), 10, "string settings -> default");
+assert.equal(copyLimit("devin", 5), 20, "non-object settings -> default");
+assert.equal(copyLimit("devin", "3"), 20, "string settings -> default");
 
 // ---- roomForCopy: memory threshold boundaries ------------------------------
 
@@ -314,16 +314,16 @@ assert.equal(copyLimit("kilo"), 2, "kilo's published max is 2");
 assert.equal(copyLimit("kilo", { constanceMaxCopies: 5 }), 2, "kilo clamps to 2");
 assert.equal(copyLimit("kilo", { constanceMaxCopies: 1 }), 1);
 assert.equal(copyLimit("kilo", { constanceMaxCopies: 2 }), 2);
-assert.equal(copyLimit("devin", []), 10, "array settings have no key -> default");
+assert.equal(copyLimit("devin", []), 20, "array settings have no key -> default");
 assert.equal(copyLimit("devin", { constanceMaxCopies: [5] }), 5, "single-element array coerces to 5");
-assert.equal(copyLimit("devin", { constanceMaxCopies: [] }), 10, "empty array -> Number([])=0 -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: {} }), 10, "plain object -> NaN -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: [] }), 20, "empty array -> Number([])=0 -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: {} }), 20, "plain object -> NaN -> default");
 assert.equal(copyLimit("devin", { constanceMaxCopies: 5n }), 5, "BigInt coerces via Number()");
 assert.equal(copyLimit("devin", { constanceMaxCopies: "0b101" }), 5, "binary string coerces");
-assert.equal(copyLimit("devin", { constanceMaxCopies: "Infinity" }), 10, "Infinity string -> not finite -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: "NaN" }), 10);
-assert.equal(copyLimit("devin", { constanceMaxCopies: "   " }), 10, "whitespace-only -> 0 -> default");
-assert.equal(copyLimit("devin", { constanceMaxCopies: -0.5 }), 10, "floor(-0.5) = -1 -> invalid -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: "Infinity" }), 20, "Infinity string -> not finite -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: "NaN" }), 20);
+assert.equal(copyLimit("devin", { constanceMaxCopies: "   " }), 20, "whitespace-only -> 0 -> default");
+assert.equal(copyLimit("devin", { constanceMaxCopies: -0.5 }), 20, "floor(-0.5) = -1 -> invalid -> default");
 assert.equal(copyLimit("devin", { constanceMaxCopies: new Number(4) }), 4, "boxed number coerces");
 assert.equal(copyLimit("devin", { constanceMaxCopies: new String("4") }), 4);
 // A throwing getter propagates (settings are expected to be plain JSON).
@@ -333,7 +333,7 @@ assert.throws(() => copyLimit("devin", { get constanceMaxCopies() { throw new Er
 // TypeError ("Cannot convert a Symbol value to a number") instead of falling
 // back to the default. Unreachable from JSON-parsed settings.json, so it is
 // a robustness gap rather than a live failure.
-// assert.equal(copyLimit("devin", { constanceMaxCopies: Symbol() }), 10);
+// assert.equal(copyLimit("devin", { constanceMaxCopies: Symbol() }), 20);
 
 // roomForCopy: the options argument itself.
 assert.deepEqual(roomForCopy(), { ok: true, reason: "" },

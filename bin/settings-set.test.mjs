@@ -17,10 +17,11 @@ assert.deepEqual(applySetting({}, "resetSound", "false"), { resetSound: false })
 assert.deepEqual(applySetting({}, "autoOpenOnReset", "false"), { autoOpenOnReset: false });
 assert.deepEqual(applyVolume({}, "60"), { resetVolume: 60 }); assert.deepEqual(applyVolume({ resetSound: true }, 0), { resetSound: true, resetVolume: 0 });
 assert.deepEqual(applyVolume({}, "100"), { resetVolume: 100 });
-// Constance's copy limit: 1-10, kept beside the other settings.
+// Constance's copy limit: 1-20, kept beside the other settings.
 assert.deepEqual(applyMaxCopies({ resetSound: true }, "4"), { resetSound: true, constanceMaxCopies: 4 });
 assert.deepEqual(applyMaxCopies({}, "10"), { constanceMaxCopies: 10 });
-for (const bad of ["0", "11", "-1", "2.5", "x", ""]) assert.throws(() => applyMaxCopies({}, bad), /maxCopies must be/);
+assert.deepEqual(applyMaxCopies({}, "20"), { constanceMaxCopies: 20 });
+for (const bad of ["0", "21", "010", "021", "-1", "2.5", "x", ""]) assert.throws(() => applyMaxCopies({}, bad), /maxCopies must be/);
 // With an agent id the limit is per-agent in constanceMaxCopiesByAgent,
 // validated against constance-ramp.mjs's CAPS (devin and kilo can run copies).
 assert.deepEqual(applyMaxCopies({}, "4", "devin"), { constanceMaxCopiesByAgent: { devin: 4 } });
@@ -63,7 +64,7 @@ assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopiesByA
 assert.notEqual(run("maxCopies", "4", "grok").status, 0, "grok can't run copies");
 assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopiesByAgent.grok, undefined, "rejected agent writes nothing");
 assert.notEqual(run("maxCopies", "0", "devin").status, 0);
-assert.notEqual(run("maxCopies", "11").status, 0);
+assert.notEqual(run("maxCopies", "21").status, 0);
 assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceMaxCopies, 5, "failed writes keep earlier settings");
 assert.equal(run("constanceBrain", "antigravity").status, 0);
 assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceBrain, "antigravity");
@@ -91,6 +92,9 @@ assert.equal(DEFAULT_ORDER.indexOf("claude"), 0); assert.ok(DEFAULT_ORDER.indexO
 console.log("settings-set: catalog ids ok");
 assert.deepEqual(applySetting({}, "angryRobot", "false"), { angryRobot: false }, "angry robot switch");
 assert.deepEqual(applySetting({}, "constancePractice", "false"), { constancePractice: false }, "Constance practice switch");
+assert.deepEqual(applySetting({}, "constancePhone", "false"), { constancePhone: false }, "constancePhone off");
+assert.deepEqual(applySetting({}, "constancePhone", "true"), { constancePhone: true }, "constancePhone on");
+assert.throws(() => applySetting({}, "constancePhone", "maybe"), /true or false/, "constancePhone rejects non-boolean");
 
 // Constance's brain backend: any brain id constance-brain.mjs knows.
 assert.deepEqual(applyBrain({}, "claude"), { constanceBrain: "claude" });

@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+process.env.CONSTANCE_LAND_RETRY_MS = "0"; // no real back-off waits in these tests
 
 const tmpBase = (() => {
   try { fs.accessSync("/var/tmp", fs.constants.W_OK); return "/var/tmp"; }
@@ -19,7 +20,7 @@ fs.mkdirSync(home, { recursive: true });
 process.env.HOME = home;
 process.env.XDG_STATE_HOME = path.join(root, "state");
 
-const { runLanding, runFullSuiteDue } = await import("./constance-autolandrun.mjs");
+const { runLanding, runFullSuiteDue, LAND_ROUNDS, backoffMs } = await import("./constance-autolandrun.mjs");
 
 // A scratch "repo" with one test file; changing that test makes it the only
 // affected test, so the injected runSuite sees exactly ["bin/foo.test.mjs"].
@@ -142,6 +143,33 @@ function makeDeps(over = {}) {
   assert.ok(r.reason.includes("kept moving"), "reason names the endless rebase");
   assert.equal(out.calls.selfMergeBranch, 0, "nothing merges");
   assert.equal(out.runSuiteInLock, false, "runSuite never runs inside the merge lock");
+  assert.equal(r.attempts, LAND_ROUNDS + 1, "every allowed round was tried");
+}
+
+// Many copies at once: the branch moves on the first four rebases. Each move
+// waits a random back-off, retests, and the landing still merges (no review).
+{
+  const repo = makeRepo("moved-crowd");
+  const { deps, out } = makeDeps();
+  const waits = [];
+  deps.sleep = async (ms) => { waits.push(ms); };
+  deps.backoffMs = () => 321;
+  out.rebaseResult = () => (out.calls.rebase <= 4 ? { ok: true, moved: true } : { ok: true, moved: false });
+  const r = await runLanding(jobFor(repo), deps);
+  assert.equal(r.status, "merged");
+  assert.equal(out.calls.runSuite, 5, "retested after every moved rebase");
+  assert.equal(out.calls.selfMergeBranch, 1, "exactly one merge");
+  assert.deepEqual(waits, [321, 321, 321], "a back-off before each retry round after the first move");
+  assert.equal(out.runSuiteInLock, false);
+}
+
+// The back-off is random inside [200, cap] and 0 turns it off.
+{
+  assert.equal(backoffMs({ CONSTANCE_LAND_RETRY_MS: "0" }), 0);
+  assert.equal(backoffMs({}, () => 0), 200);
+  assert.equal(backoffMs({}, () => 1), 1500);
+  assert.equal(backoffMs({ CONSTANCE_LAND_RETRY_MS: "900" }, () => 0.5), 550);
+  assert.equal(backoffMs({ CONSTANCE_LAND_RETRY_MS: "junk" }, () => 0), 200);
 }
 
 // Merge conflict and rebase conflict both surface as status "conflict".

@@ -123,7 +123,13 @@ export function sizeHint(row) {
     maxFiles = Math.max(1, maxFiles - 1);
     note += "; slow jobs";
   }
-  return { maxFiles, note };
+  const out = { maxFiles, note };
+  if (Number.isFinite(row.avgTokens)) {
+    out.targetTokens = 3000000;
+    out.bundle = Math.min(4, Math.max(1, Math.round(3000000 / row.avgTokens)));
+    out.note += "; bundle related work: aim ~3M tokens a job, never two jobs on one file";
+  }
+  return out;
 }
 
 // Best agent first: higher accept rate (no reviews counts as 0.7), then lower

@@ -36,7 +36,7 @@ const REVIEW_TICKS = 2;
 const MAX_TICKS = 400;
 const START = 1_700_000_000_000;
 // Devin's published copy cap — the live limit copySlots/claimCopy enforce.
-const MAX_COPIES = PUBLISHED_MAX.devin;
+const MAX_COPIES = Math.min(PUBLISHED_MAX.devin, 10); // the scenario is sized for 10 copies
 
 // A legacy single-Constance state dir: jobs.json and goal-queue.json carry no
 // instance field (as written before instances existed). The dir itself is

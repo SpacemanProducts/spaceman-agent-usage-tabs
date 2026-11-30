@@ -3,11 +3,12 @@
 // folder), never to shell.json.
 // Usage: settings-set.mjs <key> <true|false>   |   settings-set.mjs hidden <agentId> <true|false>
 //        |   settings-set.mjs volume <0-100>   |   settings-set.mjs order <id,id,...|reset>
-//        |   settings-set.mjs maxCopies <1-10> [agent]   |   settings-set.mjs constanceMilk <0-100>
+//        |   settings-set.mjs maxCopies <1-20> [agent]   |   settings-set.mjs constanceMilk <0-100>
 //        |   settings-set.mjs constanceBrain <claude|antigravity|grok|codex|copilot>   (alias: brain)
 //        |   settings-set.mjs constanceBrainModel <id|empty>   |   settings-set.mjs constanceBrainConfirmed <true|false>
 //        |   settings-set.mjs constancePlanPick <agent> <planId|empty>
 //        |   settings-set.mjs constanceKeyringAgent <agent> <true|false>
+//        |   settings-set.mjs constanceKeyringLogin <agent> <true|false>
 //        |   settings-set.mjs constanceBrainUnsandboxed <json-array-of-agent-ids>
 //        |   settings-set.mjs constanceClaudeWorker <true|false>
 //        |   settings-set.mjs constanceSelfMerge|constanceAutoLand <true|false>
@@ -21,7 +22,7 @@ import { BRAINS } from "./constance-brain.mjs";
 import { CAPS } from "./constance-ramp.mjs";
 import { EFFORTS } from "./agy-headless.mjs";
 
-export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota", "constanceSelfMerge", "constanceAutoLand"];
+export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota", "constanceSelfMerge", "constanceAutoLand", "constancePhone"];
 export const CORE_IDS = ["claude", "antigravity", "grok", "codex", "copilot", "cursor", "opencode", "kimi", "kiro", "devin", "amp"];
 // The catalog agents (agents-catalog.json) are real tabs too: they can be hidden and reordered like the rest.
 export const AGENT_IDS = [...CORE_IDS, ...catalogIds()];
@@ -34,14 +35,14 @@ export function applyVolume(current, value) {
   return { ...base, resetVolume: n };
 }
 
-// Constance's most copies of one agent at once: an integer 1-10 (10 is Devin's
-// published concurrent session limit; constance-ramp.mjs applies it). With an
+// Constance's most copies of one agent at once: an integer 1-20 (20 is Constance's
+// configured Devin ceiling, not Devin-confirmed; constance-ramp.mjs applies it). With an
 // agent id the limit is per-agent in `constanceMaxCopiesByAgent` (only agents
 // with a CAPS entry can run copies); without one it stays the shared
 // `constanceMaxCopies` fallback.
 export function applyMaxCopies(current, value, agent) {
   const n = Number(value);
-  if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 1 || n > 10) throw new Error(`maxCopies must be an integer 1-10: ${value}`);
+  if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 1 || n > 20) throw new Error(`maxCopies must be an integer 1-20: ${value}`);
   const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
   if (agent === undefined) return { ...base, constanceMaxCopies: n };
   const id = String(agent).trim();
@@ -126,6 +127,25 @@ export function applyKeyringAgent(current, agent, on) {
   const out = { ...base };
   if (next.length) out.constanceKeyringAgents = next;
   else delete out.constanceKeyringAgents;
+  return out;
+}
+
+// Toggle one agent's per-agent keyring login (constanceKeyringLogin, an object
+// like {copilot: true}): the host reads only that agent's secret into a private
+// job file, so the sandbox never sees the keyring. Off removes the key; an empty
+// object deletes the setting.
+export function applyKeyringLogin(current, agent, on) {
+  const id = String(agent ?? "").trim().toLowerCase();
+  if (!KEYRING_AGENTS.includes(id)) throw new Error(`agent must be one of ${KEYRING_AGENTS.join(", ")}: ${agent}`);
+  if (on !== "true" && on !== "false") throw new Error(`value must be true or false: ${on}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const old = base.constanceKeyringLogin;
+  const obj = old && typeof old === "object" && !Array.isArray(old) ? { ...old } : {};
+  if (on === "true") obj[id] = true;
+  else delete obj[id];
+  const out = { ...base };
+  if (Object.keys(obj).length) out.constanceKeyringLogin = obj;
+  else delete out.constanceKeyringLogin;
   return out;
 }
 
@@ -306,6 +326,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "constanceBrainConfirmed" ? applyBrainConfirmed(current, process.argv[3])
       : process.argv[2] === "constancePlanPick" ? applyPlanPick(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceKeyringAgent" ? applyKeyringAgent(current, process.argv[3], process.argv[4])
+      : process.argv[2] === "constanceKeyringLogin" ? applyKeyringLogin(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceBrainUnsandboxed" ? applyBrainUnsandboxed(current, process.argv[3])
       : process.argv[2] === "constanceLaneCost" ? applyLaneCost(current, process.argv[3])
       : process.argv[2] === "constanceMaxLanes" ? applyMaxLanes(current, process.argv[3])

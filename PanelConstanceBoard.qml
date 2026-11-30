@@ -984,9 +984,9 @@ Column {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: root.writeSetting(["maxCopies", String(Math.max(1, Math.min(10, Number(copiesStep.parent.modelData.limit) + modelData.delta))), copiesStep.parent.modelData.agent])
+                onClicked: root.writeSetting(["maxCopies", String(Math.max(1, Math.min(20, Number(copiesStep.parent.modelData.limit) + modelData.delta))), copiesStep.parent.modelData.agent])
               }
-              PanelToolTip { visible: stepArea.containsMouse; text: "Most copies she may run at once (1–10; 10 is Devin's published limit). New copies start a few seconds apart, as soon as the machine has enough free memory."; fontFamily: root.fontFamily }
+              PanelToolTip { visible: stepArea.containsMouse; text: "Most copies she may run at once (1–20; 20 is a configured ceiling Devin hasn't confirmed: a copy it refuses waits). New copies start a few seconds apart, as soon as the machine has enough free memory."; fontFamily: root.fontFamily }
             }
           }
         }

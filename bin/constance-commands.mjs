@@ -17,6 +17,7 @@ import { addLesson } from "./constance-lessons.mjs";
 import { recentSignals } from "./constance-notify.mjs";
 import { pendingReviews } from "./constance-selfmerge.mjs";
 import { readScorecard, scoreRows, sizeHint, rankAgents, scoreLine } from "./constance-scorecard.mjs";
+import { effectiveStrikes } from "./constance-strikes.mjs";
 import { readBacklog, addItem as addBacklogItem, markTaken, markDone, removeItem as removeBacklogItem, formatItem, KINDS as BACKLOG_KINDS } from "./constance-backlog.mjs";
 import { autosplit } from "./constance-autosplit.mjs";
 import { fillSpec } from "./constance-specs.mjs";
@@ -156,7 +157,7 @@ function agentsCmd() {
   out(sorted.map((a) => {
     const row = rows.find((r) => r.agent === a.id), h = sizeHint(row);
     const sc = a.available ? `  [${row ? scoreLine(row) : "no reviewed jobs yet"}; ${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job]` : "";
-    return `${a.available ? "AVAILABLE  " : "skip       "}${a.id.padEnd(12)} ${a.reason}${guards[a.id]?.strikes ? `  (guardrail strikes: ${guards[a.id].strikes} — smaller tasks only)` : ""}${sc}${a.id === "kilo" ? `  (${KILO_NOTE})` : ""}`;
+    return `${a.available ? "AVAILABLE  " : "skip       "}${a.id.padEnd(12)} ${a.reason}${effectiveStrikes(guards[a.id], card.agents?.[a.id]?.recent) ? `  (guardrail strikes: ${effectiveStrikes(guards[a.id], card.agents?.[a.id]?.recent)} — smaller tasks only)` : ""}${sc}${a.id === "kilo" ? `  (${KILO_NOTE})` : ""}`;
   }).join("\n"));
 }
 

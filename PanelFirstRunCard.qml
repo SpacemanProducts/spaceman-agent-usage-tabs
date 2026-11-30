@@ -101,6 +101,7 @@ Item {
       font.pixelSize: Style.font.bodySmall
     }
     MiniChip {
+      root: firstRunCard.root
       label: "Confirm"
       tip: "The brain, plans and sandbox above are right; don't ask again."
       strong: true

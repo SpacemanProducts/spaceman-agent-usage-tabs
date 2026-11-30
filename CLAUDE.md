@@ -138,8 +138,9 @@ keeps the developer in flow:
   model ("issue with the selected model … may not have access") drops her opus→sonnet→haiku, logs
   kind `model`, and restarts the goal on a fresh session (a rejected run leaves no session, so
   `--resume` can't be used); other errors never downgrade her.
-  Since 1.44.0 Devin runs up to 10 copies (its published concurrent limit; `constanceMaxCopies`
-  setting lowers it) and they ramp (`bin/constance-ramp.mjs`): one start per 30 s, only under
+  Since 1.44.0 Devin runs up to 10 copies (its published concurrent limit — since 1.60.0 the
+  configured ceiling is 20, not confirmed by Devin; `constanceMaxCopies` lowers it) and they ramp
+  (`bin/constance-ramp.mjs`): one start per 30 s, only under
   0.8 load per core and >= max(2 GiB, 10%) free memory. Otherwise the job is `held` (files and
   copy number reserved) and `releaseHeld()` starts it from wait/jobs/the driver heartbeat.
   Tests use a fake `CONSTANCE_PROC` and `CONSTANCE_RAMP_GAP_MS=0`.
@@ -285,7 +286,7 @@ keeps the developer in flow:
   Since 1.58.0: auto-land is the default landing path (`constanceAutoLand`, on unless settings turn it
   off): a clean copy lands through `runLanding` in `bin/constance-autolandrun.mjs` — rebase, only the
   affected .test.mjs files its diff can reach, then the merge — instead of the whole-suite self-merge.
-  Instances A, B and C share Devin's 10 sessions: `bin/constance-instances.mjs` gives each its own
+  Instances A, B and C share Devin's copy limit (20 by default): `bin/constance-instances.mjs` gives each its own
   state dir, branches and worktrees over one shared job counter, `copySlotsEverywhere()` counts every
   instance's live and held copies against one limit, and the count-and-launch decision takes the shared
   pool lock (`bin/constance-pool.mjs`) only when a sibling state dir exists. `decideStep` also gates a
@@ -293,6 +294,19 @@ keeps the developer in flow:
   free Devin slot goes to the instance with the most room. The ready queue runs deep: `scanTasks()`
   walks past blocked tasks (each keeps a waitReason), `fillSlots()` hands every free slot a ready task
   after each sweep, and the backlog refills it when it runs low.
+
+  Since 1.60.0: read-only jobs (no files, no copy) still wait for memory room via `memoryAllows`
+  (`bin/constance-handouts.mjs`). The panel card hides while the folder chooser or name box runs
+  (`folderBrowser`/`nameAsker`, Panel.qml); `opened` and eager content keep every choice. Phone
+  control is `bin/constance-phone.mjs`: off unless `constancePhone`, 127.0.0.1:8765, bearer
+  `phone-token` (0600), /api/status|goal|pause|resume, via Tailscale Serve or SSH tunnel only.
+  Per-agent keyring login is `bin/constance-keyring-login.mjs` (`constanceKeyringLogin`): host-side
+  read of the one secret as a 0600 job-tmp file or env var, deleted after; no keyring/bus inside
+  the sandbox. `bin/qml-root-required.test.mjs` guards root-requiring components. Landing retries
+  6 rounds with random back-off, retesting after each rebase (`bin/constance-autolandrun.mjs`).
+  The tokens meter appends "(N uncounted)" per job it can't match. Scratch dirs are notices, never
+  strikes (`bin/constance-guard.mjs`); strikes expire after 20 clean (`bin/constance-strikes.mjs`).
+  sizeHint ~3M tokens a job; REVIEW_BATCH 5; decideStep passes pace to nextStep.
 
 ## Working rules
 
