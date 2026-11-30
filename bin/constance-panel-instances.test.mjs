@@ -194,12 +194,12 @@ for (const m of code.matchAll(/\bProcess\s*\{/g)) {
 }
 
 assert.ok(processes.length > 0, "found Processes that run constance.mjs");
-// 8 panel Processes (constanceLastReader, constanceJobReader, constanceGoalsRunner,
-// constanceTakeoverRunner, constanceReader, constanceStarter, constanceStopper,
-// constanceRecover — they stay in Panel.qml when constanceView moves) plus
-// prodReport in panel/constance/ProdReportButton.qml.
-assert.equal(processes.length, 9,
-  "expected 9 constance.mjs Processes, found: " + processes.map((p) => p.id).join(", "));
+// 9 panel Processes (constanceLastReader, constanceJobReader, constanceGoalsRunner,
+// constanceTakeoverRunner, constanceUnreserveRunner, constanceReader, constanceStarter,
+// constanceStopper, constanceRecover — they stay in Panel.qml when constanceView moves)
+// plus prodReport in panel/constance/ProdReportButton.qml.
+assert.equal(processes.length, 10,
+  "expected 10 constance.mjs Processes, found: " + processes.map((p) => p.id).join(", "));
 for (const p of processes) {
   const direct = [...p.innerText.matchAll(/environment\s*:\s*root\s*\.\s*constanceInstanceEnv\s*\(\s*\)/g)]
     .some((m) => depthAt(p.innerCode, m.index) === 0);
