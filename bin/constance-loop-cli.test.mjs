@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { makeWorld } from "./constance-testkit.mjs";
+import { copiesFor } from "./constance-ramp.mjs";
 
 const { root, repo, tabs, fakeHome, env, run, status, writeData, git } = makeWorld("constance-cli-");
 
@@ -51,11 +52,13 @@ assert.match(run("start", "--dir", repo, "--goal", "").stderr, /goal first/);
   assert.deepEqual(JSON.parse(run("goals").stdout).goals, []);
 }
 
-// The owner's setting lowers the copy limit (and never raises it past 10).
+// The owner's setting lowers the copy limit (and never raises it past the
+// published max — Devin's live cap in constance-ramp's CAPS, not a constant).
+const CAP = copiesFor("devin");
 fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: 3 }));
 assert.equal(status().copies.find((x) => x.agent === "devin").limit, 3, "constanceMaxCopies lowers the copy limit");
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: 40 }));
-assert.equal(status().copies.find((x) => x.agent === "devin").limit, 10, "never above the published limit");
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: CAP + 100 }));
+assert.equal(status().copies.find((x) => x.agent === "devin").limit, CAP, "never above the published limit");
 fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
 
 // `remote` writes the summary and prints the path; the file has no paths in it.
