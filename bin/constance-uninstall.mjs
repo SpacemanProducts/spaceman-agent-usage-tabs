@@ -44,7 +44,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { safeGit } from "./constance-git.mjs";
 
 export const SCOPES = ["reset", "uninstall"];
 export const INSTANCE_DIR = /^constance(?:-[a-z])?(?:-shared)?$/;
@@ -274,9 +274,12 @@ function safePath(p, roots) {
   return r;
 }
 
+// The host git runner goes through safeGit (constance-git.mjs): no fsmonitor,
+// no hooks, GIT_DIR pinned to each folder's own git dir. Still never throws —
+// a failure comes back as status 1 with the error as stderr.
 const defaultGit = (cwd, args) => {
   try {
-    const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+    const r = safeGit(cwd, args);
     return { status: r.status ?? 1, stdout: r.stdout || "", stderr: r.stderr || "" };
   } catch (e) {
     return { status: 1, stdout: "", stderr: String(e && e.message || e) };
