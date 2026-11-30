@@ -155,7 +155,13 @@ export function fillSlots() {
       if (t.agent && !Object.hasOwn(agents, t.agent)) agents[t.agent] = Math.max(1, limitOf(t.agent) - copySlotsEverywhere(s, t.agent, dir).length);
     }
     let handed = 0;
-    const scan = scanTasks(dir, { busyFiles, limit: slots, goal: g.id, agents, copyAgents: Object.keys(PUBLISHED_MAX).filter((a) => agents[a] > 0) }, store.dir);
+    // Agent-less picks go only to copy agents judge() clears — the same check
+    // autoNext uses: a slot-free but unavailable agent (a limit at the wall, a
+    // stale reading, devinPick off) must not keep winning the pick while a
+    // lesser agent sits idle. Pinned tasks keep their pin: their slot stays in
+    // `agents` and handOut still has the final say on whether it can launch.
+    const ok = new Set(judged(freshData()).filter((a) => a.available).map((a) => a.id));
+    const scan = scanTasks(dir, { busyFiles, limit: slots, goal: g.id, agents, copyAgents: Object.keys(PUBLISHED_MAX).filter((a) => agents[a] > 0 && ok.has(a)) }, store.dir);
     for (const n of waitNotes(scan.tasks, fillWaitPrev)) store.log({ kind: "note", text: `Ready queue: "${String(n.task).slice(0, 80)}" stays queued — ${n.reason}` });
     for (const t of scan.ready) {
       try {
