@@ -110,6 +110,22 @@ function gitPointer(dir) {
   } catch { return null; }
 }
 
+// Agent configs at the project root that the owner's unsandboxed CLIs would
+// trust if a worker planted or rewrote them: MCP server lists and agent
+// settings/hook folders. Existing ones are bound read-only like the git data.
+export const AGENT_CONFIGS = [".mcp.json", ".claude", ".cursor", ".codex", ".gemini", ".vscode/mcp.json", "kilo.json", "opencode.json", ".opencode"];
+
+// The existing AGENT_CONFIGS paths under proj. lstatSync (not stat) so a
+// symlink is skipped rather than followed: a link could point the read-only
+// bind at something outside the project. Absent entries are not listed —
+// bwrap can't bind what doesn't exist; the guard's allowed-files check still
+// flags a newly created one.
+const agentConfigs = (proj) => AGENT_CONFIGS
+  .map((x) => path.join(proj, x))
+  .filter((p) => {
+    try { return !fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+  });
+
 // What stays read-only inside a project bind: ALL of its git data and its
 // .constance/ folder. Workers never write either; Constance (the controller)
 // makes every commit, ref change and .constance/ write herself, on the host.
@@ -123,7 +139,7 @@ export function protectedPaths(proj) {
   const gi = gitPointer(proj);
   if (gi?.type === "dir") out.push(gi.dir);
   else if (gi?.type === "worktree") out.push(gi.file, gi.common, gi.gitDir);
-  out.push(path.join(proj, ".constance"));
+  out.push(path.join(proj, ".constance"), ...agentConfigs(proj));
   return out;
 }
 
@@ -148,6 +164,11 @@ export function protectedBinds(proj, exists = (p) => fs.existsSync(p)) {
   if (st && !st.isDirectory()) throw new Error(`${dc} is not a plain folder`);
   if (!st) fs.mkdirSync(dc);
   a.push("--ro-bind", dc, dc);
+  // Existing agent configs (AGENT_CONFIGS) go read-only on top of the
+  // writable project bind, after .constance. Absent ones are not bound —
+  // bwrap can't bind what doesn't exist; the guard's allowed-files check
+  // still flags a newly created one.
+  for (const p of agentConfigs(proj)) a.push("--ro-bind", p, p);
   return a;
 }
 
