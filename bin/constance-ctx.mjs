@@ -254,6 +254,55 @@ export function dropJobTmp(j) {
   if (t.startsWith(path.join(os.tmpdir(), "constance-job-"))) { try { fs.rmSync(t, { recursive: true, force: true }); } catch {} }
 }
 
+// Job tmp folders can hold a keyring login file (constance-keyring-login.mjs
+// writes one into the job tmp): dropJobTmp gets them when a job ends cleanly,
+// but a crash between handOut's mkdtemp and the drop leaves orphans behind.
+// sweepOrphanJobTmps removes every constance-job-* folder in tmpDir that no
+// live job still references (j.tmp/j.tmpDir). A job in a terminal status does
+// not protect its tmp — dropJobTmp already had its chance. Instances A/B/C
+// share os.tmpdir() but keep separate jobs.json files, so the sibling stores
+// next to this one (<base>, <base>-b, <base>-c — constance-instances
+// .stateDir) are read too: a sweep that only knew this jobs.json would delete
+// another instance's running job's tmp, done file and all. Only real
+// directories owned by this user go — symlinks and foreign entries are left
+// alone — and nothing younger than minAgeMs is touched, so a handoff between
+// mkdtemp and its jobs.json update is never raced. Returns the removed paths.
+const JOB_TMP_DONE = new Set(["finished", "accepted", "sent back", "stopped", "conflict", "failed", "merged", "done"]);
+const liveJobTmps = (jobs, into) => {
+  for (const j of Array.isArray(jobs) ? jobs : []) {
+    if (!j || typeof j !== "object" || JOB_TMP_DONE.has(j.status)) continue;
+    for (const f of [j.tmp, j.tmpDir]) if (f) into.add(path.resolve(String(f)));
+  }
+};
+export function sweepOrphanJobTmps(store, { tmpDir = os.tmpdir(), minAgeMs = 60e3 } = {}) {
+  const live = new Set();
+  try { liveJobTmps(store.read().jobs, live); } catch {}
+  if (typeof store.dir === "string") {
+    const base = store.dir.replace(/-[bc]$/, "");
+    for (const d of [base, `${base}-b`, `${base}-c`]) {
+      if (d === store.dir) continue;
+      let jobs;
+      try { jobs = JSON.parse(fs.readFileSync(path.join(d, "jobs.json"), "utf8")).jobs; } catch { continue; }
+      liveJobTmps(jobs, live);
+    }
+  }
+  const removed = [];
+  let entries;
+  try { entries = fs.readdirSync(tmpDir, { withFileTypes: true }); } catch { return removed; }
+  for (const e of entries) {
+    if (!e.name.startsWith("constance-job-")) continue;
+    const p = path.join(tmpDir, e.name);
+    if (live.has(path.resolve(p))) continue;
+    let st;
+    try { st = fs.lstatSync(p); } catch { continue; }
+    if (st.isSymbolicLink() || !st.isDirectory()) continue;
+    if (typeof process.getuid === "function" && st.uid !== process.getuid()) continue;
+    if (minAgeMs > 0 && Date.now() - st.mtimeMs < minAgeMs) continue;
+    try { fs.rmSync(p, { recursive: true, force: true }); removed.push(p); } catch {}
+  }
+  return removed;
+}
+
 // The last `n` bytes of a file as text ("" when unreadable) — a job log can be
 // megabytes, but only its tail can say the run finished.
 export function tailFile(f, n = 8192) {
