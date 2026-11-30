@@ -5,7 +5,31 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-const home = fs.mkdtempSync(path.join(fs.existsSync("/var/tmp") ? "/var/tmp" : os.tmpdir(), "constance-firstrun-gate-"));
+// Same fallback chain as bin/e2e-panel-data.test.mjs: /var/tmp first, then
+// ~/.cache (skipped when it resolves under /tmp), then an ignored .cthome.*
+// folder in the project checkout — the one writable place inside Constance's
+// own worker sandboxes, where /var/tmp is read-only (EROFS).
+const tmpIsTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
+const cacheBase = path.join(os.homedir(), ".cache");
+const checkout = path.dirname(new URL(".", import.meta.url).pathname);
+const bases = [
+  { dir: "/var/tmp", prefix: "constance-firstrun-gate-" },
+  { dir: cacheBase, prefix: "constance-firstrun-gate-" },
+  { dir: checkout, prefix: ".cthome.firstrun-" },
+];
+let home = "";
+for (const b of bases) {
+  if (tmpIsTmp(b.dir) || !path.isAbsolute(b.dir)) continue;
+  try { fs.mkdirSync(b.dir, { recursive: true }); } catch { continue; }
+  try {
+    const cand = fs.mkdtempSync(path.join(b.dir, b.prefix));
+    if (tmpIsTmp(cand)) { fs.rmSync(cand, { recursive: true, force: true }); continue; }
+    home = cand; break;
+  } catch {}
+}
+if (!home) home = fs.mkdtempSync(path.join(os.tmpdir(), "constance-firstrun-gate-"));
+process.env.TMPDIR = home;
+process.on("exit", () => { try { fs.rmSync(home, { recursive: true, force: true }); } catch {} });
 process.env.HOME = home;
 process.env.XDG_STATE_HOME = path.join(home, "state");
 process.env.XDG_CONFIG_HOME = path.join(home, "config");
