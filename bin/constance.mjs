@@ -353,9 +353,10 @@ function kiloPaidFail(j) {
 // approval can exit 0 with a non-ok JSON status, and a run that wrote a done
 // file after a failed result still fails. stdout and stderr share the job
 // log's fd, so it is passed merged:true (text outside the last JSON object
-// still feeds the denial/wall checks). The exit code is the job's recorded one when
-// there is one; the sweep keeps only the pid, so when none is recorded 0 is
-// passed — judgeResult reads a missing code as a non-zero exit. A failed
+// still feeds the denial/wall checks). Worker jobs never record an exit
+// code (the launcher detaches), so 0 is passed and the verdict rests on the
+// JSON status field and the denial/wall lines in the log, never on the exit
+// code. A failed
 // verdict marks the job failed with the judge's reason even when a done file
 // exists, and reported token counts are kept on the job for the token meter.
 // Returns the verdict, or null when the job isn't an antigravity job.
