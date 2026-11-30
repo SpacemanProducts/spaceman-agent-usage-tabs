@@ -13,7 +13,10 @@
 // Every file lives under one mkdtemp dir; the children get HOME and the XDG
 // vars pointed inside it, so nothing touches the real home or state folders.
 // The scratch root must sit outside /tmp: sandboxed jobs get a fresh /tmp and
-// could not see the fake agents there (same rule as e2e-plugin-writes).
+// could not see the fake agents there (same rule as e2e-plugin-writes). With
+// HOME under /tmp the homedir-derived candidates are under /tmp too, so the
+// explicitly-set XDG vars and the repo's git-ignored .constance/ are tried
+// before giving up.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,15 +25,31 @@ import { execFileSync, spawnSync } from "node:child_process";
 
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 const underTmp = (p) => { const r = path.resolve(p); return r === "/tmp" || r.startsWith("/tmp/"); };
-let root = "";
-for (const base of ["/var/tmp", path.join(os.homedir(), ".cache"), path.join(os.homedir(), ".local", "share"), os.tmpdir()]) {
-  if (!path.isAbsolute(base) || underTmp(base)) continue;
-  try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-ten-copies-")); break; } catch {}
+const repoConst = path.join(path.dirname(path.dirname(CLI)), ".constance");
+const bases = [
+  "/var/tmp",
+  process.env.XDG_CACHE_HOME,
+  process.env.XDG_STATE_HOME,
+  process.env.XDG_DATA_HOME,
+  path.join(os.homedir(), ".cache"),
+  path.join(os.homedir(), ".local", "share"),
+  os.tmpdir(),
+  repoConst,
+];
+let root = "", usedRepoConst = false;
+for (const base of bases) {
+  if (!base || !path.isAbsolute(base) || underTmp(base)) continue;
+  try {
+    fs.mkdirSync(base, { recursive: true });
+    root = fs.mkdtempSync(path.join(base, "constance-ten-copies-"));
+    usedRepoConst = base === repoConst;
+    break;
+  } catch {}
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-ten-copies-"));
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
 if (underTmp(root)) {
-  console.log("skip: no writable scratch folder outside /tmp");
+  console.log("SKIPPED (not a pass): no writable scratch folder outside /tmp");
   process.exit(0);
 }
 
@@ -152,5 +171,6 @@ try {
   try { run("stop"); } catch {}
   await sleep(300);
   try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+  if (usedRepoConst) { try { fs.rmdirSync(repoConst); } catch {} }
 }
 console.log("constance-e2e-ten-copies: tests passed");
