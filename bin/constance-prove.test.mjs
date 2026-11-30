@@ -6,7 +6,7 @@
 // come from the real shared counter (constance-instances.nextJobId) and every
 // job's branch/worktree from the real branchFor/worktreeFor, so uniqueness is
 // proven on the real naming scheme. Asserts: the Devin slot metric is >= 80%,
-// no sample ever shows more than 10 sessions (sim count AND the copy slots),
+// no sample ever shows more than CAP sessions (sim count AND the copy slots),
 // no two running jobs ever share a file, a worktree path or a branch, and an
 // old single-Constance state dir (jobs.json/goal-queue.json with no instance
 // field, as written before 1.58) still loads and seeds the counter as A.
@@ -42,7 +42,6 @@ const TICK_MS = 1000;
 const REVIEW_TICKS = 2;
 const MAX_TICKS = 400;
 const START = 1_700_000_000_000;
-const TASKS_PER_INSTANCE = 20;
 
 const WT_ENV = { ...process.env, CONSTANCE_WORKTREES: path.join(tmp, "wts") };
 
@@ -53,6 +52,9 @@ const { copySlotsEverywhere, claimCopy } = await import("./constance-handouts.mj
 
 // Devin's published copy count is the live cap (constance-ramp's CAPS).
 const CAP = copiesFor("devin");
+// Two tasks per slot per instance keeps the pool saturated at the live cap
+// (this was a flat 20 when Devin's cap was 10).
+const TASKS_PER_INSTANCE = CAP * 2;
 // Every fake job works in this one fake project dir so copySlots counts them.
 const PROJECT_DIR = path.join(tmp, "project");
 
