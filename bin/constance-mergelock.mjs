@@ -3,11 +3,18 @@
 // processes. The lock is a directory with an `owner` file holding the holder's
 // pid, published in a single rename so the path never exists without its
 // owner (a crashed publisher can only leave a `<lock>.*.new` sibling behind,
-// never an ownerless `lock`). It is only stale when that process is gone; a
-// lock that is merely old is still held, because a self-merge keeps it
-// through a rebase and a whole test suite. An ownerless lock dir (left by an
-// older version) is stale after STALE_NO_OWNER_MS. Only the owner ever removes
-// it.
+// never an ownerless `lock`). It is stale when that process is gone OR when
+// the pid was recycled: a sidecar `<lock>.start` records the holder's pid and
+// its start time (field 22 of /proc/<pid>/stat, in clock ticks since boot),
+// and a live pid whose current start time differs belongs to a different
+// process, so the lock is stale. The record lives OUTSIDE the lock dir — the
+// dir itself stays a single `owner` file, which the self-merge race e2e
+// asserts on. A lock without a matching `<lock>.start` (old format, a host
+// without /proc, or the brief window before the sidecar is written) keeps
+// the pid-only rule. A lock that is merely old is still held, because a
+// self-merge keeps it through a rebase and a whole test suite. An ownerless
+// lock dir (left by an older version) is stale after STALE_NO_OWNER_MS.
+// Only the owner ever removes it.
 //
 // withLock is strictly synchronous: fn must not return a promise. If it does,
 // the lock is released and an Error is thrown — there is no async variant,
@@ -40,13 +47,53 @@ const ownerOf = (lock) => {
 const ownerTextOf = (lock) => {
   try { return fs.readFileSync(path.join(lock, "owner"), "utf8").trim(); } catch { return null; }
 };
+// The owner's process start time, recorded beside the lock as `<lock>.start`
+// holding "<pid> <start>" so a recycled pid cannot keep a dead holder's lock
+// alive. It is keyed by pid: in the window between a new owner's publish
+// rename and its sidecar write, a leftover sidecar names the OLD pid and is
+// ignored, so it can never condemn a live lock. The sidecar follows the lock
+// dir through takeover renames (aside and put-back move both). null when
+// absent or unparsable.
+const sidecarOf = (lock) => {
+  try {
+    const [pid, start] = fs.readFileSync(`${lock}.start`, "utf8").trim().split(/\s+/);
+    const p = Number(pid);
+    return Number.isInteger(p) && p > 0 && start ? { pid: p, start } : null;
+  } catch { return null; }
+};
+// Field 22 of /proc/<pid>/stat is the start time in clock ticks since boot.
+// `comm` (field 2) may contain spaces and parens, so the numeric fields are
+// parsed after the LAST ')': rest[0] is field 3 (state), making field 22
+// rest[19]. Returns null when /proc is unavailable or the pid is gone.
+export const readStartTime = (pid, proc = process.env.CONSTANCE_PROC || "/proc") => {
+  try {
+    const stat = fs.readFileSync(path.join(proc, String(pid), "stat"), "utf8");
+    const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const t = Number(rest[19]);
+    return Number.isFinite(t) ? t : null;
+  } catch { return null; }
+};
 
 // Why the lock at `lock` can be taken over, or "" while it is really held.
-export function staleReason(lock, { now = Date.now(), alive = pidAlive } = {}) {
+export function staleReason(lock, { now = Date.now(), alive = pidAlive, startTime = readStartTime } = {}) {
   let st;
   try { st = fs.statSync(lock); } catch { return ""; }   // gone: just retry
   const owner = ownerOf(lock);
-  if (owner) return alive(owner) ? "" : `holder ${owner} is gone`;
+  if (owner) {
+    if (!alive(owner)) return `holder ${owner} is gone`;
+    // A recorded start time that no longer matches means the pid was
+    // recycled by an unrelated process: the real holder is dead. No record
+    // (old-format lock, no /proc at acquire, or a sidecar still naming a
+    // previous owner) keeps the pid-only rule, and an unreadable current
+    // start time is never proof of staleness.
+    const rec = sidecarOf(lock);
+    if (rec && rec.pid === owner) {
+      const actual = startTime(owner);
+      if (actual !== null && actual !== undefined && String(actual) !== rec.start)
+        return `holder ${owner} is a recycled pid`;
+    }
+    return "";
+  }
   return now - st.mtimeMs > STALE_NO_OWNER_MS ? "no holder recorded" : "";
 }
 
@@ -54,7 +101,7 @@ export function staleReason(lock, { now = Date.now(), alive = pidAlive } = {}) {
 // "another merge is still running". pid is this process (tests pass others);
 // numeric strings and bigints are coerced to the number they name, anything
 // else throws before the lock is touched.
-export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.pid, alive = pidAlive } = {}) {
+export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.pid, alive = pidAlive, startTime = readStartTime } = {}) {
   const self = Number(pid);
   if (!Number.isInteger(self) || self <= 0) throw new TypeError(`withLock pid must be a positive integer, got ${String(pid)}`);
   if (typeof lock !== "string" || !lock) throw new TypeError(`withLock lock must be a non-empty path string, got ${String(lock)}`);
@@ -101,6 +148,15 @@ export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.
           fs.mkdirSync(tmp);
           fs.writeFileSync(path.join(tmp, "owner"), String(self));
           fs.renameSync(tmp, lock);
+          // Record this holder's start time beside the lock so a recycled
+          // pid cannot keep it alive-looking. Best-effort: without it the
+          // lock simply keeps the pid-only rule. Written only after the
+          // publish rename won, so a loser never plants a sidecar.
+          try {
+            const started = startTime(self);
+            if (started !== null && started !== undefined && Number.isFinite(Number(started)))
+              fs.writeFileSync(`${lock}.start`, `${self} ${started}`);
+          } catch {}
           outcome = "acquired";
         } catch (e) {
           try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
@@ -109,7 +165,7 @@ export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.
         }
       }
       if (!outcome) {
-        if (staleReason(lock, { alive }) === "") {
+        if (staleReason(lock, { alive, startTime }) === "") {
           outcome = "held";
         } else {
           // Stale: take it over atomically by renaming the corpse aside first.
@@ -122,12 +178,15 @@ export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.
           // Re-check staleReason while still holding the guard, right before
           // the aside-rename: the owner may have released (release needs no
           // guard) or the corpse may no longer read stale.
-          if (staleReason(lock, { alive }) === "") {
+          if (staleReason(lock, { alive, startTime }) === "") {
             outcome = "held";
           } else {
             const aside = `${lock}.gone-${self}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
             try {
               fs.renameSync(lock, aside);
+              // The start-time record moves with the corpse so the
+              // re-verification below judges the same evidence.
+              try { fs.renameSync(`${lock}.start`, `${aside}.start`); } catch {}
             } catch (e2) {
               if (!raced.has(e2.code)) throw e2;
               outcome = "contend";   // gone or blocked: look again
@@ -138,12 +197,14 @@ export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.
               // still reads stale; anything else is put back — or, if `lock`
               // was re-created meanwhile, left in place with a note rather
               // than deleted.
-              if (ownerTextOf(aside) === judged && staleReason(aside, { alive }) !== "") {
+              if (ownerTextOf(aside) === judged && staleReason(aside, { alive, startTime }) !== "") {
                 try { fs.rmSync(aside, { recursive: true, force: true }); } catch {}
+                try { fs.rmSync(`${aside}.start`, { force: true }); } catch {}
               } else {
                 let back = false;
                 if (!fs.existsSync(lock)) {
                   try { fs.renameSync(aside, lock); back = true; } catch {}
+                  if (back) { try { fs.renameSync(`${aside}.start`, `${lock}.start`); } catch {} }
                 }
                 if (!back) {
                   try {
@@ -174,6 +235,13 @@ export function withLock(lock, fn, { waitMs = 10000, pollMs = 25, pid = process.
     }
     return out;
   } finally {
-    if (ownerOf(lock) === self) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} }
+    if (ownerOf(lock) === self) {
+      try { fs.rmSync(lock, { recursive: true, force: true }); } catch {}
+      // Drop our start-time record too — but only if it is still ours (a
+      // pid-keyed leftover from a previous holder is simply overwritten by
+      // the next acquirer, never deleted under it).
+      const rec = sidecarOf(lock);
+      if (rec && rec.pid === self) { try { fs.rmSync(`${lock}.start`, { force: true }); } catch {} }
+    }
   }
 }
