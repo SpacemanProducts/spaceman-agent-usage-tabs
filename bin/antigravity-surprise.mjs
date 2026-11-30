@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { createDiagnostics } from "./diagnostics.mjs";
 
 export function surpriseNotifyArgs(notice, imagePath) {
   // Critical is the only urgency Omarchy's shell keeps on screen until it is
@@ -120,6 +121,11 @@ export function writeSurpriseState(file, action, at) {
 const stateDir = path.join(process.env.XDG_STATE_HOME || path.join(os.homedir(), ".local/state"), "omarchy", "agent-usage-tabs");
 const stateFile = surpriseStateFile(stateDir);
 const logError = (error) => {
+  try {
+    const diag = createDiagnostics({ logFile: path.join(stateDir, "collector.log"), stateFile: path.join(stateDir, "diag-state.json") });
+    diag.add("antigravity", "couldn't show surprise notification", { error: String(error.message || error) });
+    diag.flush();
+  } catch {}
   try {
     fs.mkdirSync(stateDir, { recursive: true });
     fs.appendFileSync(path.join(stateDir, "collector.log"), `${new Date().toISOString()} antigravity surprise notification: ${String(error.message || error)}\n`, { mode: 0o600 });
