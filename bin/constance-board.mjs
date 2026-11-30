@@ -5,6 +5,7 @@ import { jobItems, checklist } from "./constance-checklist.mjs";
 import { jobTokens, fmtTokens } from "./constance-tokens.mjs";
 import { stageProgress, revMeter } from "./constance-meters.mjs";
 import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
+import { freeWarnings } from "./constance-freewarn.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
 
@@ -87,6 +88,15 @@ export function crashNote(stateDir, { now = Date.now() } = {}) {
 export function nowWithCrash(text, stateDir, opts) {
   const c = crashNote(stateDir, opts);
   return c ? `${c} ${text}` : text;
+}
+
+// Free-tier windows ending soon (bin/constance-freewarn.mjs): the warnings'
+// texts joined with ' ', or "" when none are ending or anything goes wrong —
+// a missing catalog included, so this never throws.
+export function freeWarnNote(catalog, { now = Date.now(), preferOrder = ["devin", "kilo"] } = {}) {
+  try {
+    return freeWarnings(catalog, now, preferOrder).map((w) => w.text).join(" ");
+  } catch { return ""; }
 }
 
 // "Devin 2 is fixing the guard; 2 jobs waiting for review."
