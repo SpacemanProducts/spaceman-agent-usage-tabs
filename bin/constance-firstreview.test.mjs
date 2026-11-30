@@ -30,6 +30,29 @@ assert.ok(creds.why.some((w) => w.includes("credentials")));
 const merging = riskOf({}, ["bin/constance-selfmerge.mjs"], "runs git revert on conflict");
 assert.ok(merging.why.some((w) => w.includes("merging")));
 
+// launch/jobs: the plumbing that launches and manages jobs is always lead review.
+for (const f of [
+  "bin/constance-levels.mjs",
+  "bin/constance-levels-cli.mjs",
+  "bin/constance-jobs.mjs",
+  "bin/constance-handouts.mjs",
+  "bin/constance-agents.mjs",
+  "bin/constance-worktree.mjs",
+  "bin/constance-brain.mjs",
+  "bin/constance-firstrun.mjs",
+  "bin/constance-instances.mjs",
+  "bin/constance-pool.mjs",
+  "bin/settings-set.mjs",
+]) {
+  const r = riskOf({}, [f], "");
+  assert.equal(r.risky, true, `${f} is risky`);
+  assert.ok(r.why.some((w) => w.includes("launch/jobs")), `${f} flags launch/jobs`);
+}
+for (const f of ["docs/x.md", "PanelFoo.qml"]) {
+  const r = riskOf({}, [f], "");
+  assert.equal(r.risky, false, `${f} is not risky`);
+}
+
 // changedFiles/diffText fall back to job fields when args are omitted.
 const fromJob = riskOf({ changedFiles: ["bin/constance-wall.mjs"], diff: "mentions autoland" });
 assert.equal(fromJob.risky, true);
