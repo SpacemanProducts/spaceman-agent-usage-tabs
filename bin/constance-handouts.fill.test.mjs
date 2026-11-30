@@ -73,10 +73,10 @@ try {
   assert.equal(stored(t1.id)?.status, "handed");
   assert.equal(stored(t1.id)?.agent, "", "the stored task keeps agent ''");
 
-  // 2. Every devin slot taken: the agent-less task is picked for kilo (the
-  //    only copy agent left), the handoff is refused (kilo isn't available),
-  //    and the task stays queued — the refusal is logged once, and a second
-  //    sweep does not log it again.
+  // 2. Every devin slot taken and kilo absent from data.json (so judge()
+  //    never clears it): the agent-less task has no copy agent to pick, stays
+  //    queued, and the wait reason is logged once — a second sweep does not
+  //    log it again.
   store.update((s) => { s.jobs.push({ id: 100, goal: "g1", agent: "devin", repo: proj, dir: proj, files: ["held.txt"], copy: 1, worker: "Devin 1", status: "held", createdAt: Date.now() }); });
   const t2 = addTask(proj, { task: "blocked agent-less", files: ["blocked.txt"], goal: "g1" }, store.dir);
   H.fillSlots();
@@ -104,6 +104,30 @@ try {
   assert.equal(j4.agent, "grok");
   assert.equal(stored(t4.id)?.status, "handed");
   assert.ok(!notes(/grok pinned task.*unavailable|unavailable.*grok pinned task/).length, "it was never marked unavailable");
+
+  // 5. Devin slot-free but unavailable (its meter is at the wall): an
+  //    agent-less task skips it and goes to kilo, the next copy agent judge()
+  //    clears. Devin's one slot is freed by dropping the held copy from 2.
+  const writeData = (agents) => fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents }));
+  const row = (id, percent) => ({ id, name: id, installed: true, signedIn: true, limits: [{ title: "Daily", percent }] });
+  store.update((s) => { s.jobs = s.jobs.filter((j) => j.id !== 100); });
+  writeData([row("devin", 0.95), row("kilo", 0.1), row("grok", 0.1)]);
+  const t5 = addTask(proj, { task: "devin walled kilo free", files: ["kilo.txt"], goal: "g1" }, store.dir);
+  H.fillSlots();
+  const j5 = store.read().jobs.find((j) => j.task === "devin walled kilo free");
+  assert.ok(j5, "the agent-less task was handed out while devin was unavailable");
+  assert.equal(j5.agent, "kilo", "it went to kilo, not the slot-free but unavailable devin");
+  assert.equal(stored(t5.id)?.status, "handed");
+
+  // 6. Devin available again: it is first in PUBLISHED_MAX order, so the
+  //    agent-less task goes back to devin while it has a free slot.
+  writeData([row("devin", 0.1), row("kilo", 0.1), row("grok", 0.1)]);
+  const t6 = addTask(proj, { task: "both free devin first", files: ["devin2.txt"], goal: "g1" }, store.dir);
+  H.fillSlots();
+  const j6 = store.read().jobs.find((j) => j.task === "both free devin first");
+  assert.ok(j6, "the agent-less task was handed out");
+  assert.equal(j6.agent, "devin", "an available devin with a free slot wins the pick");
+  assert.equal(stored(t6.id)?.status, "handed");
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
