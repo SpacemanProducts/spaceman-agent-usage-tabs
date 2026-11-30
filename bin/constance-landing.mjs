@@ -405,10 +405,10 @@ export function score(j, verdict) {
 // The job log's finish line (item 10): files touched, when the run ended and
 // the review verdict, folded into the job's launch record by readLog.
 // Best-effort — a log failure must never change the review's result.
-function logFinish(j, verdict, note) {
+export function logFinish(j, verdict, note) {
   try {
     const cur = store.read().jobs.find((x) => x.id === j.id) || j;
-    finishRecord(store.dir, { jobId: cur.id, status: cur.status, filesTouched: cur.changedFiles || cur.files || [], finishedAt: cur.endedAt || Date.now(), review: { verdict, note } });
+    finishRecord(store.dir, { jobId: cur.id, status: cur.status, filesTouched: cur.committedFiles || cur.changedFiles || [], finishedAt: cur.endedAt || Date.now(), review: { verdict, note } });
   } catch {}
 }
 
