@@ -11,10 +11,11 @@ assert.deepEqual(ids([job(1, "finished", ["bin/app.mjs"])]), [1], "a finished jo
 assert.deepEqual(ids([job(2, "accepted", ["bin/app.mjs"])]), [], "a merged/accepted job's files are free");
 assert.deepEqual(ids([job(3, "sent back", ["bin/app.mjs"])]), [], "a sent-back job's files are free");
 assert.deepEqual(ids([job(4, "held", ["bin/app.mjs"])]), [4], "a held job keeps its files reserved");
+assert.deepEqual(ids([job(8, "conflict", ["bin/app.mjs"])]), [8], "a conflict job's files block a new job on the same dir");
 
-// Every status on its own: only held/running/waiting/finished block.
+// Every status on its own: only held/running/waiting/finished/conflict block.
 const STATUSES = ["waiting", "running", "finished", "accepted", "sent back", "stopped", "conflict", "failed", "held"];
-const blocking = new Set(["waiting", "running", "finished", "held"]);
+const blocking = new Set(["waiting", "running", "finished", "conflict", "held"]);
 for (const status of STATUSES) {
   const got = ids([job(9, status, ["bin/app.mjs"])]).length > 0;
   assert.equal(got, blocking.has(status), `${status} ${got ? "blocks" : "does not block"}`);
