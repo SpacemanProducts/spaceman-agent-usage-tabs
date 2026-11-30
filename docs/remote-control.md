@@ -1,46 +1,212 @@
-# Remote control — proposal (not enabled)
+# Phone control — owner's guide
 
-Goal: check on Constance and add goals from a phone, without exposing
-anything. Two steps. **Nothing here is turned on yet** — opening a port or
-sending data to an outside service needs the owner's OK first.
+Check Constance and add goals from your phone, without opening the laptop to
+the internet. The control server is `bin/constance-phone.mjs`. It is **off by
+default**; you turn it on, pick how the phone reaches it, and keep the bearer
+token secret.
 
-## Step 1 — look, don't touch (read-only)
+What the phone can do, and only this:
 
-`bin/constance-remote.mjs` turns `node bin/constance.mjs status` into a short
-plain-text summary (goal, checklist ticks, job counts, Session/Weekly usage,
-practice flag). It is built only from safe fields and strips anything that
-looks like a path or an email, so prompts, reports, log text and home-folder
-details can never appear in it.
+- **view status** — the same phone-safe summary as `C remote` (goal, checklist
+  ticks, job counts, Session/Weekly %, practice flag), every string stripped of
+  paths and emails;
+- **add a goal** — becomes an ordinary queued goal, exactly as if typed at the
+  keyboard (practice mode, pacing, limits and `needsOwner()` still decide);
+- **pause** the goal queue;
+- **resume** the goal queue.
 
-The summary is written to a file and kept fresh (rewrite it whenever status
-changes or on a timer). The phone reads that file through a channel the owner
-picks. Three options:
+The server listens on `127.0.0.1:8765` **only** (loopback, never `0.0.0.0`),
+speaks plain HTTP, and requires a bearer token. Nothing else on the laptop can
+reach it except through a channel you set up below. The plugin **installs
+nothing and creates no accounts** — every account and package in this guide is
+one you make or install yourself.
 
-| Option | What it needs | Listens on a port? | What leaves the machine |
-| --- | --- | --- | --- |
-| Syncthing-shared folder | Syncthing on the PC and phone, paired once | Yes: 22000 TCP/UDP (sync) and 21027 UDP (LAN discovery) | The summary file goes phone↔PC, encrypted (relays only if a direct link fails) |
-| Tailscale + SSH forced command | Tailscale on both, one SSH key on the phone locked to a read-only command that prints the file | Yes: Tailscale's WireGuard UDP port, and SSH reachable only over the tailnet | Nothing leaves the tailnet; phone pulls the file on demand |
-| Outbound push (e.g. ntfy) | An ntfy topic (self-hosted or public) | No | The summary is POSTed to the ntfy server; phone subscribes |
+> Off switch: leave `constancePhone` out of `settings.json` (or set it to
+> anything but `true`). The default is off; a missing or unreadable
+> `settings.json` means off, the same rule as `constancePractice`.
 
-Only ntfy needs no listening port. Syncthing and Tailscale open ports (so they need your OK)
-but keep the file between your own devices; ntfy is the simplest but hands the
-summary to a third-party server (a self-hosted ntfy avoids that).
+---
 
-**Status: none enabled. Pick one and say OK before any port opens or any
-data leaves the machine.**
+## 1. Options compared (all free)
 
-## Step 2 — add goals from the phone (later, after OK)
+| Option | What it needs | Reaches the server from | Public internet? | Verdict |
+| --- | --- | --- | --- | --- |
+| **Tailscale Serve** | a free Tailscale account (Personal plan) + the `tailscale` package on laptop and phone | your tailnet only, over HTTPS | No — tailnet-only | **Safest default** |
+| **SSH local port forward** | `openssh` on the laptop, Termux + OpenSSH on the phone, on the same Wi-Fi | your LAN only | No | **No-account fallback** |
+| Plain LAN binding | change the server to bind `0.0.0.0` | anyone on the Wi-Fi | No, but the whole LAN | **Rejected** |
+| Public tunnel (ngrok, Cloudflare quick tunnel, …) | a third-party relay | the public internet | **Yes** | **Rejected** |
 
-A drop folder ("inbox") the phone can write one small text file into. A
-Constance watcher picks it up and:
+**Pick Tailscale Serve as the default.** It is the only option that gives you
+HTTPS in transit, works off the LAN (mobile data, a friend's Wi-Fi), and is
+still not reachable by anyone outside your tailnet. The cost is one free
+account you create once.
 
-- caps the text (a goal is a few lines, not a document),
-- only ever runs `C goals add` with it — it becomes a queued goal like any
-  other,
-- never executes anything in the file, never treats it as a command,
-- never starts while practice mode is on or the pace/limits say no — the
-  existing queue and pacing rules decide exactly as they do for goals typed
-  at the keyboard.
+**Pick SSH as the no-account fallback.** If you will not make a Tailscale
+account, a local port forward over SSH keeps everything on your own LAN with no
+third party and no account — the trade-off is that it only works when the phone
+and laptop are on the same network, and you manage an SSH key on the phone.
 
-Same rule as step 1: the inbox folder and its watcher stay off until the
-owner approves a channel and the setup.
+**Why the other two are rejected:**
+
+- *Plain LAN binding* removes the only thing keeping the server private. Anyone
+  on the same Wi-Fi (a cafe, a guest, a compromised device) could reach the page
+  and, with the token, pause your queue or add goals. The loopback bind is the
+  whole safety model; do not change it.
+- *Public tunnels* put a relay on the open internet in front of the server.
+  Even with the token, exposing an HTTP control surface to the whole world is a
+  far larger target than a tailnet or a LAN, and the quick-tunnel URLs are
+  guessable/discoverable. Not worth it for a phone remote.
+
+**Never use `tailscale funnel`.** Funnel publishes a service to the *public*
+internet. This guide uses `tailscale serve` only, which stays inside your
+tailnet. If you ever see `funnel` in a command, stop — that is the public one.
+
+---
+
+## 2. Setup
+
+Everything here is on **your** machine and **your** phone. The plugin runs none
+of it. Commands marked *(unverified)* were not run while writing this guide —
+check them against your machine's current Arch/Omarchy state before relying on
+them.
+
+### 2a. Tailscale Serve (recommended)
+
+**Laptop (Arch/Omarchy):**
+
+```sh
+# install (unverified — package name is 'tailscale' on Arch)
+sudo pacman -S --needed tailscale
+# enable and start the daemon (unverified)
+sudo systemctl enable --now tailscaled
+# bring the laptop onto your tailnet; this prints a login URL to open once (unverified)
+sudo tailscale up
+# publish the phone server, tailnet-only, over HTTPS on 443 (unverified)
+tailscale serve --bg --https=443 http://127.0.0.1:8765
+```
+
+**Check it is tailnet-only (this is the important one):**
+
+```sh
+tailscale serve status        # (unverified)
+```
+
+You want to see the mapping `https://<laptop>.<tailnet>.ts.net` (or similar)
+pointing at `http://127.0.0.1:8765`, and **no** `funnel` line. `serve status`
+shows only what Tailscale is publishing inside the tailnet; if the only entry
+is the `127.0.0.1:8765` mapping and there is no `funnel` entry, it is
+tailnet-only. A `funnel` entry would mean it is public — remove it.
+
+**Turn it off:**
+
+```sh
+tailscale serve --https=443 off     # (unverified) stops publishing, leaves Tailscale up
+sudo tailscale down                 # (unverified) also leaves the tailnet entirely
+```
+
+**Phone side:** install the **Tailscale** app (App Store / Play Store / F-Droid),
+sign in to the **same** account, and open the `https://<laptop>.<tailnet>.ts.net`
+URL in the phone browser. The token page is served there.
+
+### 2b. SSH local port forward (no account)
+
+**Laptop (Arch/Omarchy):**
+
+```sh
+# install (unverified — package name is 'openssh' on Arch)
+sudo pacman -S --needed openssh
+# enable and start the SSH daemon (unverified — service name is 'sshd')
+sudo systemctl enable --now sshd
+```
+
+Make sure the laptop's firewall (if any) allows SSH on the LAN, and that you can
+`ssh user@laptop` from another machine on the same Wi-Fi before trying from the
+phone. Keep the laptop on a trusted network — this option is LAN-only by design.
+
+**Phone side (Termux):**
+
+```sh
+pkg install openssh            # (unverified) in Termux
+ssh -N -L 8765:127.0.0.1:8765 user@laptop   # (unverified) user = your laptop login
+```
+
+Leave that `ssh` command running in Termux, then open
+`http://127.0.0.1:8765` in the phone browser. The `-N` means "no shell, forward
+only"; `-L 8765:127.0.0.1:8765` forwards the phone's `127.0.0.1:8765` to the
+laptop's loopback server. Nothing is exposed beyond the SSH login you already
+trust.
+
+**Turn it off:** close the Termux `ssh` session (Ctrl-C or just close Termux).
+On the laptop, `sudo systemctl disable --now sshd` *(unverified)* stops the
+daemon if you want it off between uses.
+
+---
+
+## 3. The token
+
+The server requires a bearer token. Get it with:
+
+```sh
+node bin/constance-phone.mjs token
+```
+
+It prints the token and keeps it in the state dir's `phone-token` file
+(`~/.local/state/omarchy/agent-usage-tabs/constance/phone-token` by default —
+the exact path is whatever `stateDir()` resolves to; *(unverified)* until
+`constance-phone.mjs` lands). The file is created `0600` (owner read/write
+only). Enter the token in the phone page when it asks; it is sent as a bearer
+token on every request.
+
+**Rotate it:** delete the file.
+
+```sh
+rm ~/.local/state/omarchy/agent-usage-tabs/constance/phone-token   # (unverified path)
+```
+
+The next `token` call (or the next server start, depending on how
+`constance-phone.mjs` is written) mints a fresh one. The old token stops
+working immediately — anyone who had it is locked out until you give them the
+new one. Rotate any time you suspect the token leaked, and after lending the
+phone to someone.
+
+---
+
+## 4. When the laptop is asleep
+
+The server runs on the laptop, so when the laptop sleeps it is **not
+reachable**. The phone page shows that it cannot connect; nothing is queued or
+buffered on the phone, and no goal typed while it is down is lost silently —
+the page simply reports the connection failure and you retry when the laptop is
+awake.
+
+- **Goals added before sleep** stay in the goal queue on the laptop and run
+  when the machine wakes and the driver resumes — they are ordinary queued
+  goals.
+- **A goal running at sleep** pauses with the machine and continues on wake;
+  Constance's state (jobs.json, the driver heartbeat) is on disk, so a running
+  goal is resumed, not restarted.
+- **Pause/resume from the phone** only take effect while the server is
+  reachable; a pause issued just before sleep is already recorded and holds on
+  wake.
+
+In short: sleep is a network outage, not a data loss. The queue is durable.
+
+---
+
+## 5. What it can never do
+
+The phone surface is deliberately tiny. It **cannot**:
+
+- run shell commands, edit files, or read prompts/reports/log text (status is
+  the sanitized summary only);
+- trigger a reset, spend a banked reset, or change any agent's login/credentials;
+- change settings, the sandbox, the guardrails, the merge lock, or pacing
+  thresholds;
+- start a goal outside the normal queue rules — a phone-added goal is the same
+  queued goal a keyboard goal is, and practice mode / limits / `needsOwner()`
+  still apply;
+- reach anything but `127.0.0.1:8765`, and only with the bearer token;
+- work while the laptop is asleep (see §4).
+
+If a task ever needs more than "view status, add goal, pause, resume", it does
+not belong on the phone — do it at the keyboard.
