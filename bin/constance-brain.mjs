@@ -221,8 +221,15 @@ export function brainCommand({ brain, model, role, prompt, session, resume, effo
   }
   return {
     cmd: "claude",
+    // Lean session: an empty MCP config plus --strict-mcp-config and
+    // --disable-slash-commands keep her steps from paying the cache-creation
+    // cost of every MCP tool list and skill on each step; --tools trims the
+    // built-ins to what she uses.
     args: ["-p", "--model", model || "opus", "--dangerously-skip-permissions",
-      "--output-format", "text", "--append-system-prompt", role,
+      "--output-format", "text",
+      "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+      "--disable-slash-commands", "--tools", "Bash,Read,Edit,Write",
+      "--append-system-prompt", role,
       ...(resume ? ["--resume", session] : ["--session-id", session]), prompt],
   };
 }
