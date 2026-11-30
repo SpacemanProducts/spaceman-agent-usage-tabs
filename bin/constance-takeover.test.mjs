@@ -10,7 +10,7 @@ import { PROFILES, sandboxProblem, sandboxArgs } from "./constance-sandbox.mjs";
 import { judge } from "./constance-agents.mjs";
 
 // Opus runs as the real Claude Code CLI, headless, model opus, prompt as one argument.
-assert.deepEqual(opusCommand("do it; rm -rf x"), ["claude", "-p", "--model", "opus", "--dangerously-skip-permissions", "do it; rm -rf x"]);
+assert.deepEqual(opusCommand("do it; rm -rf x"), ["claude", "-p", "--model", "opus", "--dangerously-skip-permissions", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disable-slash-commands", "do it; rm -rf x"]);
 assert.equal(OPUS.worker, "Lead Chef");
 // It has its own sandbox profile, and is still never picked as a free worker.
 assert.ok(PROFILES.claude, "claude has a sandbox profile");

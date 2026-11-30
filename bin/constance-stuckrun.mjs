@@ -13,7 +13,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { ENV, store, alive, cliOf, claudeOf, killGroup, readData, readSettings, practiceMode, boxProblem, runDir, jobDoneFile, fail, out } from "./constance-ctx.mjs";
 import { limitsFor, assessJob, activitySignature, observe, dueForCheck, CHECK_GAP_MS } from "./constance-stuck.mjs";
-import { OPUS, opusCommand, autoTakeoverOn, takeoverProblem, opusBlocked, lastLines, partialDiff, readTail, takeoverPrompt } from "./constance-takeover.mjs";
+import { OPUS, opusCommand, brainEnv, autoTakeoverOn, takeoverProblem, opusBlocked, lastLines, partialDiff, readTail, takeoverPrompt } from "./constance-takeover.mjs";
 import { readScorecard, scoreRows } from "./constance-scorecard.mjs";
 import { readMilk } from "./constance-milk.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
@@ -138,7 +138,7 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
     try {
       const b = sandboxLaunch(opusCommand(prompt), { agent: OPUS.agent, dir: rd, tmp, env: ENV, keyringAgents: [] });
       const [cmd, ...args] = b.cmd;
-      child = spawn(cmd, args, { cwd: rd, env: b.env, detached: true, stdio: ["ignore", fd, fd] });
+      child = spawn(cmd, args, { cwd: rd, env: brainEnv(OPUS.cli, b.env), detached: true, stdio: ["ignore", fd, fd] });
       child.unref();
     } finally { fs.closeSync(fd); }
   } catch (e) {
