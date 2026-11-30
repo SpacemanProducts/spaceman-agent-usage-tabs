@@ -179,9 +179,13 @@ export function protectedBinds(proj, exists = (p) => fs.existsSync(p)) {
 
 // The optional per-job keyring login (constance-keyring-login.mjs
 // prepareLogin's { env, files }): env names must be plain variable names —
-// they are interpolated into the launch wrapper's script — and files must be
-// absolute paths inside the job tmp (checked in sandboxArgs). Values are never
-// written into argv, logs or errors: only names. Returns { env, files, names }.
+// they are interpolated into no argv at all (the values ride the spawn env
+// into bwrap, which passes its environment through) — and files are absolute
+// paths inside the job tmp, either plain (bound read-only at the /tmp/<name>
+// the tmp already gives them) or { path, dest } entries whose dest names an
+// absolute path under the sandbox home ("$HOME/..." expanded there; checked
+// in sandboxArgs). Values are never written into argv, logs or errors: only
+// names. Returns { env, files, names }.
 function loginParts(login) {
   const out = { env: {}, files: [], names: [] };
   if (login == null) return out;
@@ -195,12 +199,42 @@ function loginParts(login) {
     out.names.push(k);
   }
   const lf = login.files ?? [];
-  if (!Array.isArray(lf)) throw new Error("login.files must be an array of absolute paths");
+  if (!Array.isArray(lf)) throw new Error("login.files must be an array of absolute paths or { path, dest } entries");
   for (const f of lf) {
-    if (typeof f !== "string" || f === "" || !path.isAbsolute(f)) throw new Error(`login file ${JSON.stringify(f)} is not an absolute path`);
-    out.files.push(f);
+    if (typeof f === "string") {
+      if (f === "" || !path.isAbsolute(f)) throw new Error(`login file ${JSON.stringify(f)} is not an absolute path`);
+      out.files.push({ path: f, dest: null });
+      continue;
+    }
+    if (f && typeof f === "object" && !Array.isArray(f)) {
+      const p = f.path, d = f.dest;
+      if (typeof p !== "string" || p === "" || !path.isAbsolute(p)) throw new Error(`login file path ${JSON.stringify(p)} is not an absolute path`);
+      if (d != null && (typeof d !== "string" || d.trim() === "")) throw new Error(`login file dest for ${p} is not a non-empty string`);
+      out.files.push({ path: p, dest: typeof d === "string" ? d.trim() : null });
+      continue;
+    }
+    throw new Error(`login file ${JSON.stringify(f)} is not an absolute path or a { path, dest } entry`);
   }
   return out;
+}
+
+// A { path, dest } login file's mount point inside the sandbox: "$HOME/..."
+// (or "${HOME}/...") expanded against the sandbox home — the empty tmpfs, so
+// the real home folder is never touched — or a literal absolute path. Refused:
+// anything not strictly under home, any ".." segment, the home folder itself,
+// the project folder or anything under it (a login file is not project
+// content), and anything that is or contains a protected (read-only) path.
+function loginDest(dest, home, proj, prot) {
+  let d = dest;
+  if (d === "$HOME" || d.startsWith("$HOME/")) d = home + d.slice("$HOME".length);
+  else if (d === "${HOME}" || d.startsWith("${HOME}/")) d = home + d.slice("${HOME}".length);
+  if (d.split("/").includes("..")) throw new Error(`login file dest ${JSON.stringify(dest)} contains '..'`);
+  if (!path.isAbsolute(d)) throw new Error(`login file dest ${JSON.stringify(dest)} is not an absolute path under the sandbox home`);
+  const p = path.resolve(d);
+  if (p === home || !under(p, home)) throw new Error(`login file dest ${JSON.stringify(dest)} is outside the sandbox home`);
+  if (p === proj || under(p, proj)) throw new Error(`login file dest ${JSON.stringify(dest)} is inside the project`);
+  if (prot.some((r) => under(p, r) || under(r, p))) throw new Error(`login file dest ${JSON.stringify(dest)} covers a protected path`);
+  return p;
 }
 
 // The bwrap argv (without the command) for one job. `extraRw` takes absolute
@@ -210,9 +244,11 @@ function loginParts(login) {
 // its protected read-only binds, so it can never shadow them.
 // `login` ({ env, files }) is a prepared keyring login: it replaces the bus
 // proxy entirely (never pass busSock with it), each file must be a plain file
-// inside the job tmp and is bound read-only at the path the tmp already gives
-// it inside (/tmp/…), and env vars are set by sandboxLaunch's wrapper with
-// --setenv — never as literal argv here, so values stay out of any log.
+// inside the job tmp and is bound read-only — at the path the tmp already
+// gives it inside (/tmp/…) unless the entry's `dest` names a spot under the
+// sandbox home — and env vars reach the agent through the spawn env only
+// (bwrap passes its environment through; there is no --clearenv and no
+// --setenv), so values stay out of every argv and log.
 // Order matters: bwrap applies mounts in order, so the empty home comes first
 // and every bind on top of it after.
 export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], extraRead = [], keyringAgents = [], busSock = "", readOnly = [], login = null }) {
@@ -329,19 +365,22 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     if (p !== proj && under(p, proj)) a.push("--ro-bind", p, p);
   }
   // A prepared keyring login's files: each must be a plain file inside the job
-  // tmp (realpath both sides, so a symlink can't point the bind outside), and
-  // each is bound read-only at the path the tmp already gives it inside —
-  // /tmp is the job tmp, so the file sits at /tmp/<name> and the ro-bind makes
-  // just that file unwritable without moving it.
+  // tmp (realpath both sides, so a symlink can't point the bind outside). A
+  // plain entry is bound read-only at the path the tmp already gives it
+  // inside — /tmp is the job tmp, so the file sits at /tmp/<name> and the
+  // ro-bind makes just that file unwritable without moving it. A { path,
+  // dest } entry lands at dest instead (loginDest: under the sandbox home,
+  // read-only), so the agent finds its login where its own config expects.
   if (lg.files.length) {
     let tmpReal;
     try { tmpReal = fs.realpathSync(tmp); } catch { throw new Error(`login files need the job tmp to exist: ${tmp}`); }
     for (const f of lg.files) {
       let real;
-      try { real = fs.realpathSync(f); } catch { throw new Error(`login file ${f} does not exist`); }
-      if (!fs.statSync(real).isFile()) throw new Error(`login file ${f} is not a plain file`);
-      if (!under(real, tmpReal)) throw new Error(`login file ${f} is outside the job tmp`);
-      a.push("--ro-bind", real, path.join("/tmp", path.relative(tmpReal, real)));
+      try { real = fs.realpathSync(f.path); } catch { throw new Error(`login file ${f.path} does not exist`); }
+      if (!fs.statSync(real).isFile()) throw new Error(`login file ${f.path} is not a plain file`);
+      if (!under(real, tmpReal)) throw new Error(`login file ${f.path} is outside the job tmp`);
+      const dst = f.dest == null ? path.join("/tmp", path.relative(tmpReal, real)) : loginDest(f.dest, home, proj, prot);
+      a.push("--ro-bind", real, dst);
     }
   }
   // Keyring agents get the filtered proxy's socket as their only bus.
@@ -396,12 +435,6 @@ const PROXY_SH = 'sock="$1"; bus="$2"; shift 2; xdg-dbus-proxy "$bus" "$sock" --
 // the short-lived `delegate` call and --die-with-parent ties the sandbox to the job.
 const PLAIN_SH = '"$@"; exit $?';
 
-// The wrapper for a launch carrying login env vars: bwrap is invoked with
-// --setenv NAME "$NAME" for each, so the values come from this shell's
-// environment (the spawn env sandboxLaunch returns) and never appear in the
-// argv, the job log or any error — only the names do.
-const loginSh = (names) => `b="$1"; shift; exec "$b" ${names.map((n) => `--setenv ${n} "$${n}"`).join(" ")} "$@"`;
-
 // { cmd: [cmd, ...args], env } for one sandboxed job, or a thrown reason when
 // it can't be sandboxed (then nothing is launched with prompts off).
 export function sandboxLaunch(argv, opts, bin = "bwrap") {
@@ -426,11 +459,10 @@ export function sandboxLaunch(argv, opts, bin = "bwrap") {
   const box = [bin, ...sandboxArgs({ ...opts, busSock }), "--", ...argv];
   const cmd = keyring
     ? ["sh", "-c", PROXY_SH, "sh", busSock, env.DBUS_SESSION_BUS_ADDRESS, ...box]
-    : lg.names.length
-      ? ["sh", "-c", loginSh(lg.names), "sh", ...box]
-      : ["sh", "-c", PLAIN_SH, "sh", ...box];
-  // The login env vars ride the spawn env (never argv): the wrapper expands
-  // them into bwrap's --setenv, and they pass through to the agent inside.
+    : ["sh", "-c", PLAIN_SH, "sh", ...box];
+  // The login env vars ride the spawn env only (never argv, never --setenv):
+  // bwrap passes its environment through to the agent inside, and the names —
+  // kept on lg.names for logs — are all that ever surface.
   return { cmd, env: { ...sandboxEnv(env, opts.agent, keyring, opts.keepEnv), ...lg.env } };
 }
 
