@@ -34,6 +34,12 @@ Item {
   // Surfaced from here (dataIO.settingsWriteError) — the Panel only wires the writer.
   property string settingsWriteError: ""
 
+  // One calm line for a failure that has no status line of its own (the
+  // Antigravity surprise-state write); '' after the next good run. Read-only
+  // to everyone else: setLastError() is the only writer.
+  readonly property string lastError: ""
+  function setLastError(s) { lastError = s }
+
   property alias settingsWriter: settingsWriter
   property alias csvExporter: csvExporter
   property alias surpriseStateWriter: surpriseStateWriter
@@ -143,7 +149,11 @@ Item {
   Process {
     id: surpriseStateWriter
     running: false
-    onExited: function(code) { if (code !== 0) console.warn("usage-tabs: couldn't mark Antigravity's surprise celebration as played") }
+    onExited: function(code) {
+      if (code === 0) { setLastError(""); return }
+      setLastError("Couldn't mark Antigravity's surprise celebration as played.")
+      console.warn("usage-tabs: couldn't mark Antigravity's surprise celebration as played")
+    }
   }
   Process {
     id: testNotifier
