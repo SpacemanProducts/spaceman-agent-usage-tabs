@@ -100,7 +100,8 @@ function poolStats(rows, cap, now) {
   if (!rows.length) { out.blocker = "no reading"; return out; }
   let worst = -1;
   for (const r of rows) {
-    const used = Number(r?.used);
+    const raw = r?.used;
+    const used = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
     const ok = Number.isFinite(used);
     if (!ok) { out.unknown = true; out.blocker = r; continue; }
     const u = clamp01(used);
