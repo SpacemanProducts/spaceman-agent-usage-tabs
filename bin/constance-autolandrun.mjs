@@ -21,8 +21,12 @@
 //                             always run OUTSIDE it
 //   deps.selfMergeBranch(repo, branch)  required; the `merge --no-ff`,
 //                             mergeBranch-shaped ({ ok, commit, conflict, output })
-//   deps.rebase({ worktree, repo, branch })  optional; { ok, moved, conflict? }.
-//                             Without it the branch merges as-is (no retest).
+//   deps.rebase({ worktree, repo, branch })  required; { ok, moved, conflict? }.
+//                             The branch is always rebased before merging and
+//                             retested when it moved; without it nothing lands.
+//   deps.repoHead(repo)       optional, synchronous; the repo's HEAD sha. When
+//                             present, a merge whose commit equals it ("Already
+//                             up to date") is reported as nothing to merge.
 //
 // runFullSuiteDue deps:
 //   deps.stateDir             landsuite.json location for due()
@@ -173,17 +177,23 @@ export async function runLanding(job = {}, deps = {}) {
     }
 
     // Steps inside the lock must stay synchronous: the real withMergeLock
-    // releases and throws if fn returns a promise.
+    // releases and throws if fn returns a promise. A landing without a rebase
+    // step would merge having run the tests only on the pre-rebase tree, so it
+    // is refused instead.
+    if (typeof deps.rebase !== "function" && typeof deps.rebaseBranch !== "function") {
+      return { landed: false, status: "refused", reason: "no rebase step" };
+    }
     const rebase = () => {
       const rb = typeof deps.rebase === "function"
         ? deps.rebase({ worktree, repo, branch })
-        : typeof deps.rebaseBranch === "function"
-          ? deps.rebaseBranch(worktree, repo, branch)
-          : { ok: true, moved: false };
+        : deps.rebaseBranch(worktree, repo, branch);
       if (rb && rb.conflict) return { conflict: true, reason: rb.reason || rb.output || "rebase conflict" };
       if (rb && rb.ok === false) return { failed: true, reason: rb.reason || rb.output || "rebase failed" };
       return { moved: !!(rb && rb.moved) };
     };
+
+    const headSha = (rp) => (typeof deps.repoHead === "function" ? String(deps.repoHead(rp) || "") : "");
+    let headBefore = "";
 
     // Lock hold #1: rebase; merge in the same hold only when it did not move
     // the branch. A moved branch retests outside the lock, then each later
@@ -193,6 +203,7 @@ export async function runLanding(job = {}, deps = {}) {
       const rb = rebase();
       if (rb.conflict || rb.failed) return rb;
       if (rb.moved) return { moved: true };
+      headBefore = headSha(repo);
       return { merge: deps.selfMergeBranch(repo, branch) };
     });
     if (held && held.conflict) {
@@ -220,6 +231,7 @@ export async function runLanding(job = {}, deps = {}) {
           if (rb.conflict) return { ok: false, conflict: true, output: rb.reason };
           if (rb.failed) return { ok: false, output: rb.reason };
           if (rb.moved) return { moved: true };
+          headBefore = headSha(repo);
           return deps.selfMergeBranch(repo, branch);
         });
         if (res && res.moved) {
@@ -243,7 +255,16 @@ export async function runLanding(job = {}, deps = {}) {
     }
 
     const m = merge || {};
-    if (m.ok) return { landed: true, status: "merged", commit: m.commit || "", retried };
+    if (m.ok) {
+      // Same guard selfMerge() applies: "Already up to date" leaves HEAD where
+      // it was and m.commit is the pre-merge HEAD, not a merge of this branch.
+      // Reporting it as merged would put a real prior commit in reviews.json
+      // for this job, so it is nothing to merge instead.
+      if (headBefore && m.commit && m.commit === headBefore) {
+        return { landed: false, status: "refused", reason: "nothing to merge", retried };
+      }
+      return { landed: true, status: "merged", commit: m.commit || "", retried };
+    }
     if (m.conflict) return { landed: false, status: "conflict", reason: mergeReason(m), retried };
     return { landed: false, status: "failed", reason: mergeReason(m), retried };
   } catch (e) {
