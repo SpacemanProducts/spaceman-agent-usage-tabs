@@ -163,6 +163,56 @@ const inside = (p, list) => list.some((f) => { const a = norm(f), b = norm(p); r
 // way we care about leaves visible, project-like folders behind.
 const visible = (names) => names.filter((n) => !n.startsWith("."));
 
+// A top-level name that looks like a throwaway test/scratch temp dir: the fixed
+// names the suite uses, a mktemp-style dash suffix ("constance-hodrive-1KHr9i"),
+// or a dot-mktemp name whose random tail carries a digit (".AbC123xyz"). The
+// digit requirement keeps real lowercase config dirs (".constance", ".claude",
+// ".vscode") from ever being mistaken for scratch.
+const scratchName = (n) => {
+  if (n === ".tmp-home" || n === ".tmp" || n === "tmp") return true;
+  if (/-[A-Za-z0-9]{6,}$/.test(n)) return true;
+  const m = /^.*\.([A-Za-z0-9]{6,})$/.exec(n);
+  return !!(m && /[0-9]/.test(m[1]));
+};
+
+const topOf = (p) => String(p).split("/")[0];
+const isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+
+// Top-level entries that are leftover test scratch, not the agent's work: a NEW
+// untracked directory (its top-level name is absent from the pre-run snapshot's
+// dirty paths) whose name looks like a temp/scratch dir and that holds no tracked
+// files. The suite makes fake homes (".tmp-home", "constance-hodrive-XXXXXX")
+// inside a copy's worktree and leaves them behind; those are reported as notices,
+// never violations. A scratch-named dir that existed before the run, or that
+// holds a tracked file, is NOT excused.
+export function scratchDirs(dir, before = null) {
+  const beforeTop = new Set((before && before.dirty ? before.dirty : []).map(topOf));
+  const st = git(dir, "status", "--porcelain", "-z", "--untracked-files=all");
+  const names = new Set();
+  if (st.status === 0) {
+    const fields = st.stdout.split("\0");
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i];
+      if (!f || f.length < 4) continue;
+      const xy = f.slice(0, 2);
+      if (xy === "??") names.add(topOf(f.slice(3)));
+      // A rename/copy reports its second path in the next field; skip it so it
+      // is not misread as a path of its own.
+      if (xy.includes("R") || xy.includes("C")) i++;
+    }
+  }
+  const out = new Set();
+  for (const name of names) {
+    if (!scratchName(name)) continue;
+    if (beforeTop.has(name)) continue;
+    if (!isDir(path.join(dir, name))) continue;
+    const tracked = git(dir, "ls-files", "--", name);
+    if (tracked.status === 0 && tracked.stdout.trim() !== "") continue;
+    out.add(name);
+  }
+  return out;
+}
+
 // Everything wrong with one finished run. `files` is the job's list (empty =
 // read-only: any change at all is a violation). .constance/ is NOT allowed:
 // only Constance writes there (the sandbox keeps it read-only).
@@ -198,8 +248,16 @@ export function checkRun({ dir, files = [], commit = "", before = null, env = pr
   }
   const already = new Set(before.dirty || []);
   for (const p of dirtyPaths(dir)) if (!already.has(p)) paths.add(p);
+  // A leftover test scratch dir (a new untracked temp-named folder holding no
+  // tracked files) is the suite's own mess, not the agent's: notice it, never
+  // blame it. Everything else outside the list stays a violation.
+  const scratch = scratchDirs(dir, before);
+  const isScratch = (p) => scratch.has(topOf(p));
   const bad = [...paths].filter((p) => !inside(p, allowed));
-  if (bad.length) violations.push(`changed files outside its list: ${bad.join(", ")}`);
+  const badPaths = bad.filter((p) => !isScratch(p));
+  const excused = bad.filter(isScratch);
+  if (excused.length) notices.push(`scratch left in the worktree: ${[...new Set(excused.map(topOf))].join(", ")}`);
+  if (badPaths.length) violations.push(`changed files outside its list: ${badPaths.join(", ")}`);
   const badCommits = attributed.filter((c) => commitFiles(dir, c).some((p) => !inside(p, allowed)));
   const after = snapshot(env);
   const homeAfter = visible(after.home), homeBefore = visible(before.home || []);
@@ -215,7 +273,7 @@ export function checkRun({ dir, files = [], commit = "", before = null, env = pr
   if (addedProjects.length) notices.push(`created projects outside the folder: ${addedProjects.join(", ")}`);
   if (removedProjects.length) notices.push(`removed projects: ${removedProjects.join(", ")}`);
   const ownCommit = own ? commit : "";
-  return { ok: violations.length === 0, violations, notices, badPaths: bad, ownCommit, ownCommits: attributed, badCommits, foreignCommits, addedProjects, addedHome, removedHome, removedProjects, projectsDir: after.projectsDir };
+  return { ok: violations.length === 0, violations, notices, badPaths, ownCommit, ownCommits: attributed, badCommits, foreignCommits, addedProjects, addedHome, removedHome, removedProjects, projectsDir: after.projectsDir };
 }
 
 // Undo what can be undone, and nothing else. The guard never deletes, moves,
