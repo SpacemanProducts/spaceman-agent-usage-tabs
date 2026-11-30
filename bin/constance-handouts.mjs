@@ -23,6 +23,7 @@ import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
 import { refill } from "./constance-refill.mjs";
 import { worktreeFor, branchFor } from "./constance-worktree.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
+import { prepareLogin as keyringPrepareLogin } from "./constance-keyring-login.mjs";
 import { resolveLevel } from "./constance-levels.mjs";
 import { jobRecord, appendRecord } from "./constance-joblog.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
@@ -465,6 +466,12 @@ export function jobLaunchOpts(job, pick = devinPickNow) {
   return opts;
 }
 
+// Test-only hook: _setPrepareLogin swaps the host keyring lookup
+// (constance-keyring-login.mjs prepareLogin) for a fake; calling it with no
+// function restores the real one.
+let prepareLoginImpl = keyringPrepareLogin;
+export function _setPrepareLogin(fn) { prepareLoginImpl = typeof fn === "function" ? fn : keyringPrepareLogin; }
+
 // Starts a reserved job (status "waiting"): worktree for a copy, done-file setup,
 // guard snapshot, then the sandboxed agent. Throws (and marks the job stopped)
 // when it can't launch.
@@ -568,6 +575,10 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   // to this worktree (or project), its own config/login folders and a fresh temp
   // folder. If it can't be sandboxed, nothing launches.
   let box;
+  // A prepared keyring login (constance-keyring-login.mjs) is host-side only:
+  // its cleanup wipes any secret file it wrote when the child exits, and on the
+  // not-launched path below.
+  let login = null, loginCleanup = null;
   try {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `constance-job-${job.id}-`));
     store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.tmp = tmp; });
@@ -586,6 +597,23 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       if (!fs.existsSync(cdir) && !insidePlugins(rd, ENV)) { try { fs.mkdirSync(cdir, { recursive: true }); excludeDoneFiles(rd); } catch {} }
       readOnly.push(cdir);
     }
+    // Owner opted this agent into keyring-login handoff
+    // (settings.json constanceKeyringLogin[agent] === true): read that one
+    // secret on the host and hand it to the sandbox as env/file, replacing the
+    // keyring bus proxy. Off — or a host-level run — changes nothing. The
+    // secret never reaches the job record, logs, prompt or jobs.json: a failure
+    // carries only the agent id and the lookup attribute names, and goes
+    // through the same not-launched path as any other launch failure.
+    if (lvl.level !== "host") {
+      let settings = null;
+      try { settings = readSettings(); } catch {}
+      if (settings?.constanceKeyringLogin?.[agent] === true) {
+        const prep = prepareLoginImpl({ agent, settings, jobTmp: tmp });
+        if (!prep.ok) throw new Error(prep.reason);
+        login = { env: prep.env ?? {}, files: prep.files ?? [] };
+        if (typeof prep.cleanup === "function") loginCleanup = prep.cleanup;
+      }
+    }
     if (lvl.level === "host") {
       // The owner relaxed this one agent+folder to no sandbox at all (a timed,
       // bannered level — constance-levels.mjs): the agent runs on the host with
@@ -600,11 +628,12 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       box = { cmd: hostArgv, env: { ...ENV, ...acctEnv, TMPDIR: tmp } };
       store.log({ kind: "host", job: job.id, agent, worker: job.worker, text: `Job ${job.id} ran on the host with no sandbox: ${lvl.why}` });
     } else if (lvl.level === "extended") {
-      box = sandboxLaunch(launchCommand(agent, job.prompt, lopts), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly, extraRead: lvl.extraRead });
+      box = sandboxLaunch(launchCommand(agent, job.prompt, lopts), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: login ? [] : keyringAgents(), readOnly, extraRead: lvl.extraRead, login });
     } else {
-      box = sandboxLaunch(launchCommand(agent, job.prompt, lopts), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly });
+      box = sandboxLaunch(launchCommand(agent, job.prompt, lopts), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: login ? [] : keyringAgents(), readOnly, login });
     }
   } catch (e) {
+    if (loginCleanup) { try { loginCleanup(); } catch {} }
     fs.closeSync(fd);
     store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(not launched: ${e.message})`; });
     store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${e.message}` });
@@ -613,6 +642,7 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   const [cmd, ...args] = box.cmd;
   const child = spawn(cmd, args, { cwd: rd, env: box.env, detached: true, stdio: ["ignore", fd, fd] });
   child.unref();
+  if (loginCleanup) child.once("exit", () => { try { loginCleanup(); } catch {} });
   store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "running"; j.pid = child.pid; j.startedAt = Date.now(); j.log = logPath; j.sandboxLevel = lvl.level; j.levelWhy = lvl.why; });
   store.log({ kind: "handoff", job: job.id, agent, worker: job.worker, account: accountLabel, files, text: job.task });
   // The job log gets one record per launch (job-log.jsonl): the command with
