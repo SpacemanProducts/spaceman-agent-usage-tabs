@@ -286,7 +286,7 @@ keeps the developer in flow:
   Since 1.58.0: auto-land is the default landing path (`constanceAutoLand`, on unless settings turn it
   off): a clean copy lands through `runLanding` in `bin/constance-autolandrun.mjs` — rebase, only the
   affected .test.mjs files its diff can reach, then the merge — instead of the whole-suite self-merge.
-  Instances A, B and C share Devin's 10 sessions: `bin/constance-instances.mjs` gives each its own
+  Instances A, B and C share Devin's copy limit (20 by default): `bin/constance-instances.mjs` gives each its own
   state dir, branches and worktrees over one shared job counter, `copySlotsEverywhere()` counts every
   instance's live and held copies against one limit, and the count-and-launch decision takes the shared
   pool lock (`bin/constance-pool.mjs`) only when a sibling state dir exists. `decideStep` also gates a
