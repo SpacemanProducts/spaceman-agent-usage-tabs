@@ -526,7 +526,7 @@ function withMemory(fn) {
     return { out };
   });
   if (r.none) fail("No goal is running, so there is no handoff to change.");
-  try { renderHandoffNow(); } catch {}
+  try { renderHandoffNow(); } catch (e) { try { store.log({ kind: "note", text: `handoff render failed: ${e.message}` }); } catch {} }
   return r.out;
 }
 function handoffCmd() {
@@ -627,7 +627,7 @@ function startGoal() {
 // Keep the goal that just ended in history.jsonl (once per goal), with its tokens kept first.
 function recordHistory(fresh = true) {
   let records = [];
-  try { records = keepTokens(fresh); } catch {}
+  try { records = keepTokens(fresh); } catch (e) { try { store.log({ kind: "note", text: `token counts failed: ${e.message}` }); } catch {} }
   const s = store.read();
   if (!s.goal || ["running", "paused"].includes(s.goal.status)) return null;
   if (readHistory().some((r) => r.id === s.goal.id)) return null;
@@ -836,8 +836,8 @@ function stopAll() {
     releaseForGoal({ instance: instId(), dir: g.dir, shared, pid: process.pid });
   }
   store.log({ kind: "stopped", text: "Stop pressed: Constance and every job halted." });
-  try { renderHandoffNow(); } catch {}   // the project keeps a true handoff for the next goal
-  try { recordHistory(false); } catch {}   // halted workers' counts were kept above
+  try { renderHandoffNow(); } catch (e) { try { store.log({ kind: "note", text: `handoff render failed: ${e.message}` }); } catch {} }   // the project keeps a true handoff for the next goal
+  try { recordHistory(false); } catch (e) { try { store.log({ kind: "note", text: `history record failed: ${e.message}` }); } catch {} }   // halted workers' counts were kept above
   out("Stopped.");
 }
 
