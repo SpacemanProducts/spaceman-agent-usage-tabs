@@ -149,8 +149,10 @@ export const LEAD_RULES = Object.freeze({
 // gets --print-timeout (default 1800s; agy's 0s "wait forever" is never emitted — a brain step
 // must not hang) and --effort only when the caller passes a known level (an `effort` option,
 // a `constanceBrainEffort` option, or settings.constanceBrainEffort; anything unset or not in
-// EFFORTS omits the flag — never guess a level).
-export function brainCommand({ brain, model, role, prompt, session, resume, effort, constanceBrainEffort, timeoutSec, settings } = {}) {
+// EFFORTS omits the flag — never guess a level). `jsonSchema` is an antigravity-only option
+// (the same shape buildArgs takes): it adds --json-schema with the value stringified unless
+// it already is a string; every other brain ignores it.
+export function brainCommand({ brain, model, role, prompt, session, resume, effort, constanceBrainEffort, timeoutSec, jsonSchema, settings } = {}) {
   const id = typeof brain === "string" ? brain : brain?.id;
   const text = `${role}\n\n${prompt}`;
   if (id === "antigravity") {
@@ -163,7 +165,9 @@ export function brainCommand({ brain, model, role, prompt, session, resume, effo
       args: ["--dangerously-skip-permissions", "--output-format", "json",
         "--print-timeout", `${timeout}s`,
         ...(e && EFFORTS.includes(e) ? ["--effort", e] : []),
-        ...(model ? ["--model", model] : []), "-p", text],
+        ...(model ? ["--model", model] : []),
+        ...(jsonSchema != null && jsonSchema !== "" ? ["--json-schema", typeof jsonSchema === "string" ? jsonSchema : JSON.stringify(jsonSchema)] : []),
+        "-p", text],
     };
   }
   if (id === "grok") {
