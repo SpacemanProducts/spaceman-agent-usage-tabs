@@ -10,7 +10,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
 
-const GIT_ENV = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+const GIT_ENV = { GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid" };
 let root = "";
 for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
   if (!path.isAbsolute(base)) continue;
@@ -18,7 +18,16 @@ for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-goalclaim-"));
 try {
-  const env = { ...process.env, ...GIT_ENV, XDG_STATE_HOME: path.join(root, "xdg-state") };
+  const home = path.join(root, "home"), xdgConfig = path.join(root, "xdg-config"), xdgState = path.join(root, "xdg-state");
+  for (const d of [home, xdgConfig, xdgState]) fs.mkdirSync(d, { recursive: true });
+  const env = {
+    ...process.env, ...GIT_ENV,
+    HOME: home,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    XDG_CONFIG_HOME: xdgConfig,
+    XDG_STATE_HOME: xdgState,
+  };
   const shared = path.join(root, "constance-shared");
 
   function gitRepo(name) {
