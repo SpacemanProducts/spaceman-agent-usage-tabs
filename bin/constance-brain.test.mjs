@@ -1,7 +1,18 @@
 // constance-brain: which CLI runs her planning brain, which agy model, the pool-filtered
 // limits pace() reads, both command shapes, both wall paths, and the milk label.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { BRAINS, pickBrain, AGY_RANK, topModel, poolOf, brainLimits, brainCommand, brainWall, milkLabel } from "./constance-brain.mjs";
+
+// brainCommand's agy branch reads live-models.json under the state dir; point HOME and
+// XDG_STATE_HOME at a scratch dir so the real home's cache is never touched (no file ->
+// --model passes through unchecked).
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "constance-brain-"));
+process.env.XDG_STATE_HOME = scratch;
+process.env.HOME = scratch;
+process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
 
 // BRAINS
 assert.deepEqual(BRAINS.claude, { id: "claude", name: "Claude Code", cli: "claude" });
@@ -117,10 +128,10 @@ assert.deepEqual(ccResume.args.slice(-3), ["--resume", "s9", "P"]);
 const agy = brainCommand({ brain: "antigravity", model: "claude-sonnet-5-5", role: "ROLE", prompt: "do it", session: "ignored", resume: true });
 assert.deepEqual(agy, {
   cmd: "agy",
-  args: ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--model", "claude-sonnet-5-5", "-p", "ROLE\n\ndo it"],
+  args: ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--effort", "high", "--model", "claude-sonnet-5-5", "-p", "ROLE\n\ndo it"],
 });
 const agyNoModel = brainCommand({ brain: BRAINS.antigravity, role: "R", prompt: "P" });
-assert.deepEqual(agyNoModel.args, ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "-p", "R\n\nP"]);
+assert.deepEqual(agyNoModel.args, ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--effort", "high", "-p", "R\n\nP"]);
 
 // brainWall claude: delegates to limitWall.
 const now = Date.parse("2030-06-01T12:00:00Z");
