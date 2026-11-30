@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 // tab id -> the name `omarchy default agent` accepts (from omarchy-default-agent's own case list).
 export const DEFAULT_NAMES = {
   claude: "claude", antigravity: "agy", grok: "grok", codex: "codex", copilot: "copilot", cursor: "cursor-agent",
-  opencode: "opencode", kimi: "kimi", kiro: "kiro-cli", devin: "devin", amp: "amp",
+  opencode: "opencode", kimi: "kimi", devin: "devin", amp: "amp",
   // catalog agents that `omarchy default agent` also supports
   qwen: "qwen", dsh: "dsh", mcode: "mcode",
 };
