@@ -16,10 +16,10 @@
 //     X-Content-Type-Options nosniff on every response.
 //
 // The status object the page renders (from deps.status()) is:
-//   { goal: { text, items: [{ n, text, state }], done, total } | null,
+//   { goal: { text, items: [{ n, text, state }], done, total, line } | null,
 //     jobs: { running, held, finished, other },
 //     paused: { owner: boolean, reason: string },
-//     pace: { windows: [{ title, used }] } }
+//     pace: the pace() result { mode, reason, windows: [{ title, used, ... }] } }
 // deps (all injectable for tests):
 //   addGoal({ text, dir }) -> goal, pause() -> void, resume() -> void,
 //   status() -> the object above, home (string), lastDir (string | () -> string).
@@ -27,7 +27,8 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 
 const LOOPBACK = "127.0.0.1";
@@ -107,7 +108,9 @@ function resolveGoalDir(dir, { home, lastDir }) {
   if (!path.isAbsolute(raw)) throw bad("the folder must be an absolute path");
   const abs = path.resolve(raw);
   const homeAbs = path.resolve(home);
-  if (abs !== homeAbs && !abs.startsWith(homeAbs + path.sep)) throw bad("the folder must be under the home folder");
+  // Strictly under home: the home folder itself is never a project folder
+  // (constance.mjs resolveDir refuses it too, with a plainer reason).
+  if (!abs.startsWith(homeAbs + path.sep)) throw bad("the folder must be under the home folder");
   let st;
   try { st = fs.statSync(abs); } catch { throw bad("the folder does not exist"); }
   if (!st.isDirectory()) throw bad("the folder is not a directory");
@@ -231,8 +234,9 @@ export function createHandler(ctx) {
         return sendJson(res, 200, { ok: true, goal: goal ?? { text, dir } });
       }
 
-      if (req.method === "POST" && pathname === "/api/pause") { await deps.pause(); return sendJson(res, 200, { ok: true }); }
-      if (req.method === "POST" && pathname === "/api/resume") { await deps.resume(); return sendJson(res, 200, { ok: true }); }
+      // pause/resume take no fields but still get the same 16 KB body cap as /api/goal.
+      if (req.method === "POST" && pathname === "/api/pause") { await readBody(req); await deps.pause(); return sendJson(res, 200, { ok: true }); }
+      if (req.method === "POST" && pathname === "/api/resume") { await readBody(req); await deps.resume(); return sendJson(res, 200, { ok: true }); }
 
       return sendJson(res, 404, { error: "not found" });
     } catch (e) {
@@ -281,10 +285,26 @@ export function startPhone({ stateDir, settings, port = 8765, host = LOOPBACK, d
   };
 }
 
-// CLI: `node bin/constance-phone.mjs serve|token`. Wiring into the driver/panel
-// comes later; serve wires the real goal queue and a small status reader.
+// CLI: `node bin/constance-phone.mjs serve|token`. serve wires the real thing:
+// goals add/pause/resume run the same `constance.mjs goals` commands the panel's
+// buttons run (queue append + log line + auto-start, owner pause via
+// holdQueue/releaseQueue), and status reads the same pace() reading `C pace`
+// uses plus the checklist line and job counts.
+const SELF = path.join(path.dirname(fileURLToPath(import.meta.url)), "constance.mjs");
+// Same PATH the constance commands give their children (~/.local/bin first), so a
+// `goals` run that starts the driver finds every CLI it needs.
+const CHILD_ENV = { ...process.env, PATH: `${process.env.HOME}/.local/bin:${process.env.PATH || ""}` };
+
+// One `constance.mjs goals <sub> ...` run, exactly what `C goals` and the panel
+// buttons do. Throws with the command's own message on failure.
+function goalsRun(sub, args = []) {
+  const r = spawnSync(process.execPath, [SELF, "goals", sub, ...args], { env: CHILD_ENV, encoding: "utf8", timeout: 60e3 });
+  if (r.error) throw new Error(`could not run goals ${sub}: ${r.error.message}`);
+  if (r.status !== 0) throw new Error(String(r.stderr || r.stdout || `goals ${sub} failed`).trim());
+}
+
 async function main() {
-  const { stateDir } = await import("./constance-jobs.mjs");
+  const { stateDir, openStore } = await import("./constance-jobs.mjs");
   const dir = stateDir();
   const cmd = process.argv[2] || "serve";
   if (cmd === "token") {
@@ -296,31 +316,42 @@ async function main() {
     process.exitCode = 2;
     return;
   }
+  // The canonical settings.json sits next to the constance state dir
+  // (<state>/omarchy/agent-usage-tabs/settings.json — the file readSettings()
+  // and the panel's switches use), not inside it.
   let settings = {};
-  try { settings = JSON.parse(fs.readFileSync(path.join(dir, "settings.json"), "utf8")) || {}; } catch {}
-  const { readGoalQueue, addGoal, holdQueue, releaseQueue } = await import("./constance-goalqueue.mjs");
-  const { openStore } = await import("./constance-jobs.mjs");
+  try { settings = JSON.parse(fs.readFileSync(path.join(path.dirname(dir), "settings.json"), "utf8")) || {}; } catch {}
+  const { readGoalQueue } = await import("./constance-goalqueue.mjs");
   const { checklist } = await import("./constance-checklist.mjs");
+  // paceNow/freshData/asAccepted from constance-ctx: the same reading `C pace`
+  // prints (freshData refreshes data.json when it's over 5 minutes old, exactly
+  // like the pace command) and the same merged->accepted view the driver's
+  // checklist checks use.
+  const { paceNow, freshData, asAccepted } = await import("./constance-ctx.mjs");
   const deps = {
     home: os.homedir(),
     lastDir: () => { const g = readGoalQueue(dir).goals; return g.length ? g[g.length - 1].dir : null; },
-    addGoal: ({ text, dir: folder }) => addGoal(dir, { text, dir: folder }),
-    pause: () => { holdQueue(dir); },
-    resume: () => { releaseQueue(dir); },
+    addGoal: ({ text, dir: folder }) => { goalsRun("add", ["--goal", text, "--dir", folder]); return { text, dir: folder }; },
+    pause: () => { goalsRun("pause"); },
+    resume: () => { goalsRun("resume"); },
     status: () => {
-      const store = openStore(dir);
+      const s = openStore(dir).read();
       const q = readGoalQueue(dir);
-      const list = store.goal ? checklist(store.goal, store.jobs) : { items: [], done: 0, total: 0 };
+      const goal = s.goal && typeof s.goal === "object" && !Array.isArray(s.goal) ? s.goal : null;
+      // jobs.json is hand-editable: skip entries that aren't objects, like ctx's cleanState.
+      const rawJobs = (Array.isArray(s.jobs) ? s.jobs : []).filter((j) => j && typeof j === "object");
+      const jobs = asAccepted(rawJobs);
+      const list = goal ? checklist(goal, jobs) : { items: [], done: 0, total: 0, line: "" };
       const counts = { running: 0, held: 0, finished: 0, other: 0 };
-      for (const j of store.jobs) {
+      for (const j of rawJobs) {
         if (j.status === "running" || j.status === "held" || j.status === "finished") counts[j.status]++;
         else counts.other++;
       }
       return {
-        goal: store.goal ? { text: store.goal.text, items: list.items, done: list.done, total: list.total } : null,
+        goal: goal ? { text: goal.text, items: list.items, done: list.done, total: list.total, line: list.line } : null,
         jobs: counts,
         paused: { owner: q.ownerPaused, reason: q.paused },
-        pace: { windows: [] },
+        pace: paceNow(freshData()),
       };
     },
   };
