@@ -10,7 +10,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
 import { EFFORTS, checkModel } from "./agy-headless.mjs";
-import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
+import { roomForCopy, readMachine, memoryAllows, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { handoffPrompt, doneFile, conflicts, stateDir } from "./constance-jobs.mjs";
 import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor, claimRepo, repoHolder } from "./constance-instances.mjs";
 import { POOL_FILE } from "./constance-pool.mjs";
@@ -350,6 +350,9 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
       worker = `${verdict.name} ${copy}`;
       // Older held copies go first: a new one never jumps the line.
       room = s.jobs.some((j) => j.agent === agent && j.status === "held") ? { ok: false, reason: "earlier copies are still held" } : copyRoom(s, agent, machine);
+    } else if (!files.length && !practice) {
+      // A read-only job (no files, no copy) still waits for memory room.
+      room = memoryAllows(machine);
     }
     const id = mintJobId(s);
     const j = { id, goal: g.id, agent, account, repo: dir, dir, files, task, status: practice ? "finished" : room.ok ? "waiting" : "held", createdAt: Date.now(), doneInTmp: true };
@@ -640,7 +643,7 @@ export function releaseHeld() {
     const pick = store.update((s) => {
       const j = s.jobs.filter((x) => x.agent === agent && x.status === "held").sort((a, b) => a.id - b.id)[0];
       if (!j) return null;
-      const room = v?.available ? copyRoom(s, agent, machine) : { ok: false, reason: v ? v.reason : "not available" };
+      const room = v?.available ? (j.copy ? copyRoom(s, agent, machine) : memoryAllows(machine)) : { ok: false, reason: v ? v.reason : "not available" };
       if (!room.ok) { j.heldReason = room.reason; return null; }
       j.status = "waiting"; j.startedAt = Date.now(); delete j.heldReason;
       return { ...j };
