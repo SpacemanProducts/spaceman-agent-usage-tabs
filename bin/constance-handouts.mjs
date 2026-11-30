@@ -679,10 +679,27 @@ export function routeFor(agent, files = [], kind = "routine") {
   try {
     const d = readData(), brain = brainNow(), leadAgent = agentOf(d, brain.id);
     const leadPlan = leadAgent && leadAgent.plan && typeof leadAgent.plan === "object" && !Array.isArray(leadAgent.plan) ? leadAgent.plan : null;
+    const catalog = loadCatalog();
+    // The collector names a limit by its title ("Claude/GPT Weekly"); the
+    // catalog's models point at pool ids ("claude-gpt"). Map each title to the
+    // lead's catalog pool (exact id, else the pool whose match regex fits the
+    // title), else keep the title. Several windows of one pool stay separate
+    // rows: routeJob rolls them up and needs every one under the line.
+    const catPools = Array.isArray(catalog?.agents?.[brain.id]?.pools) ? catalog.agents[brain.id].pools : [];
+    const poolOf = (title) => {
+      const t = title.toLowerCase();
+      for (const cp of catPools) if (typeof cp?.id === "string" && cp.id.toLowerCase() === t) return cp.id;
+      for (const cp of catPools) {
+        if (typeof cp?.id !== "string" || typeof cp?.match !== "string") continue;
+        try { if (new RegExp(cp.match, "i").test(title)) return cp.id; } catch { /* bad regex: skip it */ }
+      }
+      return title;
+    };
     const pools = (Array.isArray(leadAgent?.limits) ? leadAgent.limits : []).flatMap((l) => {
       const p = Number(l?.percent);
       if (!Number.isFinite(p)) return [];
-      const e = { agent: brain.id, pool: typeof l.title === "string" && l.title.trim() ? l.title.trim() : "unknown", used: p > 1 ? p / 100 : p, resetsAt: l.resetsAt ?? null };
+      const title = typeof l.title === "string" && l.title.trim() ? l.title.trim() : "unknown";
+      const e = { agent: brain.id, pool: title === "unknown" ? title : poolOf(title), title, used: p > 1 ? p / 100 : p, resetsAt: l.resetsAt ?? null };
       if (typeof l.window === "string" && l.window.trim()) e.window = l.window.trim();
       return [e];
     });
@@ -690,7 +707,7 @@ export function routeFor(agent, files = [], kind = "routine") {
     const pick = routeJob({ kind, files }, {
       lead: { agent: brain.id, model: brainTop(d, brain)?.name || null, plan: leadPlan },
       pools,
-      catalog: loadCatalog(),
+      catalog,
       freeAgents: [{ agent, free: true, slotsFree: 1 }],
       live,
     }, Date.now());
