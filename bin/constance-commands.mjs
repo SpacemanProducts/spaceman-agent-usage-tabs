@@ -32,6 +32,7 @@ import { buildSummary } from "./constance-summary.mjs";
 import { reportFor } from "./constance-prodreport.mjs";
 import { addInstance } from "./constance-addinstance.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
+import { findStuck, clearStuck, stuckReason } from "./constance-unreserve.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
 import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings, STATE, writeAtomic } from "./constance-ctx.mjs";
 
@@ -256,7 +257,30 @@ function routeCmd() {
   out(routeModel(step, { milk: readMilk(readSettings()) }));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|stop|recover";
+// `unreserve`: lists jobs whose file reservations are stuck
+// (constance-unreserve.mjs) — a dead pid, or held with nothing to start it.
+// Changes nothing; `unreserve --yes` stops exactly the listed ones, which
+// frees their files. finished/conflict jobs are never listed: they hold
+// files until review on purpose.
+function unreserveCmd() {
+  const s = store.read();
+  const goalRunning = s.goal?.status === "running";
+  const stuck = findStuck(s.jobs, { goalRunning });
+  const rows = stuck.map((j) => ({ id: j.id, agent: j.agent, status: j.status, reason: stuckReason(j, { goalRunning }), files: j.files || [] }));
+  if (process.argv.includes("--yes")) {
+    const cleared = clearStuck(stuck);
+    if (!cleared.length) { out(rows.length ? "Nothing changed: the stuck jobs moved on since the list." : "No stuck jobs."); return; }
+    for (const c of cleared) out(`Job ${c.id} (${c.agent || "?"}): was ${c.was} — ${c.reason}${c.files.length ? ` — files freed: ${c.files.join(", ")}` : ""}`);
+    store.log({ kind: "note", text: `unreserve: cleared ${cleared.length} stuck job${cleared.length === 1 ? "" : "s"} (${cleared.map((c) => c.id).join(", ")}).` });
+    return;
+  }
+  if (!rows.length) { out("No stuck jobs: nothing is holding files it can't finish or start."); return; }
+  if (process.argv.includes("--json")) { out(rows); return; }
+  out(rows.map((r) => `${r.id}. ${r.agent || "?"} — ${r.status} — ${r.reason}${r.files.length ? ` — files: ${r.files.join(", ")}` : ""}`).join("\n"));
+  out("Run `unreserve --yes` to stop them and free their files.");
+}
+
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|unreserve|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -308,6 +332,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "spec") specCmd();
   else if (cmd === "recover") h("recover")();
   else if (cmd === "levels") levelsCmd();
+  else if (cmd === "unreserve") unreserveCmd();
   else fail(USAGE);
 }
 
