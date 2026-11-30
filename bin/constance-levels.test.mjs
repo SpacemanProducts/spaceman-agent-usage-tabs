@@ -124,14 +124,25 @@ assert.equal(mixed.level, "extended");
 assert.match(mixed.why, /host level expired at/, "why notes the blocked host level");
 
 // describe(): which promises each level can no longer keep.
-assert.deepEqual(describe({ level: "strict" }), { exposes: [], brokenPromises: [] });
-assert.deepEqual(describe({}), { exposes: [], brokenPromises: [] }, "no level means strict");
+const dStrict = describe({ level: "strict" });
+assert.deepEqual(dStrict.brokenPromises, []);
+assert.ok(
+  dStrict.exposes.some((s) => /network: on/.test(s) && /read-only git/.test(s)),
+  "strict says the network is on but push is blocked by read-only git data"
+);
+const dDefault = describe({});
+assert.deepEqual(dDefault.brokenPromises, [], "no level means strict");
+assert.deepEqual(dDefault.exposes, dStrict.exposes, "no level means strict");
 const dExt = describe({ level: "extended", extraRead: ["/opt/x"] });
 assert.deepEqual(dExt.brokenPromises, [], "extended without network keeps every promise");
-assert.ok(dExt.exposes.some((s) => /read-only access to \/opt\/x/.test(s)));
+assert.deepEqual(
+  dExt.exposes.filter((s) => /read-only access/.test(s)),
+  ["read-only access to /opt/x"],
+  "each extraRead path is listed one by one"
+);
 const dNet = describe({ level: "extended", network: true });
-assert.deepEqual(dNet.brokenPromises, ["no push", "no spend"]);
-assert.ok(dNet.exposes.some((s) => /network access/.test(s)));
+assert.deepEqual(dNet.brokenPromises, [], "network is already on in Strict — nothing new is broken");
+assert.ok(dNet.exposes.some((s) => /network is already on in Strict/.test(s)));
 const dHost = describe({ level: "host" });
 assert.deepEqual(dHost.brokenPromises, ["no push", "no spend", "no home writes"]);
 assert.equal(dHost.exposes.length, 1);
