@@ -61,8 +61,15 @@ export function commitForJob(j) {
     if (!files.length || j.commit && j.controllerCommit) return;
     const dir = runDir(j);
     const before = new Set(j.guardBefore?.dirty || []);
-    const paths = dirtyPaths(dir).filter((p) => !before.has(p) && coversPath(files, p) && !isProtectedPath(p));
-    if (!paths.length) return;
+    const covered = dirtyPaths(dir).filter((p) => coversPath(files, p) && !isProtectedPath(p));
+    const paths = covered.filter((p) => !before.has(p));
+    if (!paths.length) {
+      // Every covered path was already dirty before the run, so the job's
+      // edits to it can't be committed apart from the owner's own: say so
+      // instead of returning silently.
+      if (covered.length) store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id}'s edits to pre-dirty paths (${covered.join(", ")}) were left uncommitted in ${dir} for review.` });
+      return;
+    }
     const first = String(j.summary || j.task || "").split("\n")[0].trim().slice(0, 72) || "work";
     const msg = `${j.worker || j.agent} (job ${j.id}): ${first}\n\nCommitted by Constance for ${j.agent}; files: ${paths.join(", ")}`;
     let r = null;
@@ -457,7 +464,14 @@ export function reviewMerged(j, verdict, note) {
     out(`Job ${j.id} accepted; its self-merge of ${j.branch || "the branch"} is confirmed.${dep("autoNext")(j)}`);
     return;
   }
-  const target = j.mergeCommit || j.commit;
+  // j.commit is the controller commit on the job's branch, not the merge:
+  // reverting it would undo only part of the job's work. With no recorded
+  // merge commit there is nothing safe to revert.
+  const target = j.mergeCommit;
+  if (!target) {
+    out(`Job ${j.id} send-back refused: nothing recorded to revert (no mergeCommit); it stays merged and pending.`);
+    return;
+  }
   const rv = withMergeLock(() => revertMerge(j.dir, target), { waitMs: 90e3, pollMs: 200 });
   if (!rv.ok) {
     out(`Job ${j.id} send-back failed: reverting ${String(target).slice(0, 9)} didn't apply (${(rv.output || "").trim().slice(-300)}). It stays merged and pending; nothing was forced.`);
@@ -474,7 +488,7 @@ export function reviewMerged(j, verdict, note) {
 // The diff a self-merged job brought into the repo: its merge commit against
 // the branch it landed on (the first parent), for the batch review prompt.
 export function mergedDiff(j) {
-  const c = j.mergeCommit || j.commit;
+  const c = j.status === "merged" ? j.mergeCommit : (j.mergeCommit || j.commit);
   if (!c || !/^[0-9a-f]{7,40}$/i.test(String(c))) return "";
   const d = safeGit(j.dir, ["diff", `${c}^`, c]);
   return d.status === 0 ? d.stdout : "";
@@ -483,7 +497,7 @@ export function mergedDiff(j) {
 // The files a self-merged job actually changed: the same commit pair
 // mergedDiff() diffs, name-only. Feeds riskOf() for the first-review split.
 export function mergedFiles(j) {
-  const c = j.mergeCommit || j.commit;
+  const c = j.status === "merged" ? j.mergeCommit : (j.mergeCommit || j.commit);
   if (!c || !/^[0-9a-f]{7,40}$/i.test(String(c))) return [];
   const d = safeGit(j.dir, ["diff", "--name-only", `${c}^`, c]);
   return d.status === 0 ? d.stdout.split("\n").filter(Boolean) : [];
@@ -604,7 +618,7 @@ export function batchReviewCmd() {
   const extras = [];
   const summary = applyVerdicts(verdicts, {
     jobs: batch,
-    revert: (job) => withMergeLock(() => revertMerge(job.dir, job.mergeCommit || job.commit)),
+    revert: (job) => withMergeLock(() => job.mergeCommit ? revertMerge(job.dir, job.mergeCommit) : { ok: false, output: "nothing recorded to revert" }),
     markReviewed: (job, verdict) => {
       const j = store.read().jobs.find((k) => k.id === job.id) || job;
       const ok = verdict === "ok";
