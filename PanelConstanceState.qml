@@ -186,7 +186,7 @@ Item {
     for (var i = 0; i < js.length; i++) if (js[i].agent === id && js[i].status === "running") return js[i]
     return null
   }
-  // One row per running or held copy of a multi-copy agent (Devin 1..10), so each worker
+  // One row per running or held copy of a multi-copy agent (Devin 1..20), so each worker
   // is tracked separately instead of collapsing into a single agent row.
   function constanceCopyRows(a) {
     var rows = [], js = constance.jobs || []
