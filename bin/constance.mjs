@@ -119,7 +119,7 @@ function sweep() {
       // it only counts once the agent is gone AND the file has sat unparseable
       // for DONE_FILE_STALE_MS, so a healthy run is never finished on a torn read.
       let awaitingDone = false;
-      try { done = JSON.parse(fs.readFileSync(f, "utf8")); j.finishedAt = fs.statSync(f).mtimeMs; source = "done-file"; }
+      try { done = JSON.parse(fs.readFileSync(f, "utf8")); j.finishedAt = Date.now(); source = "done-file"; }
       catch {
         if (fs.existsSync(f)) {
           let age = Infinity;
