@@ -1,9 +1,8 @@
 // Constance's session slots: only running/waiting jobs hold an agent session
 // (held jobs have files reserved but no session yet; finished, in-review,
 // settling and self-merging jobs are done running), files stay locked until
-// the job lands or is rejected, freeSlots is max minus live sessions,
-// shouldPlan fires while slots and items remain even with jobs in flight, and
-// itemsInProgress counts open jobs per checklist item.
+// the job lands or is rejected, freeSlots is max minus live sessions, and
+// shouldPlan fires while slots and items remain even with jobs in flight.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,7 +10,7 @@ import path from "node:path";
 
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "constance-slots-home-"));
 
-const { holdsSession, runningSessions, freeSlots, lockedFiles, itemsInProgress, shouldPlan, READY_MAX } =
+const { holdsSession, runningSessions, freeSlots, lockedFiles, shouldPlan, READY_MAX } =
   await import("./constance-slots.mjs");
 
 const job = (id, status, over = {}) => ({ id, agent: "devin", status, files: [`f${id}.mjs`], items: [1], ...over });
@@ -64,21 +63,6 @@ assert.equal(lockedFiles([]).size, 0);
 assert.equal(lockedFiles([job(1, "finished", { settling: Date.now() - 120000 })]).size, 1,
   "an expired settling marker is ignored but the finished status still locks");
 
-// --- itemsInProgress ------------------------------------------------------
-const itemJobs = [
-  job(1, "running", { items: [1] }),
-  job(2, "waiting", { items: [1, 3] }),
-  job(3, "finished", { items: [2] }),
-  job(4, "held", { items: [3] }),
-  job(5, "accepted", { items: [2] }),
-  job(6, "merged", { items: [4] }),
-  job(7, "running", { items: [] }),
-  job(8, "running", { items: "2, 5" }),
-];
-assert.deepEqual(itemsInProgress(itemJobs), { 1: 2, 2: 2, 3: 2, 5: 1 },
-  "open jobs count per tagged item; landed and untagged jobs don't");
-assert.deepEqual(itemsInProgress([]), {});
-
 // --- shouldPlan -----------------------------------------------------------
 assert.equal(shouldPlan({ freeSlots: 1, readyTasks: 0, openItems: 1, planning: false }), true);
 assert.equal(shouldPlan({ freeSlots: 1, readyTasks: 0, openItems: [{ n: 1 }], planning: false }), true,
@@ -101,7 +85,7 @@ const busyBoard = [job(1, "running"), job(2, "running"), job(3, "finished")];
 assert.equal(shouldPlan({
   freeSlots: freeSlots(busyBoard, 10, "devin"),
   readyTasks: 3,
-  openItems: itemsInProgress(busyBoard),
+  openItems: { 1: 3 },
   planning: false,
 }), true, "plans while jobs are in flight");
 
