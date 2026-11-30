@@ -33,7 +33,7 @@ import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
 import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
-import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, devinPickNow } from "./constance-ctx.mjs";
+import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, devinPickNow, planObjOf } from "./constance-ctx.mjs";
 import { routeJob } from "./constance-planroute.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
 import { mayLaunchReal } from "./constance-firstrun.mjs";
@@ -678,8 +678,9 @@ export function routeFor(agent, files = [], kind = "routine") {
   if (!ROUTE_KINDS.includes(kind)) kind = "routine";
   try {
     const d = readData(), brain = brainNow(), leadAgent = agentOf(d, brain.id);
-    const leadPlan = leadAgent && leadAgent.plan && typeof leadAgent.plan === "object" && !Array.isArray(leadAgent.plan) ? leadAgent.plan : null;
     const catalog = loadCatalog();
+    // The collector writes plan as a string label: build the object from planDetect + catalog.
+    const leadPlan = planObjOf(leadAgent, catalog);
     // The collector names a limit by its title ("Claude/GPT Weekly"); the
     // catalog's models point at pool ids ("claude-gpt"). Map each title to the
     // lead's catalog pool (exact id, else the pool whose match regex fits the

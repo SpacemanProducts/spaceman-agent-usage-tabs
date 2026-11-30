@@ -216,7 +216,7 @@ export const judged = (d) => {
     for (const a of list) if (a.id === brainId) {
       const why = brainWorkerReason(agentOf(d, brainId));
       if (why) { a.available = false; a.reason = why; }
-      else if (a.available) a.reason = `Lead Chef agent: its ${planName(agentOf(d, brainId).plan)} plan has room for workers too (a reserve is kept for the lead)`;
+      else if (a.available) a.reason = `Lead Chef agent: its ${planName(planObjOf(agentOf(d, brainId)))} plan has room for workers too (a reserve is kept for the lead)`;
     }
   return list;
 };
@@ -305,8 +305,19 @@ export function sparePlan(dir, d = freshData()) {
 
 // Why the brain's agent can't also be a worker right now, or null when it can (large plan, reserve kept).
 const planName = (p) => String(p?.name || p?.label || p?.id || "large");
+// The plan as an object: the collector writes agent.plan as a string label, so build it from
+// planDetect + the catalog (as brainNow does). No object plan and no planDetect -> null (never guessed).
+export function planObjOf(agent, catalog) {
+  if (!agent) return null;
+  if (agent.plan && typeof agent.plan === "object" && !Array.isArray(agent.plan)) return agent.plan;
+  const planId = agent.planDetect?.plan;
+  if (!planId) return null;
+  let cat = catalog; try { if (!cat) cat = loadCatalog(); } catch { cat = null; }
+  const entry = (cat?.agents?.[agent.id]?.plans || []).find((p) => p && (p.id === planId || p.name === planId));
+  return { id: planId, name: entry?.name || planId, priceUsdMonth: Number.isFinite(entry?.priceUsdMonth) ? entry.priceUsdMonth : 0 };
+}
 export function brainWorkerReason(entry) {
-  const plan = entry && typeof entry.plan === "object" && entry.plan && !Array.isArray(entry.plan) ? entry.plan : null;
+  const plan = planObjOf(entry);
   if (!plan) return "it is her brain right now (plan unknown)";
   if (!planIsLarge(plan)) return "it is her brain right now (its plan is not large enough to share)";
   for (const l of Array.isArray(entry.limits) ? entry.limits : []) {
