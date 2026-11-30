@@ -731,7 +731,9 @@ Column {
       }
     }
     Item {
+      id: sbTotals
       visible: !!scoreboardBlock.range && !!scoreboardBlock.range.totals && (scoreboardBlock.range.rows || []).length > 0
+      readonly property string tipText: scoreboardBlock.range && scoreboardBlock.range.totals ? scoreboardBlock.rowTip(scoreboardBlock.range.totals) : ""
       width: parent.width
       height: sbTotalsText.implicitHeight
       Text {
@@ -746,6 +748,13 @@ Column {
         font.pixelSize: Style.font.caption
         font.bold: true
       }
+      MouseArea {
+        id: sbTotalsArea
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+      }
+      PanelToolTip { visible: sbTotalsArea.containsMouse && sbTotals.tipText !== ""; text: sbTotals.tipText; fontFamily: root.fontFamily }
     }
   }
 
