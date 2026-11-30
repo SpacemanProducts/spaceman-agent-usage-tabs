@@ -352,8 +352,8 @@ function kiloPaidFail(j) {
 // file is the worker's own claim, so the log is still the truth — a denied
 // approval can exit 0 with a non-ok JSON status, and a run that wrote a done
 // file after a failed result still fails. stdout and stderr share the job
-// log's fd, so only stdout is passed (same as the brain run): a denial still
-// fails via the JSON status. The exit code is the job's recorded one when
+// log's fd, so it is passed merged:true (text outside the last JSON object
+// still feeds the denial/wall checks). The exit code is the job's recorded one when
 // there is one; the sweep keeps only the pid, so when none is recorded 0 is
 // passed — judgeResult reads a missing code as a non-zero exit. A failed
 // verdict marks the job failed with the judge's reason even when a done file
@@ -364,7 +364,7 @@ function agyJudgeFail(j) {
   let text = "";
   try { text = fs.readFileSync(j.log, "utf8"); } catch { text = tailFile(j.log, 65536); }
   const code = Number.isFinite(j.exitCode) ? j.exitCode : Number.isFinite(j.code) ? j.code : 0;
-  const judged = judgeResult({ code, stdout: text });
+  const judged = judgeResult({ code, stdout: text, merged: true });
   const t = judged.tokens;
   const n = t && (Number.isFinite(t.total) ? t.total : Number.isFinite(t.input) && Number.isFinite(t.output) ? t.input + t.output : null);
   if (n !== null) store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.tokens = { ...(x.tokens || {}), n, at: Date.now() }; });
