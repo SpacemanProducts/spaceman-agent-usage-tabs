@@ -10,7 +10,22 @@ import { createHash } from "node:crypto";
 import { INSTANCES, stateDir, sharedDir, nextJobId, branchFor, worktreeFor, repoKey, claimRepo, releaseRepo } from "./constance-instances.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "constance-instances-"));
-const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+// Scratch home for git children so nothing reads the real home folder.
+const HOME_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "constance-instances-home-"));
+const XDG_CONFIG_HOME_DIR = path.join(HOME_DIR, "xdg-config");
+fs.mkdirSync(XDG_CONFIG_HOME_DIR, { recursive: true });
+process.on("exit", () => fs.rmSync(HOME_DIR, { recursive: true, force: true }));
+const GIT_ENV = {
+  ...process.env,
+  HOME: HOME_DIR,
+  XDG_CONFIG_HOME: XDG_CONFIG_HOME_DIR,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
 
 function gitRepo() {
   const dir = tmp();
