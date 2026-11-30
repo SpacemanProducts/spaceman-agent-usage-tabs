@@ -370,7 +370,7 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
     j.prompt = brief ? `Repo brief:\n${brief}\n\n${body}` : body;
     // Plan-aware routing advice (routeFor, on every handoff path): why the job went where it
     // did. Advice, never a decision — it rides on the job for the panel.
-    if (routing) { if (routing.route) j.route = routing.route; j.routeWhy = routing.why; }
+    if (routing) { if (routing.route) j.route = routing.route; j.routeWhy = routing.why; if (routing.kind) j.routeKind = routing.kind; }
     s.jobs.push(j);
     return j;
   });
@@ -673,7 +673,9 @@ function liveModelLists() {
 // path — delegate, the ready queue, auto-retries: recorded on the job so the
 // panel can show why it went where it did. It is advice only — it never
 // changes who gets the job — and a routing error must never block a handoff.
-export function routeFor(agent, files = []) {
+export const ROUTE_KINDS = ["routine", "hard"];
+export function routeFor(agent, files = [], kind = "routine") {
+  if (!ROUTE_KINDS.includes(kind)) kind = "routine";
   try {
     const d = readData(), brain = brainNow(), leadAgent = agentOf(d, brain.id);
     const leadPlan = leadAgent && leadAgent.plan && typeof leadAgent.plan === "object" && !Array.isArray(leadAgent.plan) ? leadAgent.plan : null;
@@ -685,7 +687,7 @@ export function routeFor(agent, files = []) {
       return [e];
     });
     const { live, note } = liveModelLists();
-    const pick = routeJob({ kind: "routine", files }, {
+    const pick = routeJob({ kind, files }, {
       lead: { agent: brain.id, model: brainTop(d, brain)?.name || null, plan: leadPlan },
       pools,
       catalog: loadCatalog(),
@@ -694,16 +696,18 @@ export function routeFor(agent, files = []) {
     }, Date.now());
     const suggested = typeof pick?.agent === "string" && pick.agent ? pick.agent : null;
     const why = `Went to ${agent}: ${pick?.why || ""}` + (suggested && suggested !== agent ? `; the lead picked ${agent} by hand` : "") + (note ? `; ${note}` : "");
-    return { route: { agent: suggested, model: pick?.model ?? null, pool: pick?.pool ?? null, why: pick?.why || "" }, why };
+    return { route: { agent: suggested, model: pick?.model ?? null, pool: pick?.pool ?? null, why: pick?.why || "" }, why, kind };
   } catch (e) {
-    return { route: null, why: `unknown: ${e.message}` };
+    return { route: null, why: `unknown: ${e.message}`, kind };
   }
 }
 
 export function delegate() {
   const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
   const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
-  const routing = routeFor(agent, files);
+  const kind = arg("--kind") || "routine";
+  if (!ROUTE_KINDS.includes(kind)) fail(`--kind must be one of: ${ROUTE_KINDS.join(", ")} (got "${kind}").`);
+  const routing = routeFor(agent, files, kind);
   // The model that launches: an explicit --model, else the routed one when the
   // route names this same agent. Only Antigravity launches with a picked model
   // today (jobLaunchOpts); a model its live list doesn't show is dropped here
