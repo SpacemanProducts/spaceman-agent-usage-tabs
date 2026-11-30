@@ -37,6 +37,7 @@ import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings,
 import { routeJob } from "./constance-planroute.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
 import { mayLaunchReal } from "./constance-firstrun.mjs";
+import { readCliHelp, flagNotesFor } from "./constance-clihelp.mjs";
 
 export { isProtectedPath, cleanupRejected };
 
@@ -323,7 +324,13 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
   const account = verdict.accountId ? { id: verdict.accountId, label: verdict.account } : null;
   // Per-project rules are read fresh for every handoff; guardrails go to every
   // delegated agent (they are all fast/free models).
-  const extra = rulesBlock(readProjectRules(dir)) + "\n" + guardrailBlock(files);
+  let extra = rulesBlock(readProjectRules(dir)) + "\n" + guardrailBlock(files);
+  // Item 4: the project's CLI help dump is the installed truth for flags; the
+  // worker gets its own CLI's sections. Any failure only skips the block.
+  try {
+    const notes = flagNotesFor(agent, readCliHelp(dir));
+    if (notes) extra += `\n\nYour CLI's flags (from .constance/cli-help.txt, the installed truth):\n${notes}`;
+  } catch {}
   const limit = limitOf(agent);
   const machine = readMachine();
   const copyJob = limit > 1 && files.length > 0 && !practice;
