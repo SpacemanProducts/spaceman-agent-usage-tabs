@@ -3,17 +3,18 @@
 // keeps the keyring closed, so an agent whose login lives there can't sign in.
 // This module reads that one secret on the HOST (never inside the sandbox) and
 // either returns it in an environment variable or writes it to a 0600 file in
-// the job's temp folder for the sandbox to bind in. Wiring into the sandbox
-// comes later; this file only prepares the login.
+// the job's temp folder for the sandbox to bind in. This file only prepares
+// the login.
 //
 // Off by default. settings.json `constanceKeyringLogin` is an object like
 // {copilot:true, cursor:false, antigravity:false}; only agents set to true are
 // handled. Missing settings, or an agent absent from the object, means off.
 //
-// The AGENTS table is filled with PLACEHOLDERS (verified:false): a parallel
-// research job finds the real `secret-tool lookup` attributes and delivery for
-// each agent. An entry with `deliver: null` means the login cannot be taken
-// this way; prepareLogin returns a clear reason for it and never fakes a value.
+// The AGENTS table comes from research job 1374, which read the agents'
+// docs/binary/collector sources — not a live keyring check — so every entry
+// keeps verified:false and a note saying what is still unverified. An entry
+// with `deliver: null` means the login cannot be taken this way;
+// prepareLogin returns a clear reason for it and never fakes a value.
 //
 // The secret is never logged, printed, stored in jobs.json, or thrown. Errors
 // carry only the agent id and the lookup attribute names. cleanup() overwrites
@@ -28,26 +29,28 @@ import { execFileSync } from "node:child_process";
 //            null (cannot take a login this way — clear reason, never a fake)
 //   envName / fileName: the env var / file name for that delivery
 //   note: what is still unverified, or why delivery is impossible
-//   verified: false until the research job confirms the real entries
+//   verified: false — research job 1374 read docs/binary/collector, not a live
+//   keyring, so no entry is confirmed against a real secret-tool lookup yet
 export const AGENTS = {
   copilot: {
-    lookup: [["service", "copilot"], ["attribute", "pending-research"]],
+    lookup: [["service", "copilot-cli"]],
     deliver: "env",
-    envName: "COPILOT_KEYRING_LOGIN",
-    note: "placeholder: real secret-tool attributes and env var pending the research job",
+    envName: "COPILOT_GITHUB_TOKEN",
+    note: "research 1374 (docs/binary/collector, not a live check): service 'copilot-cli', handed over as COPILOT_GITHUB_TOKEN",
     verified: false,
   },
   cursor: {
-    lookup: [["service", "cursor"], ["attribute", "pending-research"]],
-    deliver: "file",
-    fileName: "cursor-keyring-login",
-    note: "placeholder: real secret-tool attributes and file name pending the research job",
+    lookup: [["service", "cursor-credentials"], ["account", "cursor-user"]],
+    deliver: "env",
+    envName: "CURSOR_AUTH_TOKEN",
+    note: "research 1374 (docs/binary/collector, not a live check): service 'cursor-credentials' + account 'cursor-user'; domain prefix unverified",
     verified: false,
   },
   antigravity: {
-    lookup: [["service", "antigravity"], ["attribute", "pending-research"]],
-    deliver: null,
-    note: "placeholder: cannot take an Antigravity login this way pending the research job",
+    lookup: [["service", "gemini"], ["username", "antigravity"]],
+    deliver: "file",
+    fileName: "antigravity-oauth-token",
+    note: "research 1374 (docs/binary/collector, not a live check): the CLI reads ~/.gemini/antigravity-cli/antigravity-oauth-token",
     verified: false,
   },
 };
