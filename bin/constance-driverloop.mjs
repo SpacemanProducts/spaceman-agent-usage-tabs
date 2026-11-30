@@ -48,7 +48,7 @@ import { tick as progressTick } from "./constance-progress.mjs";
 import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
 import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
-import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots } from "./constance-ctx.mjs";
+import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots, sweepOrphanJobTmps } from "./constance-ctx.mjs";
 
 // The pieces of the driver loop that stayed in constance.mjs: sweep,
 // releaseHeld, fillSlots and renderHandoffNow (the per-tick work and the
@@ -680,6 +680,7 @@ export function agyRunTokens(tokens) {
 // shares with the commands that stayed in constance.mjs come from hooks.
 export async function drive() {
   const { sweep, releaseHeld, fillSlots, renderHandoffNow } = hooks;
+  try { sweepOrphanJobTmps(store); } catch {}
   let pausedLogged = false, failures = 0;
   for (;;) {
     const g = store.read().goal;
