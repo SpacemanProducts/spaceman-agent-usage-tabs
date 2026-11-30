@@ -19,6 +19,7 @@ const RISKY = [
   ["limits/pacing", /constance-pace|constance-wall|limits|pause/i],
   ["credentials", /token|oauth|keyring|credentials|auth/i],
   ["merging", /selfmerge|autoland|mergelock|merge|revert/i],
+  ["launch/jobs", /constance-levels|constance-jobs|constance-handouts|constance-agents|constance-worktree|constance-brain|constance-firstrun|constance-instances|constance-pool|settings-set/i],
 ];
 
 const filesOf = (job, changedFiles) => {
