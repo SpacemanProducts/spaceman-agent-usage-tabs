@@ -37,29 +37,40 @@ export function openStore(dir = stateDir()) {
   // there is no readable pid and the lock is over 10 s old. A lock dir with
   // anything in it besides `pid`, or a non-directory at the lock path, is not
   // ours to break and is left alone.
+  // Returns what made it stale ({ holder }: the dead pid, or 0 for an old
+  // pid-less lock), or null when the lock must be left alone.
   const staleLock = () => {
     let holder = 0;
     try { holder = parseInt(fs.readFileSync(path.join(lock, "pid"), "utf8"), 10) || 0; } catch {}
-    if (holder > 0) return !pidAlive(holder);
+    if (holder > 0) return pidAlive(holder) ? null : { holder };
     try {
       const st = fs.statSync(lock);
-      if (!st.isDirectory() || Date.now() - st.mtimeMs <= 10000) return false;
-      return fs.readdirSync(lock).every((n) => n === "pid");
-    } catch { return false; }
+      if (!st.isDirectory() || Date.now() - st.mtimeMs <= 10000) return null;
+      return fs.readdirSync(lock).every((n) => n === "pid") ? { holder: 0 } : null;
+    } catch { return null; }
   };
   // Break a verified-stale lock atomically: rename it aside (freeing the lock
   // path in one step, so a waiter can grab it) then remove the aside copy. If
   // the rename fails someone else already broke it; never unlink `lock` itself.
-  const breakLock = () => {
+  // Between the check and the rename another waiter may have broken it and
+  // taken a fresh lock: the aside copy is re-checked, and a lock that is not
+  // the one judged stale goes straight back (or, if that fails, is left as is).
+  const breakLock = (seen) => {
     const aside = `${lock}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     try { fs.renameSync(lock, aside); } catch { return; }
+    let now = 0;
+    try { now = parseInt(fs.readFileSync(path.join(aside, "pid"), "utf8"), 10) || 0; } catch {}
+    let fresh = false;
+    try { fresh = Date.now() - fs.statSync(aside).mtimeMs <= 10000; } catch {}
+    if (now !== seen.holder || (seen.holder === 0 && fresh)) { try { fs.renameSync(aside, lock); } catch {} return; }
     try { fs.rmSync(aside, { recursive: true, force: true }); } catch {}
   };
   // Run fn(state) under the lock and save what it returns state as.
   const update = (fn) => {
     for (let i = 0; ; i++) {
       try { fs.mkdirSync(lock); break; } catch {
-        if (staleLock()) { breakLock(); continue; }
+        const seen = staleLock();
+        if (seen) { breakLock(seen); continue; }
         if (i > 200) throw new Error("job file is locked");
         sleepSync(25);
       }
