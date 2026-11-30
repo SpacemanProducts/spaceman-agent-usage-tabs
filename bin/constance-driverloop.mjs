@@ -634,7 +634,10 @@ function jsonReport(text) {
 // brains return null — their exit code alone is the verdict.
 export function judgeBrainRun(agentId, code, report) {
   if (agentId !== "antigravity") return null;
-  return judgeResult({ code, stdout: report });
+  // The report file mixes stdout and stderr on one fd (the spawn's stdio),
+  // so it goes to judgeResult merged: stderr denial notices outside the
+  // last JSON object are still scanned.
+  return judgeResult({ code, stdout: report, merged: true });
 }
 
 // The token count one agy brain run reported (judgeResult's {input, output,
@@ -810,8 +813,9 @@ export async function drive() {
     let report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
     // An antigravity brain run with --output-format json leaves one JSON result
     // object in the report file: judgeResult reads its status, text and wall.
-    // stdout and stderr share the report fd (the spawn's stdio below), so there
-    // is no separate stderr to pass — a denial still fails via the JSON status.
+    // stdout and stderr share the report fd (the spawn's stdio below), so
+    // judgeBrainRun passes it merged:true — denial notices outside the JSON
+    // object still feed the denial and wall checks.
     let judged = judgeBrainRun(b.id, code, report);
     if (judged && jsonReport(report)) {
       // The goal's final report is read back from this file: keep the text,
