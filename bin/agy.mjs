@@ -10,6 +10,9 @@ import { resolveLogin } from "./agy-login.mjs";
 import { parseQuota, quotaGroups } from "./agy-quota.mjs";
 
 const URL_BASE = "https://daily-cloudcode-pa.googleapis.com";
+// Google picks which quota pools to answer with from this name. A versioned CLI name gets the Gemini pool;
+// plain "antigravity" gets Claude/GPT alone, with no error (publicly reported, November 2026).
+const USER_AGENT = "antigravity/cli/1.5.20 (aidev_client)";
 const root = process.env.AGY_DIR || path.join(os.homedir(), ".gemini", "antigravity-cli");
 const out = (o) => { process.stdout.write(JSON.stringify({ limits: [], plan: "", status: "", ...o }) + "\n"); process.exit(0); };
 const clamp01 = (n) => Math.max(0, Math.min(1, n));
@@ -51,7 +54,7 @@ const access = resolved.login.access;
 const post = async (endpoint, body) => {
   const res = await fetch(`${URL_BASE}/v1internal:${endpoint}`, {
     method: "POST", body: JSON.stringify(body || {}), signal: AbortSignal.timeout(10000),
-    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json", "User-Agent": "antigravity" },
+    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json", "User-Agent": USER_AGENT },
   });
   if (res.status === 401 || res.status === 403) { const e = new Error("auth"); e.auth = true; throw e; }
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

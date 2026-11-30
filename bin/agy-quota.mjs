@@ -27,8 +27,9 @@ export function quotaGroups(q) {
 // What real accounts report (checked 2026-11-28):
 //  - Free: the Claude/GPT pool reports BOTH its 5-hour and weekly buckets, each at remainingFraction 1 with no resetTime
 //    (the reset time only appears after first use). Both show as 0%-used bars with a resetNote.
-//  - Ultra: a real paid account (2026-11-22) showed the Claude/GPT weekly pool and no Gemini limit. If Google also sends
-//    Gemini and 5-hour buckets (tested only with made-up data so far), each becomes its own bar.
+//  - Ultra: a real paid account (2026-11-22) showed the Claude/GPT weekly pool and no Gemini limit. That request named
+//    itself plain "antigravity", which Google answers without the Gemini pool (see agy.mjs). Gemini and 5-hour buckets
+//    are so far tested only with made-up data; each becomes its own bar.
 //  - A bucket Google reports without a usable figure (disabled, or no remainingFraction and no resetTime) is skipped:
 //    no data, no bar.
 export function parseQuota(q) {

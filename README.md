@@ -143,7 +143,7 @@ so in one line. These need a login first:
 | Agent | What it shows |
 |---|---|
 | Copilot | The plan name (a Free account is told apart by GitHub's `access_type_sku`, not `copilot_plan`, which says "individual" for it too). Meters for what the plan limits: **Chat and agent requests** (shared plan quota) and **Editor autocomplete** (not used by the CLI), plus premium requests when the plan includes them. A plan with nothing limited shows its reset date. |
-| Antigravity | One bar per pool and window that Google reports (Gemini and Claude/GPT), a 5-hour **Session** bar beside the weekly one whenever Google sends one. A Free plan reports only the Claude/GPT weekly bucket. **Verified on a real Ultra account:** the Claude/GPT weekly pool and "no Gemini limit on Ultra" read correctly. A 5-hour bucket on Pro or Ultra hasn't been seen yet; it shows if Google reports one. |
+| Antigravity | One bar per pool and window that Google reports (Gemini and Claude/GPT), a 5-hour **Session** bar beside the weekly one whenever Google sends one. A Free plan reports only the Claude/GPT weekly bucket. The Claude/GPT weekly pool was verified on a real Ultra account. Google sends the Gemini pool only to a request that names a current Antigravity CLI version, which the plugin does. |
 | OpenCode | A note that free models have an unpublished daily limit. |
 | Kimi | Whichever windows your login reports; nothing without a login. |
 | Kiro | A credits meter (used of the monthly total) with its reset date. |
