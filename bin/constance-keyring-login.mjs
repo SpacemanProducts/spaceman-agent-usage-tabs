@@ -1,0 +1,157 @@
+// constance-keyring-login.mjs — hand ONE agent's login to its sandbox without
+// the desktop keyring or its D-Bus session. The sandbox (constance-sandbox.mjs)
+// keeps the keyring closed, so an agent whose login lives there can't sign in.
+// This module reads that one secret on the HOST (never inside the sandbox) and
+// either returns it in an environment variable or writes it to a 0600 file in
+// the job's temp folder for the sandbox to bind in. Wiring into the sandbox
+// comes later; this file only prepares the login.
+//
+// Off by default. settings.json `constanceKeyringLogin` is an object like
+// {copilot:true, cursor:false, antigravity:false}; only agents set to true are
+// handled. Missing settings, or an agent absent from the object, means off.
+//
+// The AGENTS table is filled with PLACEHOLDERS (verified:false): a parallel
+// research job finds the real `secret-tool lookup` attributes and delivery for
+// each agent. An entry with `deliver: null` means the login cannot be taken
+// this way; prepareLogin returns a clear reason for it and never fakes a value.
+//
+// The secret is never logged, printed, stored in jobs.json, or thrown. Errors
+// carry only the agent id and the lookup attribute names. cleanup() overwrites
+// then unlinks any file it created and is safe to call twice.
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+// Per agent: how to read its login from the keyring and how to hand it over.
+//   lookup: [attribute pairs] for `secret-tool lookup <key> <value> ...`
+//   deliver: 'env' (return in env[envName]) | 'file' (write jobTmp/fileName) |
+//            null (cannot take a login this way — clear reason, never a fake)
+//   envName / fileName: the env var / file name for that delivery
+//   note: what is still unverified, or why delivery is impossible
+//   verified: false until the research job confirms the real entries
+export const AGENTS = {
+  copilot: {
+    lookup: [["service", "copilot"], ["attribute", "pending-research"]],
+    deliver: "env",
+    envName: "COPILOT_KEYRING_LOGIN",
+    note: "placeholder: real secret-tool attributes and env var pending the research job",
+    verified: false,
+  },
+  cursor: {
+    lookup: [["service", "cursor"], ["attribute", "pending-research"]],
+    deliver: "file",
+    fileName: "cursor-keyring-login",
+    note: "placeholder: real secret-tool attributes and file name pending the research job",
+    verified: false,
+  },
+  antigravity: {
+    lookup: [["service", "antigravity"], ["attribute", "pending-research"]],
+    deliver: null,
+    note: "placeholder: cannot take an Antigravity login this way pending the research job",
+    verified: false,
+  },
+};
+
+const NOOP = () => {};
+const has = (obj, key) => Object.hasOwn(obj, key);
+
+// The attribute names only — safe to put in an error message (never the value).
+const attrNames = (lookup) => lookup.map(([k]) => String(k)).join(", ");
+
+// Default host lookup: run `secret-tool lookup <k> <v> ...` and return stdout.
+// Injected through deps.run so tests use a fake and never touch the real keyring.
+const defaultRun = (attrs) =>
+  execFileSync("secret-tool", ["lookup", ...attrs], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+
+// secret-tool prints the secret followed by a newline; drop one trailing newline.
+const cleanSecret = (out) => String(out ?? "").replace(/\r?\n$/, "");
+
+// Replace every occurrence of `secret` in `text` with [redacted]. An empty or
+// missing secret leaves the text unchanged (there is nothing to hide).
+export function redact(text, secret) {
+  const s = String(text ?? "");
+  if (secret == null || secret === "") return s;
+  return s.split(String(secret)).join("[redacted]");
+}
+
+// jobTmp must be an existing directory owned by the current user; "" when it is
+// usable, else a short reason. Used only for file delivery.
+function jobTmpProblem(jobTmp) {
+  if (typeof jobTmp !== "string" || jobTmp === "") return "no job temp folder";
+  let st;
+  try { st = fs.statSync(jobTmp); } catch { return "job temp folder does not exist"; }
+  if (!st.isDirectory()) return "job temp folder is not a directory";
+  const uid = typeof process.getuid === "function" ? process.getuid() : st.uid;
+  if (st.uid !== uid) return "job temp folder is not owned by the current user";
+  return "";
+}
+
+// Prepare one agent's keyring login for the sandbox.
+//   prepareLogin({ agent, settings, jobTmp, deps }) ->
+//     { ok, env, files, cleanup, reason }
+// deps.run(attrs) overrides the host lookup (default: real secret-tool).
+export function prepareLogin({ agent, settings, jobTmp, deps = {} } = {}) {
+  const fail = (reason) => ({ ok: false, env: {}, files: [], cleanup: NOOP, reason });
+
+  if (typeof agent !== "string" || !has(AGENTS, agent))
+    return fail(`unknown keyring-login agent: ${JSON.stringify(agent)}`);
+
+  const entry = AGENTS[agent];
+  const login = settings && typeof settings === "object" ? settings.constanceKeyringLogin : null;
+  if (!login || typeof login !== "object" || login[agent] !== true)
+    return fail(`keyring login is off for ${agent} (set constanceKeyringLogin.${agent} to true in settings.json)`);
+
+  if (entry.deliver === null)
+    return fail(`cannot take a ${agent} login this way: ${entry.note || "no delivery method"}`);
+
+  const run = typeof deps.run === "function" ? deps.run : defaultRun;
+  const attrs = entry.lookup.flatMap(([k, v]) => [String(k), String(v)]);
+
+  let value;
+  try {
+    value = cleanSecret(run(attrs));
+  } catch {
+    // Never surface the raw error or the secret: only the agent and attr names.
+    return fail(`keyring lookup failed for ${agent} (attributes: ${attrNames(entry.lookup)})`);
+  }
+  if (value === "") return fail(`keyring lookup returned no secret for ${agent} (attributes: ${attrNames(entry.lookup)})`);
+
+  if (entry.deliver === "env") {
+    if (!entry.envName) return fail(`no env var name configured for ${agent}`);
+    return { ok: true, env: { [entry.envName]: value }, files: [], cleanup: NOOP, reason: "" };
+  }
+
+  // deliver === "file"
+  if (!entry.fileName) return fail(`no file name configured for ${agent}`);
+  const bad = jobTmpProblem(jobTmp);
+  if (bad) return fail(`${bad}: cannot write ${agent} login file`);
+
+  const filePath = path.join(jobTmp, entry.fileName);
+  let fd;
+  try {
+    // 'wx' fails if the file already exists — never clobber a prior login.
+    fd = fs.openSync(filePath, "wx", 0o600);
+    fs.writeSync(fd, value);
+  } catch {
+    if (fd != null) { try { fs.closeSync(fd); } catch {} }
+    return fail(`could not write ${agent} login file (attributes: ${attrNames(entry.lookup)})`);
+  }
+  fs.closeSync(fd);
+
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    // Overwrite the bytes, then unlink. Best effort; safe to call twice.
+    try {
+      const wfd = fs.openSync(filePath, "r+");
+      try { fs.writeSync(wfd, Buffer.alloc(value.length || 1)); } finally { fs.closeSync(wfd); }
+    } catch {}
+    try { fs.unlinkSync(filePath); } catch {}
+  };
+
+  return { ok: true, env: {}, files: [filePath], cleanup, reason: "" };
+}
