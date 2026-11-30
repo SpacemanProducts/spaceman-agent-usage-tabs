@@ -8,6 +8,7 @@
 //        |   settings-set.mjs constanceBrainModel <id|empty>   |   settings-set.mjs constanceBrainConfirmed <true|false>
 //        |   settings-set.mjs constancePlanPick <agent> <planId|empty>
 //        |   settings-set.mjs constanceKeyringAgent <agent> <true|false>
+//        |   settings-set.mjs constanceKeyringLogin <agent> <true|false>
 //        |   settings-set.mjs constanceBrainUnsandboxed <json-array-of-agent-ids>
 //        |   settings-set.mjs constanceClaudeWorker <true|false>
 //        |   settings-set.mjs constanceSelfMerge|constanceAutoLand <true|false>
@@ -126,6 +127,25 @@ export function applyKeyringAgent(current, agent, on) {
   const out = { ...base };
   if (next.length) out.constanceKeyringAgents = next;
   else delete out.constanceKeyringAgents;
+  return out;
+}
+
+// Toggle one agent's per-agent keyring login (constanceKeyringLogin, an object
+// like {copilot: true}): the host reads only that agent's secret into a private
+// job file, so the sandbox never sees the keyring. Off removes the key; an empty
+// object deletes the setting.
+export function applyKeyringLogin(current, agent, on) {
+  const id = String(agent ?? "").trim().toLowerCase();
+  if (!KEYRING_AGENTS.includes(id)) throw new Error(`agent must be one of ${KEYRING_AGENTS.join(", ")}: ${agent}`);
+  if (on !== "true" && on !== "false") throw new Error(`value must be true or false: ${on}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const old = base.constanceKeyringLogin;
+  const obj = old && typeof old === "object" && !Array.isArray(old) ? { ...old } : {};
+  if (on === "true") obj[id] = true;
+  else delete obj[id];
+  const out = { ...base };
+  if (Object.keys(obj).length) out.constanceKeyringLogin = obj;
+  else delete out.constanceKeyringLogin;
   return out;
 }
 
@@ -306,6 +326,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "constanceBrainConfirmed" ? applyBrainConfirmed(current, process.argv[3])
       : process.argv[2] === "constancePlanPick" ? applyPlanPick(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceKeyringAgent" ? applyKeyringAgent(current, process.argv[3], process.argv[4])
+      : process.argv[2] === "constanceKeyringLogin" ? applyKeyringLogin(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceBrainUnsandboxed" ? applyBrainUnsandboxed(current, process.argv[3])
       : process.argv[2] === "constanceLaneCost" ? applyLaneCost(current, process.argv[3])
       : process.argv[2] === "constanceMaxLanes" ? applyMaxLanes(current, process.argv[3])
