@@ -7,11 +7,19 @@
 // free, the ready queue is under READY_MAX (15), an item is open and no
 // planning step already runs.
 //
+// Job 1400 / job 1373: while jobs are in flight AND the ready queue still has
+// tasks, nextStep() no longer plans — the queued tasks already fill the free
+// slots. The exception is an open checklist item no job is tagged to at all
+// (jobs empty): that one still gets a plan step. With an empty ready queue it
+// plans exactly as before.
+//
 // Driven here with fake state on a mktemp XDG_STATE_HOME: 8 running Devin
-// copies (2 of 10 slots free), 5 ready tasks and one open checklist item
-// must choose "plan"; the ready queue at 15, or all 10 copies running, must
-// not. decideStep() is pure over its { goal, jobs } argument — no agent or
-// claude is launched.
+// copies (free slots left of the 20-copy cap), 5 ready tasks and one open
+// checklist item whose
+// jobs are all in flight must WAIT; the same with an item that has no job at
+// all must plan; an empty ready queue plans as before. The ready queue at 15,
+// or all copies running, still waits. decideStep() is pure over its
+// { goal, jobs } argument — no agent or claude is launched.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -39,32 +47,51 @@ const dl = await import("./constance-driverloop.mjs");
 const { store } = await import("./constance-ctx.mjs");
 const { addTask } = await import("./constance-queue.mjs");
 
-// One open checklist item ("1. wire it up"), no jobs ticked. Copy jobs hold a
-// Devin copy slot while running; Devin's published copy cap is 10.
-const proj = path.join(root, "proj"); fs.mkdirSync(proj);
-const goal = { id: "gP", status: "running", dir: proj, text: "Ship the feature.\n1. wire it up" };
-const copyJob = (n, g = goal, d = proj) => ({ id: 100 + n, goal: g.id, agent: "devin", dir: d, copy: n, status: "running", files: [`w${n}.txt`] });
-const copies = (n, g = goal, d = proj) => Array.from({ length: n }, (_, i) => copyJob(i + 1, g, d));
+// Copy jobs hold a Devin copy slot while running; Devin's copy cap is 20
+// (CAPS in constance-ramp.mjs). `items` is the job's --item tag (untagged = none).
+const copyJob = (n, g, d, items) => ({ id: 100 + n, goal: g.id, agent: "devin", dir: d, copy: n, status: "running", files: [`w${n}.txt`], ...(items ? { items } : {}) });
+const copies = (n, g, d, items) => Array.from({ length: n }, (_, i) => copyJob(i + 1, g, d, items));
 const queue = (g, d, n, tag) => {
   for (let i = 0; i < n; i++) addTask(d, { task: `ready ${tag} ${i + 1}`, files: [`q${tag}${i + 1}.txt`], goal: g.id }, store.dir);
 };
 
 try {
-  // 8 running Devin copies leave 2 free slots; 5 ready tasks are under
-  // READY_MAX; one open item: the gate opens and the step is a plan.
-  queue(goal, proj, 5, "a");
-  assert.equal(dl.decideStep({ goal, jobs: copies(8) }).action, "plan",
-    "8 running copies + 5 ready tasks + 1 open item plans while jobs run");
+  // One open checklist item ("1. wire it up"), no jobs ticked.
+  const proj = path.join(root, "proj"); fs.mkdirSync(proj);
+  const goal = { id: "gP", status: "running", dir: proj, text: "Ship the feature.\n1. wire it up" };
 
-  // One task short of the cap still plans (14 < READY_MAX).
+  // 8 running Devin copies leave free slots; 5 ready tasks are under
+  // READY_MAX. The item's only jobs are the running copies, so the queued
+  // tasks already fill the free slots: wait, don't pile on a plan step.
+  queue(goal, proj, 5, "a");
+  assert.equal(dl.decideStep({ goal, jobs: copies(8, goal, proj) }).action, "wait",
+    "8 running copies + 5 ready tasks + every item has a job waits");
+
+  // One task short of the cap still waits (14 < READY_MAX but the queue feeds).
   queue(goal, proj, 9, "b");
-  assert.equal(dl.decideStep({ goal, jobs: copies(8) }).action, "plan",
-    "14 ready tasks is still under READY_MAX: plan");
+  assert.equal(dl.decideStep({ goal, jobs: copies(8, goal, proj) }).action, "wait",
+    "14 ready tasks under READY_MAX still waits while every item has a job");
 
   // The ready queue at READY_MAX (15) fills the room: wait, even with free slots.
   queue(goal, proj, 1, "c");
-  assert.equal(dl.decideStep({ goal, jobs: copies(8) }).action, "wait",
+  assert.equal(dl.decideStep({ goal, jobs: copies(8, goal, proj) }).action, "wait",
     "15 ready tasks hits READY_MAX: wait");
+
+  // An open item no job is tagged to still plans while tasks are queued: its
+  // copies all cover item 1, item 2 has no job at all. 5 ready tasks, 8
+  // running copies with free slots left.
+  const projR = path.join(root, "projR"); fs.mkdirSync(projR);
+  const goalR = { id: "gR", status: "running", dir: projR, text: "Ship it.\n1. wire it up\n2. write the docs" };
+  queue(goalR, projR, 5, "e");
+  assert.equal(dl.decideStep({ goal: goalR, jobs: copies(8, goalR, projR, "1") }).action, "plan",
+    "5 ready tasks but item 2 has no job: plan");
+
+  // With an empty ready queue the gate is as before: free slots + an open item
+  // plan while jobs run.
+  const projS = path.join(root, "projS"); fs.mkdirSync(projS);
+  const goalS = { id: "gS", status: "running", dir: projS, text: "Ship it.\n1. wire it up" };
+  assert.equal(dl.decideStep({ goal: goalS, jobs: copies(8, goalS, projS) }).action, "plan",
+    "8 running copies + empty ready queue + 1 open item plans while jobs run");
 
   // All twenty Devin copies running: no free session slot, so wait even with a
   // short queue. A second project keeps this scenario's queue at 5.
