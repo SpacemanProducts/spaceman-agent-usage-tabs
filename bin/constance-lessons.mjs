@@ -202,5 +202,6 @@ export function guardrailBlock(files = []) {
     `- You may only create or change these files: ${list}.`,
     "- Never run mv or rm outside this project folder, never rm -rf, never git reset --hard, never force-push, and never delete branches.",
     "- If you hit something surprising, or the change is growing much bigger than the task, stop and say so in your report instead of pushing on.",
+    "- Tests and scratch work make temp folders with mktemp -d under /tmp (or os.tmpdir()), never inside the project or worktree, and remove them when done.",
   ].join("\n");
 }
