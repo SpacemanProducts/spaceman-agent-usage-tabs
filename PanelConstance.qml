@@ -148,9 +148,6 @@ Column {
       id: constanceTitle
       width: parent.width
       height: constanceInstanceSwitcher.implicitHeight
-      readonly property real arrowW: arrowMeasure.implicitWidth + Style.space(12)
-      readonly property real labelX: arrowW + Style.space(6)
-      readonly property real labelY: Style.space(3)
       InstanceSwitcher {
         id: constanceInstanceSwitcher
         width: parent.width
@@ -164,48 +161,12 @@ Column {
         foreground: root.foreground
         dim: root.dim
         fontFamily: root.fontFamily
+        meterColor: function(p) { return root.meterColor(p) }
         onMoved: function(i) {
           root.constanceSwitchMoved(i)
           // step()'s write to index removed the binding above; restore it.
           index = Qt.binding(function() { return root.constanceSwitchIndex() })
         }
-      }
-      Text { id: arrowMeasure; visible: false; textFormat: Text.PlainText; text: "‹"; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
-      Text { id: titleMeasure; visible: false; textFormat: Text.PlainText; text: constanceInstanceSwitcher.label(); font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
-      Item {
-        x: constanceTitle.labelX - 1
-        y: constanceTitle.labelY - 1
-        width: titleMeasure.implicitWidth + 2
-        height: titleMeasure.implicitHeight + 2
-        Rectangle {
-          anchors.fill: parent
-          radius: Style.cornerRadius
-          color: "transparent"
-          clip: true
-          Repeater {
-            model: 6
-            Rectangle {
-              x: 0
-              y: index * parent.height / 6
-              width: parent.width
-              height: parent.height / 6
-              color: root.meterColor(index / 5)
-            }
-          }
-        }
-      }
-      Text {
-        x: constanceTitle.labelX
-        y: constanceTitle.labelY
-        width: titleMeasure.implicitWidth
-        height: titleMeasure.implicitHeight
-        textFormat: Text.PlainText
-        text: constanceInstanceSwitcher.label()
-        color: "#ffffff"
-        style: Text.Outline
-        styleColor: Qt.rgba(0, 0, 0, 0.65)
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
       }
     }
     InstanceOverview {
@@ -217,314 +178,117 @@ Column {
     }
   }
 
-  // Brain + Milk Opus (her tuning) and the goal box. While a goal is on, tuning
-  // comes first; when she is idle the goal box moves up front so an idle panel opens
-  // ready for the next goal. One Item places the two (no copies, ids unchanged).
-  Item {
+  // Goal box, run controls and tuning. Goal and run controls sit near the top;
+  // tuning and reports sit lower down.
+  Column {
     id: constanceSetup
     width: parent.width
+    spacing: Style.space(14)
     readonly property real gap: Style.space(14)
     readonly property bool goalFirst: !root.constanceActive
     readonly property real goalH: constanceGoalBox.visible ? constanceGoalBox.height : 0
-    height: constanceTune.height + (goalH > 0 ? goalH + gap : 0)
-    Column {
-      id: constanceTune
-      width: parent.width
-      spacing: Style.space(14)
-      y: constanceSetup.goalFirst && constanceSetup.goalH > 0 ? constanceSetup.goalH + constanceSetup.gap : 0
-    // Host level: a red banner while any worker runs outside the sandbox
-    // (bin/constance-levels.mjs); a failed read of the levels is one calm dim line.
-    PanelHostBanner {
-      width: parent.width
-      root: panelRoot
-      levels: panelRoot.constance && Array.isArray(panelRoot.constance.hostLevels) ? panelRoot.constance.hostLevels : []
-    }
-    Text {
-      readonly property string err: panelRoot.constance && panelRoot.constance.hostLevelsError ? String(panelRoot.constance.hostLevelsError) : ""
-      visible: err !== ""
-      width: parent.width
-      textFormat: Text.PlainText
-      elide: Text.ElideRight
-      maximumLineCount: 1
-      text: "Host levels unreadable: " + err
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
 
-    // Brain: which agent's model she thinks with. The pick saves constanceBrain;
-    // the caption under the chips says why the wanted brain isn't running, or what
-    // it runs on. Sandbox and guardrails stay either way.
+    // The current (or last) goal: what she is on, her pace, and run controls (Keep going, Stop).
     Column {
+      id: constanceRunControls
+      visible: !!root.constance.goal && (!root.constanceFinished || root.constanceLastOpen)
       width: parent.width
-      spacing: Style.space(4)
-      Flow {
-        width: parent.width
-        spacing: Style.space(6)
-        Text {
-          textFormat: Text.PlainText
-          text: "Brain"
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          font.bold: true
-          height: Style.font.bodySmall * 1.3
-          verticalAlignment: Text.AlignVCenter
-        }
-        MiniChip {
-          root: panelRoot
-          label: "Claude Code"
-          tip: "She thinks with Claude Code (the claude CLI login)"
-          on: root.constanceBrain === "claude"
-          onClicked: root.writeSetting(["constanceBrain", "claude"])
-        }
-        MiniChip {
-          root: panelRoot
-          label: "Antigravity"
-          tip: "She thinks with Antigravity (the agy CLI login)"
-          on: root.constanceBrain === "antigravity"
-          onClicked: root.writeSetting(["constanceBrain", "antigravity"])
-        }
-        MiniChip {
-          root: panelRoot
-          label: "Grok"
-          tip: "She thinks with Grok (the grok CLI login)"
-          on: root.constanceBrain === "grok"
-          onClicked: root.writeSetting(["constanceBrain", "grok"])
-        }
-        MiniChip {
-          root: panelRoot
-          label: "Codex"
-          tip: "She thinks with Codex (the codex CLI login)"
-          on: root.constanceBrain === "codex"
-          onClicked: root.writeSetting(["constanceBrain", "codex"])
-        }
-        MiniChip {
-          root: panelRoot
-          label: "Copilot"
-          tip: "She thinks with Copilot (the copilot CLI login)"
-          on: root.constanceBrain === "copilot"
-          onClicked: root.writeSetting(["constanceBrain", "copilot"])
-        }
-        MiniChip {
-          root: panelRoot
-          label: "Use it or lose it"
-          tip: "When a reset is close and an agent has room it won't use in time, she spends it on worthwhile work from the project's backlog (.constance/backlog.md), never just to burn it. Off: leftover room is left alone."
-          on: root.constanceSpareOn
-          onClicked: root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])
-        }
-      }
-      Text {
-        visible: root.constanceBrainCaption !== ""
-        width: parent.width
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        text: root.constanceBrainCaption
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      // Lead Chef: which of the brain's live models she runs on (Auto or a pick),
-      // and the one-time "Keep it" confirm for a brain she chose on her own.
-      PanelLeadChefPicker {
-        width: parent.width
-        height: implicitHeight
-        root: panelRoot
-      }
-    }
-
-    // Milk Opus: how much of the work she keeps for herself on the paid plan versus
-    // hands to the free agents. Moving it saves constanceMilk; sandbox and guardrails
-    // stay on at every setting.
-    Column {
-      width: parent.width
-      spacing: Style.space(4)
+      spacing: Style.space(6)
       Item {
         width: parent.width
-        height: Math.max(milkTitle.implicitHeight, milkValue.implicitHeight)
+        height: Math.max(goalLine.implicitHeight, Math.max(keepTile.visible ? keepTile.height : 0, stopTile.visible ? stopTile.height : 0))
         Text {
-          id: milkTitle
+          id: goalLine
           anchors.left: parent.left
+          anchors.right: actRow.left
+          anchors.rightMargin: Style.space(10)
           anchors.verticalCenter: parent.verticalCenter
           textFormat: Text.PlainText
-          text: root.constanceMilkLabel
+          wrapMode: Text.WordWrap
+          maximumLineCount: 3
+          elide: Text.ElideRight
+          text: root.constanceGoalLine()
           color: root.foreground
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
           font.bold: true
         }
-        Text {
-          id: milkValue
+        Row {
+          id: actRow
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          text: String(root.constanceMilk)
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-      }
-      // Who leads and on which exact model (status.brain); hidden when either is missing.
-      Text {
-        visible: root.constanceLeadCaption !== ""
-        width: parent.width
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        text: root.constanceLeadCaption
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      Item {
-        id: milkSlide
-        width: parent.width
-        height: Style.space(16)
-        readonly property real handleW: Style.space(14)
-        readonly property real pad: handleW / 2 + Style.space(2)
-        // The rail is inset by half a handle so the knob can reach both ends.
-        Rectangle {
-          id: milkRail
-          anchors.left: parent.left
-          anchors.right: parent.right
-          anchors.leftMargin: milkSlide.pad
-          anchors.rightMargin: milkSlide.pad
-          anchors.verticalCenter: parent.verticalCenter
-          height: Style.space(6)
-          radius: height / 2
-          color: root.track
-          // The rail is the usage ramp reversed: red at the left (max lead),
-          // green at the right (max delegation).
-          gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0.0; color: UsageColors.gradient(1 - 0.0, root.panelUsage) }
-            GradientStop { position: 0.2; color: UsageColors.gradient(1 - 0.2, root.panelUsage) }
-            GradientStop { position: 0.4; color: UsageColors.gradient(1 - 0.4, root.panelUsage) }
-            GradientStop { position: 0.6; color: UsageColors.gradient(1 - 0.6, root.panelUsage) }
-            GradientStop { position: 0.8; color: UsageColors.gradient(1 - 0.8, root.panelUsage) }
-            GradientStop { position: 1.0; color: UsageColors.gradient(1 - 1.0, root.panelUsage) }
+          spacing: Style.space(8)
+          Rectangle {
+            id: keepTile
+            visible: !!root.constance.goal && root.constance.goal.status === "paused" && !!root.constance.pace && root.constance.pace.mode === "stop" && !!root.constance.pace.title && !root.constance.pace.hard
+            width: keepLabel.implicitWidth + Style.space(24)
+            height: keepLabel.implicitHeight + Style.space(14)
+            radius: Style.cornerRadius
+            color: root.soft(root.green, keepArea.containsMouse ? 0.3 : 0.15)
+            border.width: 1
+            border.color: root.soft(root.green, 0.5)
+            Text {
+              id: keepLabel
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "Keep going"
+              color: root.green
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+            MouseArea { id: keepArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.keepConstanceGoing() }
+            PanelToolTip { visible: keepArea.containsMouse; text: "Resume her now even though a limit paused her; she keeps delegating and only stops at the last few percent before the reset, until that window resets"; fontFamily: root.fontFamily }
+          }
+          Rectangle {
+            id: stopTile
+            visible: root.constanceActive
+            width: stopLabel.implicitWidth + Style.space(24)
+            height: stopLabel.implicitHeight + Style.space(14)
+            radius: Style.cornerRadius
+            color: root.soft(root.red, stopArea.containsMouse ? 0.3 : 0.15)
+            border.width: 1
+            border.color: root.soft(root.red, 0.5)
+            Text {
+              id: stopLabel
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: constanceStopper.running ? "Stopping..." : "Stop"
+              color: root.red
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+            MouseArea { id: stopArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.stopConstance() }
+            PanelToolTip { visible: stopArea.containsMouse; text: "Halts Constance and every job she handed out, at once"; fontFamily: root.fontFamily }
           }
         }
-        Rectangle {
-          id: milkHandle
-          width: milkSlide.handleW
-          height: width
-          radius: width / 2
-          anchors.verticalCenter: milkRail.verticalCenter
-          x: milkRail.x + milkRail.width * (milkArea.pending >= 0 ? milkArea.pending : root.constanceMilk) / 100 - width / 2
-          color: root.foreground
-          border.width: 1
-          border.color: root.soft(root.foreground, 0.4)
-        }
-        MouseArea {
-          id: milkArea
-          anchors.fill: parent
-          hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          preventStealing: true
-          // Dragging only moves the knob; the setting is saved once, on release.
-          // The knob snaps to the five steps (0/25/50/75/100).
-          property int pending: -1
-          function setFromX(x) {
-            var f = Math.max(0, Math.min(1, (x - milkRail.x) / milkRail.width))
-            pending = Math.round(f * 4) * 25
-          }
-          onPressed: function(m) { setFromX(m.x) }
-          onPositionChanged: function(m) { if (pressed) setFromX(m.x) }
-          onReleased: {
-            if (pending >= 0 && pending !== root.constanceMilk) root.writeSetting(["constanceMilk", String(pending)])
-            pending = -1
-          }
-          onCanceled: pending = -1
-        }
-        PanelToolTip { visible: milkArea.containsMouse; text: root.constanceMilkLabel + " " + root.constanceMilk + " (" + root.constanceMilkBand + "): more delegation hands almost everything to the free agents, more quality has her read every diff herself. Sandbox and guardrails stay on either way."; fontFamily: root.fontFamily }
-      }
-      // The lead's share of this goal's tokens (board.rev.share): a thin underline
-      // under the track and one caption, both only when the share is a real 0..1 number.
-      Rectangle {
-        visible: isFinite(root.constanceRevShare)
-        width: parent.width * (isFinite(root.constanceRevShare) ? root.constanceRevShare : 0)
-        height: Style.space(2)
-        radius: height / 2
-        color: root.soft(root.foreground, 0.35)
       }
       Text {
-        visible: isFinite(root.constanceRevShare)
+        visible: text !== ""
         width: parent.width
         textFormat: Text.PlainText
         wrapMode: Text.WordWrap
-        text: "lead uses " + Math.round(root.constanceRevShare * 100) + "% of this goal's tokens"
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      // The step the knob sits on: name plus its one-line description. While
-      // dragging it follows milkArea.pending; otherwise the saved value.
-      Text {
-        width: parent.width
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        text: root.constanceMilkStepText
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      Item {
-        width: parent.width
-        height: milkLess.implicitHeight
-        Text {
-          id: milkLess
-          anchors.left: parent.left
-          textFormat: Text.PlainText
-          text: "more delegation"
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-        Text {
-          anchors.right: parent.right
-          textFormat: Text.PlainText
-          text: "more quality · " + root.constanceMilkBand
-          color: root.dim
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.caption
-        }
-      }
-      Text {
-        textFormat: Text.PlainText
-        text: "Sandbox and guardrails always on."
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-      // The week's pace and the drifted intensity (board.week): one calm line,
-      // hidden when there is no weekly reading.
-      Text {
-        visible: root.constanceWeek !== null
-        width: parent.width
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        text: root.constanceWeekText
+        text: root.constance.goal ? (root.constance.goal.status === "paused" ? String(root.constance.goal.pauseReason || "")
+          : (root.constanceActive && root.constance.pace ? "Her pace: " + root.constance.pace.reason : "")) + "  " + root.shortPath(root.constance.goal.dir) : ""
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
       }
     }
-    }
+
+    // Goal box and input controls
     Column {
       id: constanceGoalBox
       visible: !root.constanceActive || root.constanceAddingGoal || root.constanceEditId !== ""
       width: parent.width
-      y: constanceSetup.goalFirst ? 0 : constanceTune.height + constanceSetup.gap
       spacing: Style.space(10)
       PanelSectionHeader { width: parent.width; text: root.constanceEditId !== "" ? "EDIT GOAL" : (root.constanceActive ? "ADD A GOAL" : "GOAL") }
       Rectangle {
         id: goalBox
         width: parent.width
         readonly property real vPad: Style.space(9)
-        // The real line height (measured), so twelve lines fit exactly before it scrolls.
         readonly property real lineH: goalArea.contentHeight / Math.max(1, goalArea.lineCount)
-        // About three lines tall, growing with the text up to about twelve lines; past that it scrolls
-        // inside the box. There is no line or length limit: the whole goal is kept and sent.
         height: Math.max(lineH * 3, Math.min(lineH * 12, goalArea.contentHeight)) + vPad * 2
         radius: Style.cornerRadius
         color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, goalArea.activeFocus ? 0.07 : 0.045)
@@ -539,7 +303,6 @@ Column {
           contentWidth: width
           boundsBehavior: Flickable.StopAtBounds
           ScrollBar.vertical: ScrollBar { policy: goalFlick.contentHeight > goalFlick.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
-          // Attached so the view follows the cursor while typing or after a paste.
           TextArea.flickable: TextArea {
             id: goalArea
             padding: 0
@@ -555,7 +318,6 @@ Column {
             onActiveFocusChanged: root.constanceTyping = activeFocus
             Keys.onPressed: function(event) { if (event.key === Qt.Key_V && (event.modifiers & Qt.ControlModifier)) { event.accepted = true; goalArea.paste() } }
             Keys.onEscapePressed: { goalArea.focus = false; keyCatcher.forceActiveFocus() }
-            // Enter makes a new line; Ctrl+Enter hands it to her (the button always works).
             Keys.onReturnPressed: function(event) { if (event.modifiers & Qt.ControlModifier) { event.accepted = true; root.submitConstanceGoal() } }
           }
         }
@@ -582,7 +344,7 @@ Column {
             text: constanceStarter.running ? "Starting..." : (root.constanceEditId !== "" ? "Save changes" : (root.constanceActive ? "Add to queue" : "Start"))
             color: Color.accent
             font.family: root.fontFamily
-            font.pixelSize: Style.font.body
+            font.pixelSize: Style.font.bodySmall
             font.bold: true
           }
           MouseArea { id: goArea; anchors.fill: parent; enabled: goTile.ready; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.submitConstanceGoal() }
@@ -640,307 +402,505 @@ Column {
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.cancelGoalEdit() }
       }
     }
-  }
-  Text {
-    visible: root.constanceError !== ""
-    width: parent.width
-    textFormat: Text.PlainText
-    wrapMode: Text.WordWrap
-    text: root.constanceError
-    color: root.red
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.caption
-  }
-  Text {
-    visible: String(root.constanceReadError || '') !== ''
-    width: parent.width
-    textFormat: Text.PlainText
-    elide: Text.ElideRight
-    maximumLineCount: 1
-    text: root.constanceReadError
-    color: root.dim
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.caption
+
+    // Tuning section: Host banner, Brain, Lead Chef model, Milk slider
+    Column {
+      id: constanceTune
+      width: parent.width
+      spacing: Style.space(14)
+      PanelSectionHeader { width: parent.width; text: "TUNING" }
+      // Host level: a red banner while any worker runs outside the sandbox
+      // (bin/constance-levels.mjs); a failed read of the levels is one calm dim line.
+      PanelHostBanner {
+        width: parent.width
+        root: panelRoot
+        levels: panelRoot.constance && Array.isArray(panelRoot.constance.hostLevels) ? panelRoot.constance.hostLevels : []
+      }
+      Text {
+        readonly property string err: panelRoot.constance && panelRoot.constance.hostLevelsError ? String(panelRoot.constance.hostLevelsError) : ""
+        visible: err !== ""
+        width: parent.width
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        maximumLineCount: 1
+        text: "Host levels unreadable: " + err
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+
+      // Brain: which agent's model she thinks with. The pick saves constanceBrain;
+      // the caption under the chips says why the wanted brain isn't running, or what
+      // it runs on. Sandbox and guardrails stay either way.
+      Column {
+        width: parent.width
+        spacing: Style.space(4)
+        Flow {
+          width: parent.width
+          spacing: Style.space(6)
+          Text {
+            textFormat: Text.PlainText
+            text: "Brain"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+            height: Style.font.bodySmall * 1.3
+            verticalAlignment: Text.AlignVCenter
+          }
+          MiniChip {
+            root: panelRoot
+            label: "Claude Code"
+            tip: "She thinks with Claude Code (the claude CLI login)"
+            on: root.constanceBrain === "claude"
+            onClicked: root.writeSetting(["constanceBrain", "claude"])
+          }
+          MiniChip {
+            root: panelRoot
+            label: "Antigravity"
+            tip: "She thinks with Antigravity (the agy CLI login)"
+            on: root.constanceBrain === "antigravity"
+            onClicked: root.writeSetting(["constanceBrain", "antigravity"])
+          }
+          MiniChip {
+            root: panelRoot
+            label: "Grok"
+            tip: "She thinks with Grok (the grok CLI login)"
+            on: root.constanceBrain === "grok"
+            onClicked: root.writeSetting(["constanceBrain", "grok"])
+          }
+          MiniChip {
+            root: panelRoot
+            label: "Codex"
+            tip: "She thinks with Codex (the codex CLI login)"
+            on: root.constanceBrain === "codex"
+            onClicked: root.writeSetting(["constanceBrain", "codex"])
+          }
+          MiniChip {
+            root: panelRoot
+            label: "Copilot"
+            tip: "She thinks with Copilot (the copilot CLI login)"
+            on: root.constanceBrain === "copilot"
+            onClicked: root.writeSetting(["constanceBrain", "copilot"])
+          }
+          MiniChip {
+            root: panelRoot
+            label: "Use it or lose it"
+            tip: "When a reset is close and an agent has room it won't use in time, she spends it on worthwhile work from the project's backlog (.constance/backlog.md), never just to burn it. Off: leftover room is left alone."
+            on: root.constanceSpareOn
+            onClicked: root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])
+          }
+        }
+        Text {
+          visible: root.constanceBrainCaption !== "" && (!root.constanceBrainInfo || root.constanceBrainInfo.ok === false || root.constanceLeadCaption === "")
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: root.constanceBrainCaption
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        // Lead Chef: which of the brain's live models she runs on (Auto or a pick),
+        // and the one-time "Keep it" confirm for a brain she chose on her own.
+        PanelLeadChefPicker {
+          width: parent.width
+          height: implicitHeight
+          root: panelRoot
+        }
+      }
+
+      // Milk Opus: how much of the work she keeps for herself on the paid plan versus
+      // hands to the free agents. Moving it saves constanceMilk; sandbox and guardrails
+      // stay on at every setting.
+      Column {
+        width: parent.width
+        spacing: Style.space(4)
+        Item {
+          width: parent.width
+          height: Math.max(milkTitle.implicitHeight, milkValue.implicitHeight)
+          Text {
+            id: milkTitle
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: root.constanceMilkLabel
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+          Text {
+            id: milkValue
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
+            text: String(root.constanceMilk)
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+        // Who leads and on which exact model (status.brain); hidden when either is missing.
+        Text {
+          visible: root.constanceLeadCaption !== ""
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: root.constanceLeadCaption
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        Item {
+          id: milkSlide
+          width: parent.width
+          height: Style.space(16)
+          readonly property real handleW: Style.space(14)
+          readonly property real pad: handleW / 2 + Style.space(2)
+          Rectangle {
+            id: milkRail
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: milkSlide.pad
+            anchors.rightMargin: milkSlide.pad
+            anchors.verticalCenter: parent.verticalCenter
+            height: Style.space(6)
+            radius: height / 2
+            color: root.track
+            gradient: Gradient {
+              orientation: Gradient.Horizontal
+              GradientStop { position: 0.0; color: UsageColors.gradient(1 - 0.0, root.panelUsage) }
+              GradientStop { position: 0.2; color: UsageColors.gradient(1 - 0.2, root.panelUsage) }
+              GradientStop { position: 0.4; color: UsageColors.gradient(1 - 0.4, root.panelUsage) }
+              GradientStop { position: 0.6; color: UsageColors.gradient(1 - 0.6, root.panelUsage) }
+              GradientStop { position: 0.8; color: UsageColors.gradient(1 - 0.8, root.panelUsage) }
+              GradientStop { position: 1.0; color: UsageColors.gradient(1 - 1.0, root.panelUsage) }
+            }
+          }
+          Rectangle {
+            id: milkHandle
+            width: milkSlide.handleW
+            height: width
+            radius: width / 2
+            anchors.verticalCenter: milkRail.verticalCenter
+            x: milkRail.x + milkRail.width * (milkArea.pending >= 0 ? milkArea.pending : root.constanceMilk) / 100 - width / 2
+            color: root.foreground
+            border.width: 1
+            border.color: root.soft(root.foreground, 0.4)
+          }
+          MouseArea {
+            id: milkArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            preventStealing: true
+            property int pending: -1
+            function setFromX(x) {
+              var f = Math.max(0, Math.min(1, (x - milkRail.x) / milkRail.width))
+              pending = Math.round(f * 4) * 25
+            }
+            onPressed: function(m) { setFromX(m.x) }
+            onPositionChanged: function(m) { if (pressed) setFromX(m.x) }
+            onReleased: {
+              if (pending >= 0 && pending !== root.constanceMilk) root.writeSetting(["constanceMilk", String(pending)])
+              pending = -1
+            }
+            onCanceled: pending = -1
+          }
+          PanelToolTip { visible: milkArea.containsMouse; text: root.constanceMilkLabel + " " + root.constanceMilk + ": more delegation hands almost everything to the free agents, more quality has her read every diff herself. Sandbox and guardrails stay on either way."; fontFamily: root.fontFamily }
+        }
+        Rectangle {
+          visible: isFinite(root.constanceRevShare)
+          width: parent.width * (isFinite(root.constanceRevShare) ? root.constanceRevShare : 0)
+          height: Style.space(2)
+          radius: height / 2
+          color: root.soft(root.foreground, 0.35)
+        }
+        Text {
+          visible: isFinite(root.constanceRevShare)
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: "lead uses " + Math.round(root.constanceRevShare * 100) + "% of this goal's tokens"
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        Text {
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: root.constanceMilkStepText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        Item {
+          width: parent.width
+          height: milkLess.implicitHeight
+          Text {
+            id: milkLess
+            anchors.left: parent.left
+            textFormat: Text.PlainText
+            text: "more delegation"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            anchors.right: parent.right
+            textFormat: Text.PlainText
+            text: "more quality"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+        Text {
+          text: "Sandbox and guardrails always on."
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        Text {
+          visible: root.constanceWeek !== null
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: root.constanceWeekText
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+      }
+    }
   }
 
-  // Last goal: a finished goal folded into one line (dot, status · checklist · when,
-  // its first line). Show report unfolds everything below, report included.
-  Item {
-    id: lastGoalRow
-    visible: root.constanceFinished
+  // Reports section: Errors, Last goal, Report, Now line, progress, Leverage, Rev
+  Column {
+    id: constanceReports
     width: parent.width
-    height: Math.max(lastGoalText.implicitHeight, lastGoalChip.height)
-    readonly property string tone: LastGoal.tone(root.constance.goal)
-    readonly property color dot: tone === "green" ? root.green : tone === "red" ? root.red : root.amber
-    Rectangle {
-      id: lastGoalDot
-      anchors.left: parent.left
-      anchors.verticalCenter: parent.verticalCenter
-      width: Style.space(8); height: width; radius: width / 2
-      color: lastGoalRow.dot
+    spacing: Style.space(10)
+    PanelSectionHeader { width: parent.width; text: "REPORTS" }
+
+    Text {
+      visible: root.constanceError !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: root.constanceError
+      color: root.red
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
     }
     Text {
-      id: lastGoalText
-      anchors.left: lastGoalDot.right
-      anchors.leftMargin: Style.space(8)
-      anchors.right: lastGoalChip.left
-      anchors.rightMargin: Style.space(10)
-      anchors.verticalCenter: parent.verticalCenter
+      visible: String(root.constanceReadError || '') !== ''
+      width: parent.width
       textFormat: Text.PlainText
       elide: Text.ElideRight
       maximumLineCount: 1
-      text: "Last goal · " + LastGoal.summary(root.constance.goal, root.constanceChecklistDone, root.constanceChecklistTotal, root.constanceNow) + " — " + LastGoal.title(root.constance.goal)
-      color: root.foreground
+      text: root.constanceReadError
+      color: root.dim
       font.family: root.fontFamily
-      font.pixelSize: Style.font.bodySmall
+      font.pixelSize: Style.font.caption
     }
-    MiniChip {
-      id: lastGoalChip
-      root: panelRoot
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      label: root.constanceLastOpen ? "Hide" : "Show report"
-      tip: root.constanceLastOpen ? "Fold the last goal back into one line" : "The full goal, her report, the checklist and the jobs"
-      onClicked: root.toggleLastGoal()
-    }
-  }
 
-  // The current (or last) goal: what she is on, her pace, and Stop.
-  Column {
-    visible: !!root.constance.goal && (!root.constanceFinished || root.constanceLastOpen)
-    width: parent.width
-    spacing: Style.space(6)
+    // Last goal: a finished goal folded into one line (dot, status · checklist · when,
+    // its first line). Show report unfolds everything below, report included.
     Item {
+      id: lastGoalRow
+      visible: root.constanceFinished
       width: parent.width
-      height: Math.max(goalLine.implicitHeight, Math.max(keepTile.visible ? keepTile.height : 0, stopTile.visible ? stopTile.height : 0))
-      Text {
-        id: goalLine
+      height: Math.max(lastGoalText.implicitHeight, lastGoalChip.height)
+      readonly property string tone: LastGoal.tone(root.constance.goal)
+      readonly property color dot: tone === "green" ? root.green : tone === "red" ? root.red : root.amber
+      Rectangle {
+        id: lastGoalDot
         anchors.left: parent.left
-        anchors.right: actRow.left
+        anchors.verticalCenter: parent.verticalCenter
+        width: Style.space(8); height: width; radius: width / 2
+        color: lastGoalRow.dot
+      }
+      Text {
+        id: lastGoalText
+        anchors.left: lastGoalDot.right
+        anchors.leftMargin: Style.space(8)
+        anchors.right: lastGoalChip.left
         anchors.rightMargin: Style.space(10)
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        maximumLineCount: 3
         elide: Text.ElideRight
-        text: root.constanceGoalLine()
+        maximumLineCount: 1
+        text: "Last goal · " + LastGoal.summary(root.constance.goal, root.constanceChecklistDone, root.constanceChecklistTotal, root.constanceNow) + " — " + LastGoal.title(root.constance.goal)
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
-        font.bold: true
       }
-      Row {
-        id: actRow
+      MiniChip {
+        id: lastGoalChip
+        root: panelRoot
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Style.space(8)
-        Rectangle {
-          id: keepTile
-          visible: !!root.constance.goal && root.constance.goal.status === "paused" && !!root.constance.pace && root.constance.pace.mode === "stop" && !!root.constance.pace.title && !root.constance.pace.hard
-          width: keepLabel.implicitWidth + Style.space(24)
-          height: keepLabel.implicitHeight + Style.space(14)
-          radius: Style.cornerRadius
-          color: root.soft(root.green, keepArea.containsMouse ? 0.3 : 0.15)
-          Text {
-            id: keepLabel
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: "Keep going"
-            color: root.green
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            font.bold: true
-          }
-          MouseArea { id: keepArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.keepConstanceGoing() }
-          PanelToolTip { visible: keepArea.containsMouse; text: "Resume her now even though a limit paused her; she keeps delegating and only stops at the last few percent before the reset, until that window resets"; fontFamily: root.fontFamily }
-        }
-        Rectangle {
-          id: stopTile
-          visible: root.constanceActive
-          width: stopLabel.implicitWidth + Style.space(24)
-          height: stopLabel.implicitHeight + Style.space(14)
-          radius: Style.cornerRadius
-          color: root.soft(root.red, stopArea.containsMouse ? 0.3 : 0.15)
-          Text {
-            id: stopLabel
-            anchors.centerIn: parent
-            textFormat: Text.PlainText
-            text: constanceStopper.running ? "Stopping..." : "Stop"
-            color: root.red
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            font.bold: true
-          }
-          MouseArea { id: stopArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.stopConstance() }
-          PanelToolTip { visible: stopArea.containsMouse; text: "Halts Constance and every job she handed out, at once"; fontFamily: root.fontFamily }
-        }
+        label: root.constanceLastOpen ? "Hide" : "Show report"
+        tip: root.constanceLastOpen ? "Fold the last goal back into one line" : "The full goal, her report, the checklist and the jobs"
+        onClicked: root.toggleLastGoal()
       }
     }
+
+    // The finished goal's full report (her own words), selectable, with Copy.
+    Item {
+      visible: root.constanceFinished && root.constanceLastOpen && lastReport.text !== ""
+      width: parent.width
+      height: visible ? lastReport.contentHeight + Style.space(4) : 0
+      TextEdit {
+        id: lastReport
+        anchors.left: parent.left
+        anchors.right: lastReportCopy.left
+        anchors.rightMargin: Style.space(8)
+        anchors.top: parent.top
+        readOnly: true
+        selectByMouse: true
+        textFormat: TextEdit.PlainText
+        wrapMode: TextEdit.Wrap
+        text: root.constance.goal && root.constanceLastReportId === String(root.constance.goal.id) && root.constanceLastReport !== "" ? root.constanceLastReport : LastGoal.report(root.constance.goal)
+        color: root.foreground
+        selectionColor: root.soft(Color.accent, 0.35)
+        selectedTextColor: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        onActiveFocusChanged: root.constanceTyping = activeFocus
+        Keys.onEscapePressed: { lastReport.deselect(); lastReport.focus = false; keyCatcher.forceActiveFocus() }
+      }
+      CopyChip {
+        id: lastReportCopy
+        root: panelRoot
+        anchors.right: parent.right
+        anchors.top: parent.top
+        tip: "Copy her report"
+        onCopy: root.copyText(lastReport.text)
+      }
+    }
+
+    // Now: one plain sentence of what is happening ("Devin 2 is on fixing the guard; 2 jobs waiting for review.").
     Text {
       visible: text !== ""
       width: parent.width
       textFormat: Text.PlainText
       wrapMode: Text.WordWrap
-      text: root.constance.goal ? (root.constance.goal.status === "paused" ? String(root.constance.goal.pauseReason || "")
-        : (root.constanceActive && root.constance.pace ? "Her pace: " + root.constance.pace.reason : "")) + "  " + root.shortPath(root.constance.goal.dir) : ""
+      text: root.constanceFinished && !root.constanceLastOpen && !(root.constance.goal && root.constance.goal.needsOwner) ? "" : (root.constanceBoard.now || "")
+      color: root.constance.goal && root.constance.goal.needsOwner && !root.constanceActive ? root.amber : root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+
+    // Her progress ping (status.progress.line): one calm secondary line
+    // under Now; the row is hidden when the payload carries none.
+    Text {
+      visible: text !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: root.constanceFinished && !root.constanceLastOpen ? "" : ((root.constance.progress && root.constance.progress.line) ? String(root.constance.progress.line) : "")
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
     }
-  }
 
-  // The finished goal's full report (her own words), selectable, with Copy.
-  Item {
-    visible: root.constanceFinished && root.constanceLastOpen && lastReport.text !== ""
-    width: parent.width
-    height: visible ? lastReport.contentHeight + Style.space(4) : 0
-    TextEdit {
-      id: lastReport
-      anchors.left: parent.left
-      anchors.right: lastReportCopy.left
-      anchors.rightMargin: Style.space(8)
-      anchors.top: parent.top
-      readOnly: true
-      selectByMouse: true
-      textFormat: TextEdit.PlainText
-      wrapMode: TextEdit.Wrap
-      text: root.constance.goal && root.constanceLastReportId === String(root.constance.goal.id) && root.constanceLastReport !== "" ? root.constanceLastReport : LastGoal.report(root.constance.goal)
-      color: root.foreground
-      selectionColor: root.soft(Color.accent, 0.35)
-      selectedTextColor: root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-      onActiveFocusChanged: root.constanceTyping = activeFocus
-      Keys.onEscapePressed: { lastReport.deselect(); lastReport.focus = false; keyCatcher.forceActiveFocus() }
-    }
-    CopyChip {
-      id: lastReportCopy
-      root: panelRoot
-      anchors.right: parent.right
-      anchors.top: parent.top
-      tip: "Copy her report"
-      onCopy: root.copyText(lastReport.text)
-    }
-  }
-
-  // Now: one plain sentence of what is happening ("Devin 2 is on fixing the guard; 2 jobs waiting for review.").
-  Text {
-    visible: text !== ""
-    width: parent.width
-    textFormat: Text.PlainText
-    wrapMode: Text.WordWrap
-    text: root.constanceFinished && !root.constanceLastOpen && !(root.constance.goal && root.constance.goal.needsOwner) ? "" : (root.constanceBoard.now || "")
-    color: root.constance.goal && root.constance.goal.needsOwner && !root.constanceActive ? root.amber : root.foreground
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.bodySmall
-  }
-
-  // Her progress ping (status.progress.line): one calm secondary line
-  // under Now; the row is hidden when the payload carries none.
-  Text {
-    visible: text !== ""
-    width: parent.width
-    textFormat: Text.PlainText
-    wrapMode: Text.WordWrap
-    text: root.constanceFinished && !root.constanceLastOpen ? "" : ((root.constance.progress && root.constance.progress.line) ? String(root.constance.progress.line) : "")
-    color: root.dim
-    font.family: root.fontFamily
-    font.pixelSize: Style.font.caption
-  }
-
-  // The big leverage tile: free-worker tokens per 1% of her session,
-  // colored against the 5M target; "—" until the meter can measure.
-  Rectangle {
-    visible: root.constanceActive || root.constanceLastOpen
-    width: parent.width
-    height: levNum.implicitHeight + levCap.implicitHeight + Style.space(14)
-    radius: Style.cornerRadius
-    color: root.soft(root.foreground, 0.04)
-    border.width: 1
-    border.color: root.soft(root.foreground, 0.12)
-    Text {
-      id: levNum
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.top: parent.top
-      anchors.margins: Style.space(10)
-      horizontalAlignment: Text.AlignLeft
-      textFormat: Text.PlainText
-      elide: Text.ElideRight
-      text: root.constanceLeverageTileText
-      color: root.constanceLeverageTileColor
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.body * 1.8
-      font.bold: true
-    }
-    Text {
-      id: levCap
-      anchors.left: levNum.left
-      anchors.right: levNum.right
-      anchors.top: levNum.bottom
-      anchors.topMargin: Style.space(2)
-      textFormat: Text.PlainText
-      text: "Devin tokens per 1% of session · target 5M"
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
-  }
-
-  // The Rev Meter (board.rev): lanes busy against the slots open to them
-  // on the needle bar, her grade, and the leverage score only when it can
-  // be measured. Anything null stays hidden; no rev on the payload, no tile.
-  Rectangle {
-    visible: root.constanceRev !== null && (root.constanceActive || root.constanceLastOpen)
-    width: parent.width
-    height: revNeedle.height + revCap.implicitHeight + Style.space(14)
-    radius: Style.cornerRadius
-    color: root.soft(root.foreground, 0.04)
-    border.width: 1
-    border.color: root.soft(root.foreground, 0.12)
-    Item {
-      id: revNeedle
-      anchors.left: parent.left
-      anchors.right: parent.right
-      anchors.top: parent.top
-      anchors.margins: Style.space(10)
-      height: Style.space(12)
-      Rectangle {
+    // The big leverage tile: free-worker tokens per 1% of her session,
+    // colored against the 5M target; "—" until the meter can measure.
+    Rectangle {
+      visible: root.constanceActive || root.constanceLastOpen
+      width: parent.width
+      height: levNum.implicitHeight + levCap.implicitHeight + Style.space(14)
+      radius: Style.cornerRadius
+      color: root.soft(root.foreground, 0.04)
+      border.width: 1
+      border.color: root.soft(root.foreground, 0.12)
+      Text {
+        id: levNum
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        height: Style.space(4)
-        radius: height / 2
-        color: root.track
-        Rectangle {
-          width: parent.width * root.constanceRevNeedle
-          height: parent.height
-          radius: height / 2
-          color: root.revGradeColor(root.constanceRev ? root.constanceRev.grade : "")
-          Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
-        }
-        Rectangle {
-          x: parent.width * root.constanceRevNeedle - width / 2
-          anchors.verticalCenter: parent.verticalCenter
-          width: Style.space(2)
-          height: Style.space(10)
-          radius: width / 2
-          color: root.foreground
-        }
+        anchors.top: parent.top
+        anchors.margins: Style.space(10)
+        horizontalAlignment: Text.AlignLeft
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        text: root.constanceLeverageTileText
+        color: root.constanceLeverageTileColor
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.body * 1.8
+        font.bold: true
+      }
+      Text {
+        id: levCap
+        anchors.left: levNum.left
+        anchors.right: levNum.right
+        anchors.top: levNum.bottom
+        anchors.topMargin: Style.space(2)
+        textFormat: Text.PlainText
+        text: "Devin tokens per 1% of session · target 5M"
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
       }
     }
-    Text {
-      id: revCap
-      anchors.left: revNeedle.left
-      anchors.right: revNeedle.right
-      anchors.top: revNeedle.bottom
-      anchors.topMargin: Style.space(2)
-      visible: text !== ""
-      textFormat: Text.PlainText
-      text: root.constanceRevCaption
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
+
+    // The Rev Meter (board.rev): lanes busy against the slots open to them
+    // on the needle bar, her grade, and the leverage score only when it can
+    // be measured. Anything null stays hidden; no rev on the payload, no tile.
+    Rectangle {
+      visible: root.constanceRev !== null && (root.constanceActive || root.constanceLastOpen)
+      width: parent.width
+      height: revNeedle.height + revCap.implicitHeight + Style.space(14)
+      radius: Style.cornerRadius
+      color: root.soft(root.foreground, 0.04)
+      border.width: 1
+      border.color: root.soft(root.foreground, 0.12)
+      Item {
+        id: revNeedle
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Style.space(10)
+        height: Style.space(12)
+        Rectangle {
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          height: Style.space(4)
+          radius: height / 2
+          color: root.track
+          Rectangle {
+            width: parent.width * root.constanceRevNeedle
+            height: parent.height
+            radius: height / 2
+            color: root.revGradeColor(root.constanceRev ? root.constanceRev.grade : "")
+            Behavior on width { NumberAnimation { duration: 400; easing.type: Easing.OutCubic } }
+          }
+          Rectangle {
+            x: parent.width * root.constanceRevNeedle - width / 2
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(2)
+            height: Style.space(10)
+            radius: width / 2
+            color: root.foreground
+          }
+        }
+      }
+      Text {
+        id: revCap
+        anchors.left: revNeedle.left
+        anchors.right: revNeedle.right
+        anchors.top: revNeedle.bottom
+        anchors.topMargin: Style.space(2)
+        visible: text !== ""
+        textFormat: Text.PlainText
+        text: root.constanceRevCaption
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
     }
   }
 }

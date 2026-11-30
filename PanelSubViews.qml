@@ -29,38 +29,19 @@ Column {
     property bool bold: false
     property bool lit: false     // something is running behind it (Constance on a goal): the glyph shows in the accent
     property bool wide: false    // a word-length label ("Week") instead of a one/two-letter glyph
-    property bool stripes: false // the Constance button: the usage gradient as six flat horizontal stripes
+    property color glyphColor: "transparent"
     signal clicked()
     implicitWidth: wide ? Style.space(58) : Style.space(34)
     implicitHeight: Style.space(34)
     radius: Style.cornerRadius
-    color: hb.stripes ? "transparent" : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, hbArea.containsMouse ? 0.12 : 0.05)
-    border.width: hb.stripes ? (hbArea.containsMouse || hb.lit ? 2 : 1) : (hbArea.containsMouse ? Math.max(1, Style.hoverBorderWidth) : 0)
-    border.color: hb.stripes ? (hb.lit || hbArea.containsMouse ? root.soft(Color.accent, 0.9) : Qt.rgba(0, 0, 0, 0.45)) : root.soft(Color.accent, 0.8)
-    Rectangle {
-      visible: hb.stripes
-      anchors.fill: parent
-      radius: hb.radius
-      clip: true
-      color: "transparent"
-      Repeater {
-        model: 6
-        Rectangle {
-          x: 0
-          y: index * parent.height / 6
-          width: parent.width
-          height: parent.height / 6
-          color: root.meterColor(index / 5)
-        }
-      }
-    }
+    color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, hbArea.containsMouse ? 0.12 : 0.05)
+    border.width: hbArea.containsMouse ? Math.max(1, Style.hoverBorderWidth) : 0
+    border.color: root.soft(Color.accent, 0.8)
     Text {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: hb.glyph
-      color: hb.stripes ? "#ffffff" : (hbArea.containsMouse || hb.lit ? Color.accent : root.dim)
-      style: hb.stripes ? Text.Outline : Text.Normal
-      styleColor: Qt.rgba(0, 0, 0, 0.65)
+      color: hbArea.containsMouse || hb.lit ? Color.accent : (hb.glyphColor !== "transparent" ? hb.glyphColor : root.dim)
       font.family: root.fontFamily
       font.pixelSize: Style.font.heading
       font.bold: hb.bold
@@ -87,10 +68,38 @@ Column {
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(10)
       HeaderButton { glyph: "\u2190"; tip: "Back"; onClicked: root.leaveSubView() }
+      Row {
+        visible: root.constanceOpen
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: 0
+        Repeater {
+          model: [
+            { ch: "C", t: 0/8 },
+            { ch: "o", t: 1/8 },
+            { ch: "n", t: 2/8 },
+            { ch: "s", t: 3/8 },
+            { ch: "t", t: 4/8 },
+            { ch: "a", t: 5/8 },
+            { ch: "n", t: 6/8 },
+            { ch: "c", t: 7/8 },
+            { ch: "e", t: 8/8 }
+          ]
+          Text {
+            required property var modelData
+            textFormat: Text.PlainText
+            text: modelData.ch
+            color: root.meterColor(modelData.t)
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.title
+            font.bold: true
+          }
+        }
+      }
       Text {
+        visible: !root.constanceOpen
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
-        text: root.welcomeOpen ? "Welcome" : (root.addOpen ? "Add an account" : (root.settingsOpen ? "Settings" : (root.weeklyOpen ? "This week" : (root.agentHereOpen ? "Start " + root.defaultAgentName : (root.constanceOpen ? "Constance" : "")))))
+        text: root.welcomeOpen ? "Welcome" : (root.addOpen ? "Add an account" : (root.settingsOpen ? "Settings" : (root.weeklyOpen ? "This week" : (root.agentHereOpen ? "Start " + root.defaultAgentName : ""))))
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.title
@@ -101,37 +110,31 @@ Column {
       visible: !root.subView
       anchors.verticalCenter: parent.verticalCenter
       spacing: 0
-      Item {
+      Row {
         id: cookMeterTitle
-        width: cookMeterLabel.implicitWidth + Style.space(14)
-        height: cookMeterLabel.implicitHeight + Style.space(8)
-        Rectangle {
-          anchors.fill: parent
-          radius: Style.space(4)
-          clip: true
-          color: "transparent"
-          Repeater {
-            model: 6
-            Rectangle {
-              x: 0
-              y: index * parent.height / 6
-              width: parent.width
-              height: parent.height / 6
-              color: root.meterColor(index / 5)
-            }
+        spacing: 0
+        Repeater {
+          model: [
+            { ch: "C", t: 0/8 },
+            { ch: "o", t: 1/8 },
+            { ch: "o", t: 2/8 },
+            { ch: "k", t: 3/8 },
+            { ch: " ", t: 0 },
+            { ch: "M", t: 4/8 },
+            { ch: "e", t: 5/8 },
+            { ch: "t", t: 6/8 },
+            { ch: "e", t: 7/8 },
+            { ch: "r", t: 8/8 }
+          ]
+          Text {
+            required property var modelData
+            textFormat: Text.PlainText
+            text: modelData.ch
+            color: modelData.ch === " " ? "transparent" : root.meterColor(modelData.t)
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.title
+            font.bold: true
           }
-        }
-        Text {
-          id: cookMeterLabel
-          anchors.centerIn: parent
-          textFormat: Text.PlainText
-          text: "Cook Meter"
-          color: "#ffffff"
-          style: Text.Outline
-          styleColor: Qt.rgba(0, 0, 0, 0.65)
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.title
-          font.bold: true
         }
       }
       Text {
@@ -149,7 +152,7 @@ Column {
       spacing: Style.space(6)
       HeaderButton { glyph: "\u{f0415}"; tip: "Add a subscription"; onClicked: root.toggleAdd() }
       HeaderButton { glyph: "\u{f07b7}"; tip: "Start the default agent in a folder"; onClicked: root.toggleAgentHere() }
-      HeaderButton { glyph: "C"; bold: true; stripes: true; tip: root.constanceActive ? "Constance (working)" : "Constance: give her a goal"; lit: root.constanceActive; onClicked: root.toggleConstance() }
+      HeaderButton { glyph: "C"; bold: true; glyphColor: root.meterColor(0); tip: root.constanceActive ? "Constance (working)" : "Constance: give her a goal"; lit: root.constanceActive; onClicked: root.toggleConstance() }
       HeaderButton { wide: true; glyph: "Week"; tip: "This week's usage across all agents"; onClicked: root.toggleWeekly() }
       Rectangle {
       id: gearButton
