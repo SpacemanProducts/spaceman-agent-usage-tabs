@@ -347,19 +347,24 @@ function kiloPaidFail(j) {
   return v;
 }
 
-// An antigravity worker that exited without a done file gets its job log judged
-// like the driver's brain runs (judgeResult in agy-headless.mjs): a denied
-// approval exits 0 with a non-ok JSON status — or no JSON at all — which the
-// exit path alone reads as a plain crash. stdout and stderr share the job log's
-// fd, so only stdout is passed (same as the brain run): a denial still fails
-// via the JSON status. A failed verdict marks the job failed with the judge's
-// reason, and reported token counts are kept on the job for the token meter.
-// Returns the verdict, or null when the job isn't a judged antigravity exit.
+// Every finished antigravity job gets its job log judged like the driver's
+// brain runs (judgeResult in agy-headless.mjs), done file or not: the done
+// file is the worker's own claim, so the log is still the truth — a denied
+// approval can exit 0 with a non-ok JSON status, and a run that wrote a done
+// file after a failed result still fails. stdout and stderr share the job
+// log's fd, so only stdout is passed (same as the brain run): a denial still
+// fails via the JSON status. The exit code is the job's recorded one when
+// there is one; the sweep keeps only the pid, so when none is recorded 0 is
+// passed — judgeResult reads a missing code as a non-zero exit. A failed
+// verdict marks the job failed with the judge's reason even when a done file
+// exists, and reported token counts are kept on the job for the token meter.
+// Returns the verdict, or null when the job isn't an antigravity job.
 function agyJudgeFail(j) {
-  if (j.agent !== "antigravity" || j.doneSource !== "exit") return null;
+  if (j.agent !== "antigravity") return null;
   let text = "";
   try { text = fs.readFileSync(j.log, "utf8"); } catch { text = tailFile(j.log, 65536); }
-  const judged = judgeResult({ code: 0, stdout: text });
+  const code = Number.isFinite(j.exitCode) ? j.exitCode : Number.isFinite(j.code) ? j.code : 0;
+  const judged = judgeResult({ code, stdout: text });
   const t = judged.tokens;
   const n = t && (Number.isFinite(t.total) ? t.total : Number.isFinite(t.input) && Number.isFinite(t.output) ? t.input + t.output : null);
   if (n !== null) store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.tokens = { ...(x.tokens || {}), n, at: Date.now() }; });
