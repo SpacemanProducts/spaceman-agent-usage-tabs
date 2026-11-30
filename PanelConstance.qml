@@ -232,6 +232,26 @@ Column {
       width: parent.width
       spacing: Style.space(14)
       y: constanceSetup.goalFirst && constanceSetup.goalH > 0 ? constanceSetup.goalH + constanceSetup.gap : 0
+    // Host level: a red banner while any worker runs outside the sandbox
+    // (bin/constance-levels.mjs); a failed read of the levels is one calm dim line.
+    PanelHostBanner {
+      width: parent.width
+      root: panelRoot
+      levels: panelRoot.constance && Array.isArray(panelRoot.constance.hostLevels) ? panelRoot.constance.hostLevels : []
+    }
+    Text {
+      readonly property string err: panelRoot.constance && panelRoot.constance.hostLevelsError ? String(panelRoot.constance.hostLevelsError) : ""
+      visible: err !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      elide: Text.ElideRight
+      maximumLineCount: 1
+      text: "Host levels unreadable: " + err
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
     // Brain: which agent's model she thinks with. The pick saves constanceBrain;
     // the caption under the chips says why the wanted brain isn't running, or what
     // it runs on. Sandbox and guardrails stay either way.
