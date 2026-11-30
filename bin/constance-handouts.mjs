@@ -616,7 +616,18 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       if (settings?.constanceKeyringLogin?.[agent] === true) {
         const prep = prepareLoginImpl({ agent, settings, jobTmp: tmp });
         if (!prep.ok) throw new Error(prep.reason);
-        login = { env: prep.env ?? {}, files: prep.files ?? [] };
+        // prep.files are plain tmp paths (or { path, dest } entries); prep.dest
+        // — e.g. antigravity's "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" —
+        // becomes each entry's dest so the sandbox binds the login file where the
+        // agent's own config looks for it (constance-sandbox loginParts takes both).
+        login = {
+          env: prep.env ?? {},
+          files: (prep.files ?? []).map((f) => {
+            if (typeof f === "string") return { path: f, dest: prep.dest ?? null };
+            if (f && typeof f === "object" && !Array.isArray(f)) return { ...f, dest: f.dest ?? prep.dest ?? null };
+            return f;
+          }),
+        };
         if (typeof prep.cleanup === "function") loginCleanup = prep.cleanup;
       }
     }
