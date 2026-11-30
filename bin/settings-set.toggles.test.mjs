@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applyKeyringAgent, applyBrainUnsandboxed, KEYRING_AGENTS, BRAIN_UNSANDBOXED_AGENTS } from "./settings-set.mjs";
+import { applyKeyringAgent, applyKeyringLogin, applyBrainUnsandboxed, KEYRING_AGENTS, BRAIN_UNSANDBOXED_AGENTS } from "./settings-set.mjs";
 
 // constanceKeyringAgents: opt-in list of agents whose login lives in the
 // desktop keyring (copilot, cursor, antigravity).
@@ -20,6 +20,20 @@ for (const bad of [null, 5, [], "x"]) {
 assert.deepEqual(applyKeyringAgent({ resetSound: true }, " Cursor ", "true"), { resetSound: true, constanceKeyringAgents: ["cursor"] }, "agent id is trimmed and lower-cased");
 for (const bad of ["grok", "claude", "devin", "", "nope"]) assert.throws(() => applyKeyringAgent({}, bad, "true"), /copilot, cursor, antigravity/, `rejects ${JSON.stringify(bad)} naming the keyring agents`);
 for (const bad of ["yes", "1", "", null, 1, true]) assert.throws(() => applyKeyringAgent({}, "copilot", bad), /true or false/, `rejects on=${JSON.stringify(bad)}`);
+
+// constanceKeyringLogin: per-agent object {agent: true}; off removes the key,
+// an empty object deletes the setting.
+assert.deepEqual(applyKeyringLogin({}, "copilot", "true"), { constanceKeyringLogin: { copilot: true } });
+assert.deepEqual(applyKeyringLogin({ constanceKeyringLogin: { copilot: true } }, "copilot", "true"), { constanceKeyringLogin: { copilot: true } }, "on twice is a no-op");
+assert.deepEqual(applyKeyringLogin({ constanceKeyringLogin: { copilot: true, cursor: true } }, "copilot", "false"), { constanceKeyringLogin: { cursor: true } }, "off removes one agent, keeps others");
+assert.deepEqual(applyKeyringLogin({ constanceKeyringLogin: { copilot: true }, resetSound: true }, "copilot", "false"), { resetSound: true }, "empty object deletes the key, other keys kept");
+assert.deepEqual(applyKeyringLogin({}, "copilot", "false"), {}, "off when never on is a no-op");
+assert.deepEqual(applyKeyringLogin({ constanceKeyringLogin: { copilot: true }, resetVolume: 5 }, " Cursor ", "true"), { resetVolume: 5, constanceKeyringLogin: { copilot: true, cursor: true } }, "agent id trimmed, lower-cased, existing entries kept");
+assert.deepEqual(applyKeyringLogin({ constanceKeyringLogin: "junk", resetSound: true }, "antigravity", "true"), { resetSound: true, constanceKeyringLogin: { antigravity: true } }, "non-object existing value replaced");
+assert.deepEqual(applyKeyringLogin({ constanceKeyringLogin: ["copilot"], resetVolume: 7 }, "cursor", "true"), { resetVolume: 7, constanceKeyringLogin: { cursor: true } }, "array existing value replaced");
+for (const bad of [null, 5, [], "x"]) assert.deepEqual(applyKeyringLogin(bad, "copilot", "true"), { constanceKeyringLogin: { copilot: true } }, `garbage current ${JSON.stringify(bad)} becomes {} plus the change`);
+for (const bad of ["grok", "claude", "devin", "", "nope"]) assert.throws(() => applyKeyringLogin({}, bad, "true"), /copilot, cursor, antigravity/, `rejects ${JSON.stringify(bad)} naming the keyring agents`);
+for (const bad of ["yes", "1", "", null, 1, true]) assert.throws(() => applyKeyringLogin({}, "copilot", bad), /true or false/, `rejects on=${JSON.stringify(bad)}`);
 
 // constanceBrainUnsandboxed: wholesale JSON array of brain ids allowed to run
 // unsandboxed (grok, codex, copilot); empty array deletes the key.
@@ -50,6 +64,21 @@ assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).constanceBrainUnsandb
 assert.equal(run("constanceBrainUnsandboxed", "[]").status, 0);
 assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).constanceBrainUnsandboxed, undefined, "CLI '[]' deletes the key");
 fs.rmSync(home, { recursive: true });
+
+// constanceKeyringLogin through the CLI with XDG_STATE_HOME unset, so the
+// state dir comes from HOME alone.
+const home2 = fs.mkdtempSync(path.join(scratch, "ss-login-home-"));
+const env2 = { ...process.env, HOME: home2 };
+delete env2.XDG_STATE_HOME;
+const cli = (...a) => spawnSync(process.execPath, [script, ...a], { env: env2, encoding: "utf8" });
+const file2 = path.join(home2, ".local", "state", "omarchy", "agent-usage-tabs", "settings.json");
+assert.equal(cli("constanceKeyringLogin", "copilot", "true").status, 0);
+assert.deepEqual(JSON.parse(fs.readFileSync(file2, "utf8")).constanceKeyringLogin, { copilot: true }, "CLI writes the keyring login object");
+assert.equal(cli("constanceKeyringLogin", "copilot", "false").status, 0);
+assert.equal(JSON.parse(fs.readFileSync(file2, "utf8")).constanceKeyringLogin, undefined, "CLI last off deletes the key");
+assert.notEqual(cli("constanceKeyringLogin", "grok", "true").status, 0, "CLI rejects non-keyring agent");
+assert.notEqual(cli("constanceKeyringLogin", "copilot", "yes").status, 0, "CLI rejects bad boolean");
+fs.rmSync(home2, { recursive: true });
 console.log("tests passed");
 
 // constanceDevinPlanQuota (Settings > Devin may use my plan quota) is a plain
