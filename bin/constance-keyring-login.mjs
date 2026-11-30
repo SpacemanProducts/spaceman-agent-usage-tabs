@@ -136,7 +136,11 @@ export function prepareLogin({ agent, settings, jobTmp, deps = {} } = {}) {
     fd = fs.openSync(filePath, "wx", 0o600);
     fs.writeSync(fd, value);
   } catch {
-    if (fd != null) { try { fs.closeSync(fd); } catch {} }
+    if (fd != null) {
+      try { fs.closeSync(fd); } catch {}
+      // openSync succeeded but the write failed: remove the half-written file.
+      try { fs.unlinkSync(filePath); } catch {}
+    }
     return fail(`could not write ${agent} login file (attributes: ${attrNames(entry.lookup)})`);
   }
   fs.closeSync(fd);
@@ -148,7 +152,7 @@ export function prepareLogin({ agent, settings, jobTmp, deps = {} } = {}) {
     // Overwrite the bytes, then unlink. Best effort; safe to call twice.
     try {
       const wfd = fs.openSync(filePath, "r+");
-      try { fs.writeSync(wfd, Buffer.alloc(value.length || 1)); } finally { fs.closeSync(wfd); }
+      try { fs.writeSync(wfd, Buffer.alloc(Buffer.byteLength(value) || 1)); } finally { fs.closeSync(wfd); }
     } catch {}
     try { fs.unlinkSync(filePath); } catch {}
   };
