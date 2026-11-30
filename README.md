@@ -66,6 +66,8 @@ omarchy plugin add https://github.com/SpacemanProducts/spaceman-agent-usage-tabs
 ```
 
 From a local copy of the repo instead: `omarchy plugin add /path/to/spaceman-agent-usage-tabs --enable`.
+Setting it up for the first time on a fresh machine? [SETUP.md](SETUP.md) walks through
+every requirement and sign-in, step by step.
 
 **3. Click the robot icon in the bar.** Each tool you have installed gets a tab. Tools you
 haven't installed are hidden, and a new one shows up on its own the next time the panel
@@ -232,8 +234,10 @@ you give her a goal.
 
 - **Who she uses:** only agents that are installed, signed in, readable, under every limit (below the red line, 85%) and free.
   Claude works as a worker only when you turn on "Claude may work as a worker" in Settings (`constanceClaudeWorker`); bring-your-own-key
-  agents are never used, and Devin only on its free SWE-2 Flash model while that is free. She re-checks right before every handoff,
-  and no agent is the default.
+  agents are never used, and Devin only on a free model while one of its catalog free windows is open (`bin/devin-model.mjs`
+  picks whichever open window ends latest and matches a model your installed CLI lists); after every window has closed Devin is
+  off unless you turn on "may use my Devin plan quota" (`constanceDevinPlanQuota`), which spends your paid plan. She re-checks
+  right before every handoff, and no agent is the default.
 - **Sandbox:** every agent she starts runs inside bubblewrap (`bwrap`), because its permission prompts are off. It can write only
   the project folder, its own config and login folders, and a fresh temp folder. The rest of the system is read-only and your home
   starts empty: `~/.ssh`, `~/.config` (outside its own folder), Documents, your other projects, other agents' logins and Claude's
@@ -367,8 +371,9 @@ reset windows are cloud-only for both, so neither gets meters — each says so i
 Both keep file logins, not the keyring, so neither needs `constanceKeyringAgents`.
 
 For Constance, **Kilo Code is a free-only worker**: it runs `kilo run --auto -m kilo-auto/free`,
-up to 2 copies ranked right after Devin, and a run that reports a paid model or any cost over 0
-fails the job. **Freebuff is never delegated to** — its CLI has no headless mode (interactive TUI
+up to 2 copies, always the lowest-priority fallback — picked only when no other agent is
+available — and a run that reports a paid model or any cost over 0 fails the job. **Freebuff is
+never delegated to** — its CLI has no headless mode (interactive TUI
 only), so its tab is shown but it can't take work, and its sponsor banners are stripped from the
 text Constance reviews. The research behind both is in
 [docs/agents-freebuff-kilo.md](docs/agents-freebuff-kilo.md).
@@ -478,6 +483,9 @@ Agent ids: `claude`, `antigravity`, `grok`, `codex`, `copilot`, `cursor`, `openc
 `kimi`, `kiro`, `devin`, `amp`, plus the catalog agents (`qwen`, `vibe`, `dsh`,
 `mcode`). Back up `shell.json` before editing it, and restart
 the shell after changing a setting there.
+
+Every `constance*` setting — what it does, its default and where it lives — is listed in
+[docs/settings-reference.md](docs/settings-reference.md).
 
 ## Where the data comes from
 
@@ -598,7 +606,8 @@ rm -r ~/.local/state/omarchy/agent-usage-tabs
 
 That removes the plugin folder and its state folder (usage data, settings, Constance's
 jobs and log). It leaves nothing else behind: the handoff note it may have written stays in
-your repo unless you delete it.
+your repo unless you delete it. Per-project `.constance/` folders and the worktrees Constance
+made in your projects also stay — `C uninstall` removes them.
 
 ## Support
 
