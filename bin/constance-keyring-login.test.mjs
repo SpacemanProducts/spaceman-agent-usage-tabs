@@ -1,12 +1,12 @@
 // Tests for bin/constance-keyring-login.mjs. The host lookup is faked through
-// deps.run, so no real secret-tool or keyring is ever touched. A separate job
-// adds the fake-secret-tool integration pass (spawning a real `secret-tool`
-// stub on PATH); this file covers the module's own logic.
+// deps.run, so no real secret-tool or keyring is ever touched; the last block
+// runs the real defaultRun against a fake `secret-tool` stub placed first on
+// PATH in a mktemp dir — still never the real keyring.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AGENTS, prepareLogin, redact } from "./constance-keyring-login.mjs";
+import { AGENTS, defaultRun, prepareLogin, redact } from "./constance-keyring-login.mjs";
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "keyring-login-"));
 const jobTmp = path.join(root, "jobtmp");
@@ -144,6 +144,63 @@ try {
     const r = prepareLogin({ agent: "copilot", settings: on("copilot"), jobTmp, deps: { run: () => "\n" } });
     assert.equal(r.ok, false);
     assert.match(r.reason, /returned no secret/);
+  }
+
+  // ---------- end-to-end: real defaultRun + prepareLogin against a fake
+  // `secret-tool` stub first on PATH. The stub prints a fake token for the
+  // exact antigravity lookup attributes and exits 1 for anything else; it
+  // records its argv so the test can prove the token never travels on argv.
+  {
+    const e2eRoot = fs.mkdtempSync(path.join(os.tmpdir(), "keyring-e2e-"));
+    const fakeBin = path.join(e2eRoot, "bin");
+    const e2eTmp = path.join(e2eRoot, "jobtmp");
+    const argvLog = path.join(e2eRoot, "argv.log");
+    const e2eToken = "e2e-fake-token-9f8e7d6c";
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.mkdirSync(e2eTmp, { recursive: true });
+    const stubPath = path.join(fakeBin, "secret-tool");
+    fs.writeFileSync(stubPath, [
+      "#!/bin/sh",
+      `printf '%s\\n' "$@" > ${JSON.stringify(argvLog)}`,
+      'if [ "$1" = lookup ] && [ "$2" = service ] && [ "$3" = gemini ] && [ "$4" = username ] && [ "$5" = antigravity ] && [ "$#" -eq 5 ]; then',
+      `  printf '%s\\n' ${JSON.stringify(e2eToken)}`,
+      "  exit 0",
+      "fi",
+      "exit 1",
+      "",
+    ].join("\n"), { mode: 0o755 });
+    fs.chmodSync(stubPath, 0o755);
+
+    const savedPath = process.env.PATH;
+    process.env.PATH = fakeBin + path.delimiter + savedPath;
+    try {
+      // defaultRun itself: stdout carries the secret, argv only the attributes.
+      const attrs = AGENTS.antigravity.lookup.flatMap(([k, v]) => [k, v]);
+      assert.equal(defaultRun(attrs), e2eToken + "\n");
+
+      const logged = fs.readFileSync(argvLog, "utf8");
+      assert.ok(logged.includes("lookup") && logged.includes("gemini") && logged.includes("antigravity"), "argv holds lookup attributes");
+      assert.ok(!logged.includes(e2eToken), "the token never appears on secret-tool argv");
+      assert.throws(() => defaultRun(["service", "not-gemini"]), "stub exits 1 on wrong attributes");
+
+      // Full prepareLogin with no deps.run: the real defaultRun is used.
+      const r = prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp: e2eTmp });
+      assert.equal(r.ok, true);
+      assert.equal(r.files.length, 1);
+      const p = r.files[0];
+      assert.equal(path.dirname(p), e2eTmp);
+      assert.equal(fs.readFileSync(p, "utf8"), e2eToken, "0600 file holds the looked-up secret");
+      assert.equal(fs.statSync(p).mode & 0o777, 0o600);
+      assert.equal(r.dest, "$HOME/.gemini/antigravity-cli/antigravity-oauth-token", "file delivery carries the sandbox dest");
+      assert.equal(AGENTS.antigravity.dest, r.dest);
+      assert.ok(!fs.readFileSync(argvLog, "utf8").includes(e2eToken), "token still absent from argv after prepareLogin");
+      r.cleanup();
+      assert.ok(!fs.existsSync(p), "cleanup unlinks the file");
+      r.cleanup(); // safe twice
+    } finally {
+      process.env.PATH = savedPath;
+      fs.rmSync(e2eRoot, { recursive: true, force: true });
+    }
   }
 
   console.log("constance-keyring-login: tests passed");
