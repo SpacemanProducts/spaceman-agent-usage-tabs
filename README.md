@@ -33,6 +33,20 @@ The header has four square buttons, all the same style: **+** (add an account), 
 (Constance) and the gear (settings). All four open as **their own screen**: the agent chips and usage meters are
 hidden, only that screen's options are shown, and a **Back** button in the header returns to the normal view.
 
+## What's new in 1.59.0
+
+The big Constance release — full detail in [CHANGELOG.md](CHANGELOG.md):
+
+- **Model catalog** (`model-catalog.json`): per-agent plans, pools, tiers and free windows in one editable JSON; live CLI lists still win.
+- **Plan detection + "Re-check plans"** (`bin/plan-detect.mjs`): login signals map to an exact plan, owner picks kept; the button sits in Settings.
+- **Lead Chef picker**: choose the lead's model under the Brain chips (`PanelLeadChefPicker.qml`).
+- **Five lead-capable agents**: Claude, Codex, Grok, Antigravity and Copilot can all hold her brain (`LEAD_CANDIDATES` in `bin/constance-leadpick.mjs`).
+- **`C doctor`**: a plain-words setup check per agent, each failure with the exact fix.
+- **`C uninstall`**: removes Constance's state, worktrees and per-project `.constance/` folders — dry run by default, `--yes` deletes.
+- **`C joblog --export`**: her per-job launch log as jsonl or csv, straight to a file if you like.
+- **Scoreboard**: job outcomes per agent (and per agent+model) over this goal, today or this week.
+- **First-run card**: on a new machine she asks once — brain, per-agent plan and sandbox level — before the first real job.
+
 ## Quick start (new to Omarchy?)
 
 Omarchy is a Linux desktop with a bar across the top of the screen. This plugin adds an
@@ -210,13 +224,16 @@ Dark and light:
 ### Constance, the quarterback
 
 The big **C** button opens **Constance**. Tell her a goal once, in plain words ("add a dark mode switch"), pick
-the folder, and press **Give it to Constance**. She runs in the background as Claude Code (Opus) on your Claude plan, breaks the goal
-into pieces, hands the routine ones to free agents, reviews everything that comes back, and writes a short report. She only runs when
+the folder, and press **Give it to Constance**. Her brain — the Lead Chef — can be Claude, Codex, Grok, Antigravity or Copilot:
+you pick it under **Brain** (setting `constanceBrain`), and with no pick a default lead is chosen from the plans your agents'
+logins report (`defaultBrain` in `bin/constance-leadpick.mjs`, called from `bin/constance-ctx.mjs`). She breaks the goal into
+pieces, hands the routine ones to free agents, reviews everything that comes back, and writes a short report. She only runs when
 you give her a goal.
 
-- **Who she uses:** only agents that are installed, signed in, readable, under every limit (below the red line, 85%) and free. Claude
-  is Constance herself, so it is never a worker; bring-your-own-key agents are never used, and Devin only on its free SWE-2 Flash model
-  while that is free. She re-checks right before every handoff, and no agent is the default.
+- **Who she uses:** only agents that are installed, signed in, readable, under every limit (below the red line, 85%) and free.
+  Claude works as a worker only when you turn on "Claude may work as a worker" in Settings (`constanceClaudeWorker`); bring-your-own-key
+  agents are never used, and Devin only on its free SWE-2 Flash model while that is free. She re-checks right before every handoff,
+  and no agent is the default.
 - **Sandbox:** every agent she starts runs inside bubblewrap (`bwrap`), because its permission prompts are off. It can write only
   the project folder, its own config and login folders, and a fresh temp folder. The rest of the system is read-only and your home
   starts empty: `~/.ssh`, `~/.config` (outside its own folder), Documents, your other projects, other agents' logins and Claude's
@@ -539,7 +556,7 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   | Claude | Claude Code with permission prompts off (her own CLI) |
   | Copilot | narrow allow rules (node, git, file writes; git push and rm denied) |
   | Codex | approvals and sandbox bypassed (`codex exec` has no allow rules, and its OS sandbox would be inherited by the workers she launches) |
-  | Grok | `bypassPermissions` (its `--allow` rule syntax is undocumented, so narrow rules are unverified) |
+  | Grok | `bypassPermissions` (its `--allow`, `--deny`, `--permission-mode` and `--sandbox` flags are documented in `grok --help`, but the lead still runs on the host with permissions bypassed) |
   | Antigravity | `--dangerously-skip-permissions` |
 
 - **Done files** are written in the job's own sandbox `/tmp`, never inside the project.
