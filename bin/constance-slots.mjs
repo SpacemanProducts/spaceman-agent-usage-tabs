@@ -55,32 +55,13 @@ export function lockedFiles(jobs, now = Date.now()) {
   return out;
 }
 
-// Checklist items that already have open work, for spreading new tasks:
-// { "1": 2, "3": 1 } counts the jobs tagged with each item whose files are
-// still claimed (the same open set as lockedFiles — queued, running, in
-// review). Untagged jobs count toward nothing; a caller that knows the goal
-// has one item can treat every job as item 1 itself (jobItems does that).
-const itemNumbers = (v) => {
-  const list = Array.isArray(v) ? v : String(v ?? "").split(/[,\s]+/);
-  return [...new Set(list.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
-};
-
-export function itemsInProgress(jobs, now = Date.now()) {
-  const counts = {};
-  for (const j of jobs || []) {
-    if (!j || typeof j !== "object" || !claimsFiles(j, now)) continue;
-    for (const n of itemNumbers(j.items)) counts[n] = (counts[n] || 0) + 1;
-  }
-  return counts;
-}
-
 export const READY_MAX = 15;
 // Plan while there is still room: a free session slot, fewer than READY_MAX
 // ready tasks queued, at least one open checklist item, and no planning step
 // already running. Jobs may be in flight — planning refills free slots
 // instead of waiting for everything to land. Each argument takes a number or
-// a list (openItems/readyTasks arrive as checklist/queue arrays) or an
-// itemsInProgress-style { item: count } map; planning is a boolean or a list
+// a list (openItems/readyTasks arrive as checklist/queue arrays) or a
+// { item: count } map; planning is a boolean or a list
 // of running planning steps.
 const count = (v) => (Array.isArray(v) ? v.length : v && typeof v === "object" ? Object.keys(v).length : Number(v) || 0);
 export function shouldPlan({ freeSlots: slots = 0, readyTasks = 0, openItems = 0, planning = false } = {}) {
