@@ -93,6 +93,14 @@ These are read by the code but are not ordinary user settings.
 
 Not ours: `bin/qwen-usage.mjs:92` also reads `settings.json`, but that is the
 **Qwen agent's own** config file (for its runtime dir), not a Cook Meter setting.
+The same goes for the other agents' own files:
+
+- `bin/grok.mjs:29` reads Grok's own `~/.grok/settings_cache.json` (`$GROK_HOME`
+  honoured) for `settings.subscription_tier_display` — the plan name on the tab.
+- `bin/plan-signals.mjs:94-108` (`grokSignals`) reads that same Grok
+  `settings_cache.json` payload for plan detection.
+- `bin/plan-detect.mjs:86-87` picks Grok's `settings.subscription_tier_display`
+  out of the signals those readers collected, as a plan-report candidate.
 
 ## Settings not shown in the Settings screen
 
