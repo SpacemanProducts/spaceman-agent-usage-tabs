@@ -20,6 +20,10 @@
 //   check N [--note TEXT]       tick checklist item N that she did herself
 //   needs-owner TEXT            the goal ends needing the owner: the goal queue stops instead of moving on
 //   job ID                      one job in full (prompt, report, review, its log lines) for the panel's card
+//   joblog [--format jsonl|csv] [--since ISO-DATE] [--export FILE]
+//                               her per-job launch log (already redacted, never tokens):
+//                               print it, or write the same text to FILE — never inside the
+//                               plugin folder, where a write would reload the shell
 //   goals [add --goal T --dir D | rm ID | edit ID [--goal T] [--dir D] | move ID up|down|top|N | next]
 //                               the owner's goal queue (the panel's GOAL QUEUE); no subcommand lists it
 //   note TEXT                   a line in the owner's log
@@ -34,6 +38,12 @@
 //   split [--goal TEXT] [--dir D]   autosplit a goal into delegate-ready jobs, as JSON
 //   spec KIND --what ... --files ... --accept ...   fill a job-spec template, as text
 //   drive                       (internal) the background loop that runs her and paces her
+//   doctor [--json]             agent setup check: installed, signed in, limits readable,
+//                               plan, models, sandbox — plain words with a fix per failure
+//   uninstall [--reset|--uninstall] [--yes]
+//                               dry-run plan of the plugin/Constance state that would go
+//                               (--reset keeps settings and meter data; --uninstall takes
+//                               the whole plugin state dir); --yes really removes
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -59,13 +69,18 @@ import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
+import { judgeResult } from "./agy-headless.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
+import { doctor, formatReport, redact } from "./constance-doctor.mjs";
+import { realProbes } from "./constance-doctor-probes.mjs";
+import { main as uninstallMain } from "./constance-uninstall.mjs";
+import { exportLog } from "./constance-joblog.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
-import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory } from "./constance-ctx.mjs";
+import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 
 // constance-atomic.test.mjs imports this file for writeAtomic/alive.
@@ -104,7 +119,7 @@ function sweep() {
       // it only counts once the agent is gone AND the file has sat unparseable
       // for DONE_FILE_STALE_MS, so a healthy run is never finished on a torn read.
       let awaitingDone = false;
-      try { done = JSON.parse(fs.readFileSync(f, "utf8")); j.finishedAt = fs.statSync(f).mtimeMs; source = "done-file"; }
+      try { done = JSON.parse(fs.readFileSync(f, "utf8")); j.finishedAt = Date.now(); source = "done-file"; }
       catch {
         if (fs.existsSync(f)) {
           let age = Infinity;
@@ -137,6 +152,7 @@ function sweep() {
     try {
       // A kilo run that billed fails on the spot: no guard, commit, retry or self-merge.
       if (kiloPaidFail(j)) { dropJobTmp(j); continue; }
+      if (agyJudgeFail(j)) { dropJobTmp(j); continue; }
       guardFinished(j); commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
     finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
@@ -331,6 +347,34 @@ function kiloPaidFail(j) {
   return v;
 }
 
+// Every finished antigravity job gets its job log judged like the driver's
+// brain runs (judgeResult in agy-headless.mjs), done file or not: the done
+// file is the worker's own claim, so the log is still the truth — a denied
+// approval can exit 0 with a non-ok JSON status, and a run that wrote a done
+// file after a failed result still fails. stdout and stderr share the job
+// log's fd, so it is passed merged:true (text outside the last JSON object
+// still feeds the denial/wall checks). Worker jobs never record an exit
+// code (the launcher detaches), so 0 is passed and the verdict rests on the
+// JSON status field and the denial/wall lines in the log, never on the exit
+// code. A failed
+// verdict marks the job failed with the judge's reason even when a done file
+// exists, and reported token counts are kept on the job for the token meter.
+// Returns the verdict, or null when the job isn't an antigravity job.
+function agyJudgeFail(j) {
+  if (j.agent !== "antigravity") return null;
+  let text = "";
+  try { text = fs.readFileSync(j.log, "utf8"); } catch { text = tailFile(j.log, 65536); }
+  const code = Number.isFinite(j.exitCode) ? j.exitCode : Number.isFinite(j.code) ? j.code : 0;
+  const judged = judgeResult({ code, stdout: text, merged: true });
+  const t = judged.tokens;
+  const n = t && (Number.isFinite(t.total) ? t.total : Number.isFinite(t.input) && Number.isFinite(t.output) ? t.input + t.output : null);
+  if (n !== null) store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.tokens = { ...(x.tokens || {}), n, at: Date.now() }; });
+  if (judged.ok) return null;
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished") { x.status = "failed"; x.reviewNote = judged.why; } });
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} failed: ${judged.why}` });
+  return judged;
+}
+
 // After a delegated run ends, check it stayed inside its guardrails: only its
 // allowed files changed, and the home/projects lists match the pre-run
 // snapshot. A violation reverts the run's bad commits (nothing is ever deleted or
@@ -483,7 +527,7 @@ function withMemory(fn) {
     return { out };
   });
   if (r.none) fail("No goal is running, so there is no handoff to change.");
-  try { renderHandoffNow(); } catch {}
+  try { renderHandoffNow(); } catch (e) { try { store.log({ kind: "note", text: `handoff render failed: ${e.message}` }); } catch {} }
   return r.out;
 }
 function handoffCmd() {
@@ -584,7 +628,7 @@ function startGoal() {
 // Keep the goal that just ended in history.jsonl (once per goal), with its tokens kept first.
 function recordHistory(fresh = true) {
   let records = [];
-  try { records = keepTokens(fresh); } catch {}
+  try { records = keepTokens(fresh); } catch (e) { try { store.log({ kind: "note", text: `token counts failed: ${e.message}` }); } catch {} }
   const s = store.read();
   if (!s.goal || ["running", "paused"].includes(s.goal.status)) return null;
   if (readHistory().some((r) => r.id === s.goal.id)) return null;
@@ -793,8 +837,8 @@ function stopAll() {
     releaseForGoal({ instance: instId(), dir: g.dir, shared, pid: process.pid });
   }
   store.log({ kind: "stopped", text: "Stop pressed: Constance and every job halted." });
-  try { renderHandoffNow(); } catch {}   // the project keeps a true handoff for the next goal
-  try { recordHistory(false); } catch {}   // halted workers' counts were kept above
+  try { renderHandoffNow(); } catch (e) { try { store.log({ kind: "note", text: `handoff render failed: ${e.message}` }); } catch {} }   // the project keeps a true handoff for the next goal
+  try { recordHistory(false); } catch (e) { try { store.log({ kind: "note", text: `history record failed: ${e.message}` }); } catch {} }   // halted workers' counts were kept above
   out("Stopped.");
 }
 
@@ -825,6 +869,51 @@ const remoteFile = () => path.join(store.dir, "remote-status.txt");
 // commands also use, the handoff re-render, and the owner-facing notices.
 bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir, beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile });
 
+// `doctor`: the plain-words setup check for the agents she may hand work to
+// (constance-doctor.mjs's rows over constance-doctor-probes.mjs's real probes).
+// Read-only and offline: the probes stat PATH, run `<bin> --version` under a
+// 5 s cap and read the data.json/settings.json records already on disk —
+// nothing is collected fresh, no credential file is opened. The report (and
+// the --json rows) always go through redact() before printing.
+function doctorCmd() {
+  const rows = doctor(realProbes({ data: readData(), settings: readSettings() }));
+  if (process.argv.includes("--json")) return out(redact(JSON.stringify(rows, null, 2)));
+  out(redact(formatReport(rows)));
+}
+
+// `uninstall`: constance-uninstall.mjs's plan/run/main. Its own flags pass
+// through (--yes really removes, dry run otherwise); the command's --reset and
+// --uninstall spellings become its --scope values.
+function uninstallCmd() {
+  const rest = [];
+  for (let i = 3; i < process.argv.length; i++) {
+    const a = process.argv[i];
+    if (a === "--reset" || a === "--uninstall") rest.push("--scope", a.slice(2));
+    else rest.push(a);
+  }
+  process.exit(uninstallMain(rest));
+}
+
+// `joblog`: her per-job launch log (bin/constance-joblog.mjs's job-log.jsonl —
+// records are already redacted there, so nothing here can print a token).
+// Prints jsonl to stdout by default; --format csv, --since DATE and
+// --export FILE (a write inside the plugin folder would reload the shell, so
+// it is refused) are the only options.
+function joblogCmd() {
+  const format = arg("--format") || "jsonl";
+  if (format !== "jsonl" && format !== "csv") fail("Usage: joblog [--format jsonl|csv] [--since ISO-DATE] [--export FILE]");
+  const since = arg("--since") || null;
+  const file = arg("--export");
+  const text = exportLog(store.dir, { format, since });
+  if (!file) { process.stdout.write(text); return; }
+  const target = path.resolve(file);
+  const plugins = path.join(process.env.HOME || "", ".config", "omarchy", "plugins");
+  if (plugins && (target === plugins || target.startsWith(plugins + path.sep)))
+    fail(`Refusing to write inside the plugin folder (${plugins}): a write there reloads the shell.`);
+  try { writeAtomic(target, text); } catch (e) { fail(`could not write ${target}: ${e && e.message ? e.message : e}`); }
+  out(`wrote ${target}`);
+}
+
 const cmd = process.argv[2];
 if (process.argv[1] === SELF) {
   // A closed pipe (e.g. `status | head -1`) must end quietly, not with an 'write EPIPE' stack trace.
@@ -833,6 +922,9 @@ if (process.argv[1] === SELF) {
   // (spawned by maybeFullSuite). The command table lives in
   // constance-commands.mjs, which doesn't know it, so it is intercepted here.
   if (cmd === "fullsuite") await fullSuiteRun();
+  else if (cmd === "doctor") doctorCmd();
+  else if (cmd === "uninstall") uninstallCmd();
+  else if (cmd === "joblog") joblogCmd();
   else await dispatch(cmd, {
     start: startGoal, drive, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,

@@ -74,10 +74,10 @@ export function checkStuck() {
       store.log({ kind: "stuck", job: j.id, agent: j.agent, worker: j.worker, text: `looks stuck: ${j.stuck.reason}.` });
       let auto = "";
       if (!j.handedFrom && autoTakeoverOn(readMilk(readSettings()))) {
-        try { takeOver(j.id, { auto: true, reason: `it looked stuck: ${j.stuck.reason}` }); auto = "handed to Opus automatically"; }
-        catch (e) { store.log({ kind: "note", job: j.id, agent: j.agent, text: `not handed to Opus automatically: ${e.message}` }); }
+        try { takeOver(j.id, { auto: true, reason: `it looked stuck: ${j.stuck.reason}` }); auto = "handed to the Lead Chef automatically"; }
+        catch (e) { store.log({ kind: "note", job: j.id, agent: j.agent, text: `not handed to the Lead Chef automatically: ${e.message}` }); }
       }
-      tellOwner(`Job ${j.id} looks stuck`, `${who}: ${j.stuck.reason}. ${auto ? "Lead Chef intensity is high, so it was " + auto + "." : j.handedFrom ? "Opus already has it; you may want to stop it." : "Open her panel and press Give it to Opus."}`);
+      tellOwner(`Job ${j.id} looks stuck`, `${who}: ${j.stuck.reason}. ${auto ? "Lead Chef intensity is high, so it was " + auto + "." : j.handedFrom ? "The Lead Chef already has it; you may want to stop it." : "Open her panel and press Give it to the Lead Chef."}`);
     }
   } catch (e) { store.log({ kind: "note", text: `Stuck check skipped: ${e.message}` }); }
 }
@@ -98,11 +98,11 @@ function waitGone(pid, needle, ms = 5000) {
 export function takeOver(id, { auto = false, reason = "" } = {}) {
   const g = store.read().goal;
   if (!g || !["running", "paused"].includes(g.status)) throw new Error("No goal is running.");
-  if (practiceMode()) throw new Error("Practice mode is on: nothing launches, so nothing can go to Opus.");
+  if (practiceMode()) throw new Error("Practice mode is on: nothing launches, so nothing can go to the Lead Chef.");
   const blocked = opusBlocked(claudeOf(readData()), { auto });
-  if (blocked) throw new Error(`Opus can't take it now: ${blocked}.`);
+  if (blocked) throw new Error(`The Lead Chef can't take it now: ${blocked}.`);
   const box = boxProblem(OPUS.agent);
-  if (box) throw new Error(`Opus can't run sandboxed: ${box}.`);
+  if (box) throw new Error(`The Lead Chef can't run sandboxed: ${box}.`);
   // Claim it: "waiting" keeps the sweep off it while the worker stops, and Stop still covers it.
   const j = store.update((s) => {
     const x = s.jobs.find((k) => k.id === id);
@@ -111,7 +111,7 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
     x.status = "waiting"; x.handingOver = Date.now();
     return { ...x };
   });
-  if (j.problem) throw new Error(`Can't give it to Opus: ${j.problem}.`);
+  if (j.problem) throw new Error(`Can't give it to the Lead Chef: ${j.problem}.`);
   const back = (extra = {}) => store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) { x.status = "running"; delete x.handingOver; Object.assign(x, extra); } });
   if (alive(j.pid, cliOf(j))) killGroup(j.pid);
   waitGone(j.pid, cliOf(j));
@@ -121,7 +121,7 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
   const workerTokens = store.read().jobs.find((k) => k.id === id)?.tokens ?? null;
   const rd = runDir(j);
   const from = j.worker || (readData().agents || []).find((a) => a.id === j.agent)?.name || j.agent;
-  const why = reason || (auto ? "it looked stuck" : "the owner handed it to Opus");
+  const why = reason || (auto ? "it looked stuck" : "the owner handed it to the Lead Chef");
   const { diff, untracked } = partialDiff(rd, j.guardBefore?.head || "");
   const logTail = lastLines(readTail(j.log));
   const prompt = takeoverPrompt({ prompt: j.prompt, from, reason: why, diff, untracked, logTail });
@@ -133,7 +133,7 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
     // done file in the sandbox tmp, since the worktree's .constance/ is read-only.
     const doneDir = j.doneInTmp || !j.worktree ? tmp : rd;
     fs.mkdirSync(path.join(doneDir, ".constance"), { recursive: true });
-    fs.appendFileSync(logPath, `\n--- ${new Date().toISOString()} ${from} stopped; handed to Opus (${why}) ---\n`);
+    fs.appendFileSync(logPath, `\n--- ${new Date().toISOString()} ${from} stopped; handed to the Lead Chef (${why}) ---\n`);
     const fd = fs.openSync(logPath, "a");
     try {
       const b = sandboxLaunch(opusCommand(prompt), { agent: OPUS.agent, dir: rd, tmp, env: ENV, keyringAgents: [] });
@@ -143,9 +143,9 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
     } finally { fs.closeSync(fd); }
   } catch (e) {
     // The worker is already stopped: the job goes on to the sweep as an exit without a done file.
-    back({ tmp, summaryNote: `Opus couldn't launch: ${e.message}` });
-    store.log({ kind: "note", job: id, agent: j.agent, worker: j.worker, text: `Job ${id} could not go to Opus: ${e.message}. Its worker was stopped, so it goes to review as it is.` });
-    throw new Error(`Opus couldn't launch: ${e.message}`);
+    back({ tmp, summaryNote: `The Lead Chef couldn't launch: ${e.message}` });
+    store.log({ kind: "note", job: id, agent: j.agent, worker: j.worker, text: `Job ${id} could not go to the Lead Chef: ${e.message}. Its worker was stopped, so it goes to review as it is.` });
+    throw new Error(`The Lead Chef couldn't launch: ${e.message}`);
   }
   const now = Date.now();
   const kept = store.update((s) => {
@@ -160,7 +160,7 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
     return true;
   });
   if (!kept) { killGroup(child.pid); throw new Error(`job ${id} was stopped during the handover.`); }
-  store.log({ kind: "takeover", job: id, agent: OPUS.agent, worker: OPUS.worker, files: j.files || [], text: `${from} stopped and Opus took over${auto ? " automatically" : ""} (${why}).` });
+  store.log({ kind: "takeover", job: id, agent: OPUS.agent, worker: OPUS.worker, files: j.files || [], text: `${from} stopped and the Lead Chef took over${auto ? " automatically" : ""} (${why}).` });
   return { id, from };
 }
 
@@ -168,6 +168,6 @@ export function takeoverCmd() {
   const id = Number(process.argv[3]);
   if (!Number.isInteger(id) || id < 1) fail("Usage: takeover ID");
   hooks.sweep();
-  try { const r = takeOver(id); out(`Opus took over job ${id} from ${r.from}. Its card shows Opus now; it is reviewed like any other job.`); }
+  try { const r = takeOver(id); out(`The Lead Chef took over job ${id} from ${r.from}. Its card shows the Lead Chef now; it is reviewed like any other job.`); }
   catch (e) { fail(e.message); }
 }

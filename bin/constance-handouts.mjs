@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
+import { EFFORTS, checkModel } from "./agy-headless.mjs";
 import { roomForCopy, readMachine, PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { handoffPrompt, doneFile, conflicts, stateDir } from "./constance-jobs.mjs";
 import { INSTANCES, stateDir as instStateDir, sharedDir, nextJobId, branchFor as instBranchFor, worktreeFor as instWorktreeFor, claimRepo, repoHolder } from "./constance-instances.mjs";
@@ -22,6 +23,8 @@ import { markTaken, openItems as openBacklog } from "./constance-backlog.mjs";
 import { refill } from "./constance-refill.mjs";
 import { worktreeFor, branchFor } from "./constance-worktree.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
+import { resolveLevel } from "./constance-levels.mjs";
+import { jobRecord, appendRecord } from "./constance-joblog.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
 import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
 import { readScorecard, scoreRows, sizeHint } from "./constance-scorecard.mjs";
@@ -30,7 +33,11 @@ import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
 import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
-import { store, ENV, arg, out, fail, writeAtomic, readData, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents } from "./constance-ctx.mjs";
+import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, devinPickNow, planObjOf } from "./constance-ctx.mjs";
+import { routeJob } from "./constance-planroute.mjs";
+import { loadCatalog } from "./model-catalog.mjs";
+import { mayLaunchReal } from "./constance-firstrun.mjs";
+import { readCliHelp, flagNotesFor } from "./constance-clihelp.mjs";
 
 export { isProtectedPath, cleanupRejected };
 
@@ -286,10 +293,14 @@ export function copyRoom(s, agent, machine) {
 // ramp up: when the machine has no room yet (constance-ramp.mjs), the job is
 // held — its files and number stay reserved — and releaseHeld() starts it later.
 // Throws with a human reason on any refusal; returns { job, who, verdict, practice, held }.
-export function handOut({ agent, task, files = [], preferCopy = 0, items = [], title = "", againOf = null }) {
+export function handOut({ agent, task, files = [], preferCopy = 0, items = [], title = "", againOf = null, routing = null, model = "" }) {
+  if (!routing) routing = routeFor(agent, files);
   const g = store.read().goal;
   if (!g || g.status !== "running") throw new Error("No goal is running (stopped or paused), so nothing is handed out.");
   if (!agent || !task) throw new Error("delegate needs --agent ID and --task TEXT");
+  // First run: no real job launches until the owner confirmed the setup card
+  // (brain, plan, sandbox). Practice handoffs launch nothing, so they pass.
+  if (!practiceMode()) { const gate = mayLaunchReal(readSettings()); if (!gate.ok) throw new Error(gate.why); }
   const banned = files.filter(isProtectedPath);
   if (banned.length) throw new Error(`Only Constance writes ${banned.join(", ")}: no worker may be given .git/ or .constance/ files.`);
   // Second-try rule: work sent back twice is never resent as it was; it is split
@@ -313,7 +324,13 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
   const account = verdict.accountId ? { id: verdict.accountId, label: verdict.account } : null;
   // Per-project rules are read fresh for every handoff; guardrails go to every
   // delegated agent (they are all fast/free models).
-  const extra = rulesBlock(readProjectRules(dir)) + "\n" + guardrailBlock(files);
+  let extra = rulesBlock(readProjectRules(dir)) + "\n" + guardrailBlock(files);
+  // Item 4: the project's CLI help dump is the installed truth for flags; the
+  // worker gets its own CLI's sections. Any failure only skips the block.
+  try {
+    const notes = flagNotesFor(agent, readCliHelp(dir));
+    if (notes) extra += `\n\nYour CLI's flags (from .constance/cli-help.txt, the installed truth):\n${notes}`;
+  } catch {}
   const limit = limitOf(agent);
   const machine = readMachine();
   const copyJob = limit > 1 && files.length > 0 && !practice;
@@ -335,6 +352,7 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
     const j = { id, goal: g.id, agent, account, repo: dir, dir, files, task, status: practice ? "finished" : room.ok ? "waiting" : "held", createdAt: Date.now(), doneInTmp: true };
     if (items.length) j.items = items;
     if (title) j.title = String(title).trim().slice(0, 80);
+    if (model) j.model = String(model).trim();
     if (Number.isFinite(againOf) && againOf > 0) j.againOf = againOf;
     if (useCopy) { j.copy = copy; j.worker = worker; j.worktree = wtFor(id); j.branch = brFor(id); }
     if (!room.ok) j.heldReason = room.reason;
@@ -357,6 +375,9 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
       : handoffPrompt(j, promptExtra);
     const body = built.split(doneFile(asCopy ? wt : dir, id)).join(doneFile("/tmp", id));
     j.prompt = brief ? `Repo brief:\n${brief}\n\n${body}` : body;
+    // Plan-aware routing advice (routeFor, on every handoff path): why the job went where it
+    // did. Advice, never a decision — it rides on the job for the panel.
+    if (routing) { if (routing.route) j.route = routing.route; j.routeWhy = routing.why; if (routing.kind) j.routeKind = routing.kind; }
     s.jobs.push(j);
     return j;
   });
@@ -386,6 +407,58 @@ export function handOut({ agent, task, files = [], preferCopy = 0, items = [], t
   return { job, who, verdict, practice: false };
 }
 
+// `agy models` text rebuilt from the collector's cached live list
+// (live-models.json keeps the parsed "id<TAB>name" pairs checkModel parses).
+// "" when nothing is cached — an empty list can never vouch for a model, and
+// launchJob never runs `agy models` itself (no CLI, no network, no keyring).
+function agyModelsText() {
+  try {
+    const ms = JSON.parse(fs.readFileSync(path.join(STATE, "live-models.json"), "utf8"))?.antigravity?.models;
+    if (!Array.isArray(ms)) return "";
+    return ms.filter((m) => m && m.id).map((m) => `${m.id}\t${m.name || m.id}`).join("\n");
+  } catch { return ""; }
+}
+
+// The options object launchCommand() gets for one job. Antigravity is the only
+// worker whose headless args take options today (bin/agy-headless.mjs
+// buildArgs): effort comes from the owner's constanceWorkerEffort setting and
+// only a real EFFORTS value is passed — anything else or unset launches with
+// agy's own default, never a guess. A job's model is passed only when the
+// agent's live list proves it through checkModel; an unproven model throws,
+// so the job is refused with a clear reason instead of launched into agy's
+// exit-1 unknown-model path. Every other agent gets {} — unchanged launches.
+// Devin: pickDevinModel's verdict (devinPickNow) decides the model. No cached
+// live list means nothing to check, so today's free-model pin stays ({}). An
+// open free window pins its confirmed id; on: true with no model means the
+// owner allowed plan quota and Devin runs its own default (model null drops
+// --model). Anything else (window ended, no opt-in) refuses the launch with why.
+// The job log's model: the job's own (routed/explicit) model, else the one
+// jobLaunchOpts picked (Devin's free-window pin), else null = unknown.
+export function recordModel(job, lopts) {
+  const pick = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  return pick(job?.model) ?? pick(lopts?.model);
+}
+
+export function jobLaunchOpts(job, pick = devinPickNow) {
+  if (job?.agent === "devin") {
+    const p = pick();
+    if (p === undefined) return {};
+    if (p && p.on === true) return { model: typeof p.model === "string" && p.model ? p.model : null };
+    throw new Error(`Devin has no free model right now (${(p && p.why) || "unknown"}); not launched`);
+  }
+  if (job?.agent !== "antigravity") return {};
+  const opts = {};
+  const effort = String(readSettings().constanceWorkerEffort ?? "").trim().toLowerCase();
+  if (EFFORTS.includes(effort)) opts.effort = effort;
+  const want = typeof job.model === "string" ? job.model.trim() : "";
+  if (want) {
+    const chk = checkModel(want, agyModelsText());
+    if (!chk.ok) throw new Error(`model "${want}" is not in agy's live model list (${chk.why}); not launched`);
+    opts.model = chk.id;
+  }
+  return opts;
+}
+
 // Starts a reserved job (status "waiting"): worktree for a copy, done-file setup,
 // guard snapshot, then the sandboxed agent. Throws (and marks the job stopped)
 // when it can't launch.
@@ -397,6 +470,16 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
     store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); if (j) { j.status = "stopped"; j.summary = `(not launched: ${noDir})`; } });
     store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${noDir}` });
     throw new Error(`refusing to launch a worker: ${noDir}`);
+  }
+  // A job's launch options are proven before anything is created: an
+  // Antigravity model the live list can't vouch for stops the job here, with
+  // no worktree, tmp folder or guard snapshot left behind.
+  let lopts = {};
+  try { lopts = jobLaunchOpts(job); }
+  catch (e) {
+    store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); if (j) { j.status = "stopped"; j.summary = `(not launched: ${e.message})`; } });
+    store.log({ kind: "note", job: job.id, agent, worker: job.worker, text: `Job ${job.id} not launched: ${e.message}` });
+    throw e;
   }
   // A copy job works in its own worktree but still shares the project's repo
   // with every instance, so before the worktree is created the repo is
@@ -463,6 +546,18 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   // A non-seated account's login lives in its own home: pin the CLI to it, and
   // that home is the agent's own, so it is writable inside the sandbox too.
   const acctEnv = accountEnv(agent, job.account?.id);
+  // How much of the worker sandbox this job gets (settings.json
+  // constanceSandboxLevels, constance-levels.mjs): copies always run strict —
+  // their worktree is a fresh branch, never a relaxed host run — and a
+  // project-folder job asks resolveLevel for its agent and folder. Any failure
+  // to read the level falls back to strict: never to the host.
+  let lvl;
+  if (job.worktree) {
+    lvl = { level: "strict", extraRead: [], network: false, banner: false, why: "copies always run in the standard sandbox" };
+  } else {
+    try { lvl = resolveLevel(readSettings(), agent, rd, Date.now(), { home: ENV.HOME, project: rd }); }
+    catch (e) { lvl = { level: "strict", extraRead: [], network: false, banner: false, why: `sandbox level unreadable: ${e.message}` }; }
+  }
   // Prompts are off, so the agent only ever runs inside the sandbox: write access
   // to this worktree (or project), its own config/login folders and a fresh temp
   // folder. If it can't be sandboxed, nothing launches.
@@ -485,7 +580,24 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       if (!fs.existsSync(cdir) && !insidePlugins(rd, ENV)) { try { fs.mkdirSync(cdir, { recursive: true }); excludeDoneFiles(rd); } catch {} }
       readOnly.push(cdir);
     }
-    box = sandboxLaunch(launchCommand(agent, job.prompt), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly });
+    if (lvl.level === "host") {
+      // The owner relaxed this one agent+folder to no sandbox at all (a timed,
+      // bannered level — constance-levels.mjs): the agent runs on the host with
+      // the full session, and every such run is logged.
+      // No sandbox means no /tmp mapping: the prompt's done-file path
+      // (/tmp/.constance/done-N.json) would land in the real /tmp, where the
+      // controller never looks. Point it at the job tmp and set TMPDIR to it,
+      // so a host run reports exactly like a sandboxed one.
+      const hostPrompt = job.prompt.split(doneFile("/tmp", job.id)).join(doneFile(doneDir, job.id));
+      const hostArgv = launchCommand(agent, hostPrompt, lopts);
+      if (!hostArgv) throw new Error(`${agent} has no launch command`);
+      box = { cmd: hostArgv, env: { ...ENV, ...acctEnv, TMPDIR: tmp } };
+      store.log({ kind: "host", job: job.id, agent, worker: job.worker, text: `Job ${job.id} ran on the host with no sandbox: ${lvl.why}` });
+    } else if (lvl.level === "extended") {
+      box = sandboxLaunch(launchCommand(agent, job.prompt, lopts), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly, extraRead: lvl.extraRead });
+    } else {
+      box = sandboxLaunch(launchCommand(agent, job.prompt, lopts), { agent, dir: rd, tmp, env: { ...ENV, ...acctEnv }, extraRw: Object.values(acctEnv), keyringAgents: keyringAgents(), readOnly });
+    }
   } catch (e) {
     fs.closeSync(fd);
     store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "stopped"; j.summary = `(not launched: ${e.message})`; });
@@ -495,8 +607,16 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   const [cmd, ...args] = box.cmd;
   const child = spawn(cmd, args, { cwd: rd, env: box.env, detached: true, stdio: ["ignore", fd, fd] });
   child.unref();
-  store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "running"; j.pid = child.pid; j.startedAt = Date.now(); j.log = logPath; });
+  store.update((s) => { const j = s.jobs.find((x) => x.id === job.id); j.status = "running"; j.pid = child.pid; j.startedAt = Date.now(); j.log = logPath; j.sandboxLevel = lvl.level; j.levelWhy = lvl.why; });
   store.log({ kind: "handoff", job: job.id, agent, worker: job.worker, account: accountLabel, files, text: job.task });
+  // The job log gets one record per launch (job-log.jsonl): the command with
+  // the prompt masked, the sandbox level and the model (null = unknown, never
+  // guessed). A failed write is a log line, never a launch failure.
+  try {
+    appendRecord(store.dir || stateDir(), jobRecord({ ...job, status: "running" }, { cmd: box.cmd, sandboxLevel: lvl.level, cwd: rd, model: recordModel(job, lopts) }));
+  } catch (e) {
+    store.log({ kind: "note", job: job.id, text: `job log not written: ${e.message}` });
+  }
 }
 
 // Held copies start by themselves, oldest first and one at a time per agent, as
@@ -529,11 +649,107 @@ export function releaseHeld() {
   return started;
 }
 
+// Which model a delegated job launches on (pure; the live list text is read
+// lazily). explicit wins; else route.model when route.agent === agent. Only
+// antigravity takes a model today, checked against `agy models` (checkModel):
+// an unknown explicit name is an error, an unknown routed one is dropped with a
+// note. Other agents keep their own default and get a note if a model was asked.
+export function launchModelFor(agent, explicit, route, liveText = () => "") {
+  const want = String(explicit || "").trim();
+  const routed = !want && route && route.agent === agent && typeof route.model === "string" ? route.model.trim() : "";
+  const name = want || routed;
+  if (!name) return { model: "", note: "" };
+  if (agent !== "antigravity") return { model: "", note: `model ${name} not applied: ${agent} launches on its own default` };
+  let text = "";
+  try { text = liveText() || ""; } catch {}
+  const chk = checkModel(name, text);
+  if (chk.ok) return { model: chk.id, note: routed ? `launched on routed model ${chk.id}` : "" };
+  if (want) throw new Error(`model "${want}" is not in agy's live model list (${chk.why})`);
+  return { model: "", note: `routed model ${name} not in agy's live list (${chk.why}), agy default used` };
+}
+
+// Live model names per agent from the collector's live-models.json (the file
+// agyModelsText() reads): { <agent>: [names and ids] }. Any read or parse
+// error gives {} plus a note, so routing says it could not prove a model live.
+function liveModelLists() {
+  try {
+    const d = JSON.parse(fs.readFileSync(path.join(STATE, "live-models.json"), "utf8"));
+    const live = {};
+    for (const [a, v] of Object.entries(d && typeof d === "object" && !Array.isArray(d) ? d : {})) {
+      const ms = Array.isArray(v?.models) ? v.models : [];
+      live[a] = [...new Set(ms.flatMap((m) => [m?.name, m?.id]).filter((x) => typeof x === "string" && x.trim()))];
+    }
+    return { live, note: "" };
+  } catch { return { live: {}, note: "live list unreadable" }; }
+}
+
+// Plan-aware routing advice (constance-planroute.routeJob) for every handoff
+// path — delegate, the ready queue, auto-retries: recorded on the job so the
+// panel can show why it went where it did. It is advice only — it never
+// changes who gets the job — and a routing error must never block a handoff.
+export const ROUTE_KINDS = ["routine", "hard"];
+export function routeFor(agent, files = [], kind = "routine") {
+  if (!ROUTE_KINDS.includes(kind)) kind = "routine";
+  try {
+    const d = readData(), brain = brainNow(), leadAgent = agentOf(d, brain.id);
+    const catalog = loadCatalog();
+    // The collector writes plan as a string label: build the object from planDetect + catalog.
+    const leadPlan = planObjOf(leadAgent, catalog);
+    // The collector names a limit by its title ("Claude/GPT Weekly"); the
+    // catalog's models point at pool ids ("claude-gpt"). Map each title to the
+    // lead's catalog pool (exact id, else the pool whose match regex fits the
+    // title), else keep the title. Several windows of one pool stay separate
+    // rows: routeJob rolls them up and needs every one under the line.
+    const catPools = Array.isArray(catalog?.agents?.[brain.id]?.pools) ? catalog.agents[brain.id].pools : [];
+    const poolOf = (title) => {
+      const t = title.toLowerCase();
+      for (const cp of catPools) if (typeof cp?.id === "string" && cp.id.toLowerCase() === t) return cp.id;
+      for (const cp of catPools) {
+        if (typeof cp?.id !== "string" || typeof cp?.match !== "string") continue;
+        try { if (new RegExp(cp.match, "i").test(title)) return cp.id; } catch { /* bad regex: skip it */ }
+      }
+      return title;
+    };
+    const pools = (Array.isArray(leadAgent?.limits) ? leadAgent.limits : []).flatMap((l) => {
+      const p = Number(l?.percent);
+      if (!Number.isFinite(p)) return [];
+      const title = typeof l.title === "string" && l.title.trim() ? l.title.trim() : "unknown";
+      const e = { agent: brain.id, pool: title === "unknown" ? title : poolOf(title), title, used: p > 1 ? p / 100 : p, resetsAt: l.resetsAt ?? null };
+      if (typeof l.window === "string" && l.window.trim()) e.window = l.window.trim();
+      return [e];
+    });
+    const { live, note } = liveModelLists();
+    const pick = routeJob({ kind, files }, {
+      lead: { agent: brain.id, model: brainTop(d, brain)?.name || null, plan: leadPlan },
+      pools,
+      catalog,
+      freeAgents: [{ agent, free: true, slotsFree: 1 }],
+      live,
+    }, Date.now());
+    const suggested = typeof pick?.agent === "string" && pick.agent ? pick.agent : null;
+    const why = `Went to ${agent}: ${pick?.why || ""}` + (suggested && suggested !== agent ? `; the lead picked ${agent} by hand` : "") + (note ? `; ${note}` : "");
+    return { route: { agent: suggested, model: pick?.model ?? null, pool: pick?.pool ?? null, why: pick?.why || "" }, why, kind };
+  } catch (e) {
+    return { route: null, why: `unknown: ${e.message}`, kind };
+  }
+}
+
 export function delegate() {
   const agent = arg("--agent"), task = arg("--task"), files = arg("--files").split(",").map((x) => x.trim()).filter(Boolean);
   const items = parseItemArg(arg("--item")), title = arg("--title"), againOf = Number(arg("--again")) || null;
+  const kind = arg("--kind") || "routine";
+  if (!ROUTE_KINDS.includes(kind)) fail(`--kind must be one of: ${ROUTE_KINDS.join(", ")} (got "${kind}").`);
+  const routing = routeFor(agent, files, kind);
+  // The model that launches: an explicit --model, else the routed one when the
+  // route names this same agent. Only Antigravity launches with a picked model
+  // today (jobLaunchOpts); a model its live list doesn't show is dropped here
+  // with a note, so a stale route never refuses a handoff.
+  let mp;
+  try { mp = launchModelFor(agent, arg("--model"), routing?.route, agyModelsText); }
+  catch (e) { fail(e.message); }
+  if (mp.note && routing) routing.why = `${routing.why}; ${mp.note}`.slice(0, 400);
   let r;
-  try { r = handOut({ agent, task, files, items, title, againOf }); }
+  try { r = handOut({ agent, task, files, items, title, againOf, routing, model: mp.model }); }
   catch (e) { fail(e.message); }
   const { job, who, verdict } = r;
   // The scorecard sizes tasks: advice, printed when the job is bigger than this agent's record suggests.

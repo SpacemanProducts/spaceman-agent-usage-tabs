@@ -28,6 +28,9 @@ Rectangle {
 
   readonly property string pluginDir: String(Qt.resolvedUrl("../..")).replace(/^file:\/\//, "").replace(/\/$/, "")
   property bool copied: false
+  // First stderr line (or "Report failed (exit N)") when prodreport exits
+  // non-zero; shown as a small line under the chip, cleared on the next click.
+  property string error: ""
 
   function soft(c, a) { return Qt.rgba(c.r, c.g, c.b, a) }
 
@@ -56,25 +59,48 @@ Rectangle {
     anchors.fill: parent
     hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
-    onClicked: if (!prodReport.running) prodReport.running = true
+    onClicked: if (!prodReport.running) { root.error = ""; prodReport.running = true }
   }
 
   Process {
     id: prodReport
     command: ["node", root.pluginDir + "/bin/constance.mjs", "prodreport"]
     environment: root.instanceEnv
-    stdout: StdioCollector {
-      onStreamFinished: {
-        var out = String(text || "")
-        var lines = out.split("\n")
-        if (lines.length > 60) out = lines.slice(0, 60).join("\n")
-        out = out.replace(/\s+$/, "")
-        Quickshell.execDetached(["wl-copy", "--", out])
-        root.copied = true
-        copiedTimer.restart()
-        root.copyRequested()
+    stdout: StdioCollector { id: prodReportOut }
+    stderr: StdioCollector { id: prodReportErr }
+    onExited: function(code) {
+      if (code !== 0) {
+        var first = ""
+        var errLines = String(prodReportErr.text || "").split("\n")
+        for (var i = 0; i < errLines.length; i++) {
+          var line = errLines[i].trim()
+          if (line !== "") { first = line; break }
+        }
+        root.error = first !== "" ? first : ("Report failed (exit " + code + ")")
+        return
       }
+      root.error = ""
+      var out = String(prodReportOut.text || "")
+      var lines = out.split("\n")
+      if (lines.length > 60) out = lines.slice(0, 60).join("\n")
+      out = out.replace(/\s+$/, "")
+      Quickshell.execDetached(["wl-copy", "--", out])
+      root.copied = true
+      copiedTimer.restart()
+      root.copyRequested()
     }
+  }
+  Text {
+    id: errorLabel
+    visible: root.error !== ""
+    anchors.top: parent.bottom
+    anchors.topMargin: Style.space(4)
+    anchors.horizontalCenter: parent.horizontalCenter
+    textFormat: Text.PlainText
+    text: root.error
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
   }
   Timer {
     id: copiedTimer

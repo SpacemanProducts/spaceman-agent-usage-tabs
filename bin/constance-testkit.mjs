@@ -25,21 +25,49 @@ import { execFileSync, spawnSync } from "node:child_process";
 
 export function makeWorld(prefix) {
   const CLI = new URL("./constance.mjs", import.meta.url).pathname;
+  // Scratch bases, in order: /var/tmp first (writable on a real system,
+  // read-only inside worker sandboxes — fine, workers only READ the
+  // coordination files there), /run (a fresh writable tmpfs in the
+  // self-merge suite box, still visible read-only inside each worker),
+  // ~/.cache, then the project checkout as the last resort: the one
+  // writable place every sandbox layer binds. The checkout gets a
+  // `.cthome.testkit-` prefix — .gitignore's `.cthome.*/` keeps a killed
+  // run's leftover out of git status. Any candidate under /tmp is skipped
+  // outright: each worker's /tmp is its own job tmp, so a world rooted
+  // there can never launch a sandboxed job.
+  const tmpIsTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
+  const checkout = new URL("..", import.meta.url).pathname;
   let root = "";
-  for (const base of ["/var/tmp", "/run", path.join(os.homedir(), ".cache")]) {
+  for (const base of ["/var/tmp", "/run", path.join(os.homedir(), ".cache"), checkout]) {
     if (!path.isAbsolute(base)) continue;
-    try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, prefix)); break; } catch {}
+    try {
+      fs.mkdirSync(base, { recursive: true });
+      const cand = fs.mkdtempSync(path.join(base, base === checkout ? ".cthome.testkit-" : prefix));
+      if (tmpIsTmp(cand)) { fs.rmSync(cand, { recursive: true, force: true }); continue; }
+      root = cand; break;
+    } catch {}
   }
-  if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  if (!root) {
+    const cand = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    if (!tmpIsTmp(cand)) root = cand;
+    else fs.rmSync(cand, { recursive: true, force: true });
+  }
+  if (!root) throw new Error(`no writable sandbox-visible scratch root for test world "${prefix}"`);
   if (!path.isAbsolute(root)) throw new Error(`test scratch root is not absolute: ${root}`);
-  // A root under /tmp is invisible inside worker sandboxes: each worker's /tmp is
-  // its own job tmp, so a world rooted there can never launch a sandboxed job and
-  // the e2e tests fail later with "the agent exited without writing its done
-  // file". Fail fast with the real cause instead. The fake HOME (a mktemp dir
-  // under /tmp) makes its own .cache land there too — same trap.
+  // Children (job tmp dirs, anything else they mkdtemp) land inside the
+  // world too, so cleanup removes the whole thing — and in the checkout
+  // case it all stays under the ignored .cthome.* name instead of
+  // scattering folders.
+  process.env.TMPDIR = root;
+  // Belt-and-braces guard (the bases above already skip /tmp): a root under
+  // /tmp is invisible inside worker sandboxes — each worker's /tmp is its
+  // own job tmp — so fail fast with the real cause. The fake HOME's own
+  // .cache can land under /tmp too — same trap. Remove the mkdtemp dir
+  // before throwing so a failed world never leaks a scratch folder.
   const isUnder = (p, base) => { const rel = path.relative(base, p); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
   const homeCache = path.join(os.homedir(), ".cache");
-  if (isUnder(root, os.tmpdir()) || (isUnder(homeCache, "/tmp") && isUnder(root, homeCache))) {
+  if (tmpIsTmp(root) || (isUnder(homeCache, "/tmp") && isUnder(root, homeCache))) {
+    fs.rmSync(root, { recursive: true, force: true });
     throw new Error(`scratch root ${root} is invisible inside worker sandboxes; run with a writable /var/tmp`);
   }
   // A worker's sandbox mounts a tmpfs at /run/user/<uid>; bwrap can only mount
@@ -62,7 +90,7 @@ export function makeWorld(prefix) {
     { id: "copilot", installed: true, signedIn: true, limits: [{ title: "Monthly", percent: 0.94 }] }] }));
   writeData();
   // Practice mode is on by default; the loop tests switch it per goal.
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
   // Fake grok: the done file path is in the prompt (last argument). Waits for a go-file so the test can
   // look at a running job. A read-only job only reports; an editing job writes the file named in
   // "Only edit these files: X." and commits it — except "add g", which also leaves a stray file.

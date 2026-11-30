@@ -44,11 +44,15 @@
     },
     {
      "name": "Gemini 4 Argon",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
+     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only. Google removes it 2026-11-30 per the 1.59 goal spec, checked 2026-11-27; agy's live list decides.",
+     "removing": "2026-11-30"
     },
     {
      "name": "Gemini 4 Hydrogen",
      "note": "Reported to stay on Free/AI Plus, but not in agy's live list for a Free account on Nov 21 2026, so it shows unavailable."
+    },
+    {
+     "name": "Gemini 4 Neon"
     },
     {
      "name": "Orchestrator Carbon",
@@ -59,7 +63,9 @@
      "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
     },
     {
-     "name": "Gemini 3.8 Flash"
+     "name": "Gemini 3.8 Flash",
+     "note": "Google removes it 2026-11-30 per the 1.59 goal spec, checked 2026-11-27; agy's live list decides.",
+     "removing": "2026-11-30"
     },
     {
      "name": "Gemini 3.7 Flash",

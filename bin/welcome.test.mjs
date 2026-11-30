@@ -30,7 +30,7 @@ function allQml() {
 const qml = allQml();
 
 assert.ok(qml.includes("property bool welcomeOpen"), "welcomeOpen property exists");
-assert.match(qml, /subView: squadOpen \|\| addOpen \|\| settingsOpen \|\| agentHereOpen \|\| constanceOpen \|\| welcomeOpen/, "welcome counts as a sub-view");
+assert.match(qml, /subView: addOpen \|\| settingsOpen \|\| agentHereOpen \|\| constanceOpen \|\| welcomeOpen/, "welcome counts as a sub-view");
 assert.match(qml, /leaveSubView\(\) \{[^}]*welcomeOpen = false/, "Back closes the welcome view");
 // Position-dependent: these regexes span blocks/regions, so they stay on
 // Panel.qml-only text (see panelQml above) until the split jobs move them.

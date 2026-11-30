@@ -203,6 +203,16 @@ Column {
         onClicked: root.showHiddenFolders = !root.showHiddenFolders
       }
     }
+    // Restore/hide failures: one calm line, never a card.
+    Text {
+      width: parent.width
+      visible: !fp.forSquad && root.folderActionError !== ""
+      wrapMode: Text.WordWrap
+      text: root.folderActionError
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
     Flow {
       width: parent.width
       visible: !fp.forSquad && root.showHiddenFolders

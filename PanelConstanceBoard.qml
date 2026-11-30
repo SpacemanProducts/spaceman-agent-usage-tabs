@@ -387,6 +387,15 @@ Column {
           readonly property bool open: modelData.id !== null && root.constanceCardOpen === modelData.id
           readonly property bool stuck: !!modelData.stuck
           readonly property color tint: stuck ? root.orange : root.constanceStatusColor(modelData.status)
+          // Where the job was routed: "model: X · pool: Y · " ahead of the why line,
+          // only the non-empty parts; a missing route leaves the line exactly as before.
+          function whyHereText() {
+            var r = modelData.route || {};
+            var bits = [];
+            if (r.model) bits.push("model: " + r.model);
+            if (r.pool) bits.push("pool: " + r.pool);
+            return "why here: " + (bits.length ? bits.join(" · ") + " · " : "") + modelData.routeWhy;
+          }
           width: open ? cardFlow.width : cardFlow.half
           height: cardCol.implicitHeight + Style.space(14)
           radius: Style.cornerRadius
@@ -447,7 +456,7 @@ Column {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
-            // Stuck: why, in orange, open or closed. After a handoff: who Opus replaced.
+            // Stuck: why, in orange, open or closed. After a handoff: who the Lead Chef replaced.
             Text {
               visible: jobCard.stuck || (jobCard.open && !!jobCard.modelData.handedFrom)
               width: parent.width
@@ -460,14 +469,26 @@ Column {
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
             }
-            // Give it to Opus: on every running card Opus doesn't already have; filled orange when stuck.
+            // Host-level job (no sandbox): why, in red, one line, open or closed.
+            Text {
+              visible: !!jobCard.modelData.host
+              width: parent.width
+              textFormat: Text.PlainText
+              maximumLineCount: 1
+              elide: Text.ElideRight
+              text: "Host: no sandbox for this job — " + (jobCard.modelData.levelWhy || "no reason given")
+              color: root.red
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            // Give it to the Lead Chef: on every running card the Lead Chef doesn't already have; filled orange when stuck.
             MiniChip {
               visible: !!jobCard.modelData.canTakeOver && !root.constance.practice
               root: panelRoot
-              label: "Give it to Opus"
+              label: "Give it to the Lead Chef"
               strong: jobCard.stuck
               tint: jobCard.stuck ? root.orange : root.foreground
-              tip: "Stop " + jobCard.modelData.worker + " and let Opus finish this job in the same folder, with its partial changes and log. Same sandbox, guardrails and review."
+              tip: "Stop " + jobCard.modelData.worker + " and let the Lead Chef finish this job in the same folder, with its partial changes and log. Same sandbox, guardrails and review."
               onClicked: root.constanceTakeOver(jobCard.modelData.id)
             }
             // Closed: worker, title and the status word only. Time, tokens, items and
@@ -480,6 +501,17 @@ Column {
               text: [root.constanceCardTime(jobCard.modelData), jobCard.modelData.tokensText,
                      jobCard.modelData.items && jobCard.modelData.items.length ? "item " + jobCard.modelData.items.join(", ") : "",
                      jobCard.modelData.files.length ? jobCard.modelData.files.join(", ") : "read-only"].filter(function(p) { return p !== "" }).join(" · ")
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            Text {
+              visible: (jobCard.modelData.routeWhy || "") !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              maximumLineCount: 1
+              elide: Text.ElideRight
+              text: jobCard.whyHereText()
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
@@ -577,8 +609,21 @@ Column {
         }
       }
     }
+    Repeater {
+      model: root.constanceScorecard.idle || []
+      delegate: Text {
+        required property var modelData
+        width: parent.width
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: (modelData.agent || "") === "" ? "sits idle: " + (modelData.reason || "") : modelData.agent[0].toUpperCase() + modelData.agent.slice(1) + " sits idle: " + (modelData.reason || "")
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+    }
     Text {
-      visible: (root.constanceScorecard.rows || []).length === 0
+      visible: (root.constanceScorecard.rows || []).length === 0 && (root.constanceScorecard.idle || []).length === 0
       width: parent.width
       textFormat: Text.PlainText
       wrapMode: Text.WordWrap
@@ -586,47 +631,6 @@ Column {
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
-    }
-    Item {
-      id: spareToggle
-      width: spareText.implicitWidth + Style.space(10) + Style.space(38)
-      height: Math.max(spareText.implicitHeight + Style.space(8), Style.space(24))
-      Text {
-        id: spareText
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
-        text: "Use it or lose it"
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-      Rectangle {
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(38)
-        height: Style.space(20)
-        radius: height / 2
-        color: root.constanceSpareOn ? root.green : root.track
-        border.width: 1
-        border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.4)
-        Rectangle {
-          width: parent.height - Style.space(6)
-          height: width
-          radius: width / 2
-          anchors.verticalCenter: parent.verticalCenter
-          x: root.constanceSpareOn ? parent.width - width - Style.space(3) : Style.space(3)
-          color: root.foreground
-        }
-      }
-      MouseArea {
-        id: spareArea
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])
-      }
-      PanelToolTip { visible: spareArea.containsMouse; text: "When a reset is close and an agent has room it won't use in time, she spends it on worthwhile work from the project's backlog (.constance/backlog.md), never just to burn it. Off: leftover room is left alone."; fontFamily: root.fontFamily }
     }
     Text {
       visible: text !== ""
@@ -637,6 +641,120 @@ Column {
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
+    }
+  }
+
+  // Scoreboard: job outcomes per agent (and per agent+model) over this goal, today or this
+  // week, straight from status.board.scoreboard (bin/constance-scoreboard.mjs). Null numbers
+  // are honest gaps — "n/a" with a note, never zeroed.
+  Column {
+    id: scoreboardBlock
+    readonly property var ranges: (root.constanceBoard && root.constanceBoard.scoreboard && root.constanceBoard.scoreboard.ranges) || []
+    property string scoreboardRange: "goal"
+    readonly property var range: {
+      for (var i = 0; i < ranges.length; i++) if (String(ranges[i].range) === scoreboardRange) return ranges[i]
+      return ranges.length ? ranges[0] : null
+    }
+    visible: ranges.length > 0
+    width: parent.width
+    spacing: Style.space(6)
+    function num(v) { return (typeof v === "number" && isFinite(v)) ? v : "n/a" }
+    function rowLine(r) {
+      var head = (r.agent === null || r.agent === undefined) ? "Total" : String(r.agent)
+      if (r.agent !== null && r.agent !== undefined) head += " · " + (r.model === null || r.model === undefined ? "all models" : String(r.model))
+      return head + " · " + num(r.jobs) + " jobs · " + num(r.accepted) + " accepted · " + num(r.sentBack) + " sent back"
+        + " · " + (r.timeMs === null || r.timeMs === undefined ? "n/a" : root.constanceTook(r.timeMs))
+        + " · " + (r.tokens === null || r.tokens === undefined ? "n/a" : root.fmtTokens(r.tokens)) + " tokens"
+    }
+    function rowTip(r, sep) {
+      var notes = Array.isArray(r.notes) ? r.notes.join(sep === undefined ? "; " : sep) : ""
+      var missing = r.timeMs === null || r.timeMs === undefined || r.tokens === null || r.tokens === undefined
+      return missing ? "not recorded for this job" + (notes ? ": " + notes : "") : notes
+    }
+    Item {
+      width: parent.width
+      height: Math.max(sbHeader.implicitHeight, sbChips.height)
+      PanelSectionHeader { id: sbHeader; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: "SCOREBOARD" }
+      Row {
+        id: sbChips
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(4)
+        Repeater {
+          model: scoreboardBlock.ranges
+          MiniChip {
+            required property var modelData
+            root: panelRoot
+            label: modelData.label || String(modelData.range || "")
+            on: scoreboardBlock.scoreboardRange === String(modelData.range)
+            onClicked: scoreboardBlock.scoreboardRange = String(modelData.range)
+          }
+        }
+      }
+    }
+    Text {
+      visible: !!scoreboardBlock.range && (scoreboardBlock.range.rows || []).length === 0
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: "No jobs in this range yet."
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    Repeater {
+      model: scoreboardBlock.range && scoreboardBlock.range.rows ? scoreboardBlock.range.rows : []
+      Item {
+        id: sbRow
+        required property var modelData
+        readonly property string tipText: scoreboardBlock.rowTip(modelData)
+        width: parent.width
+        height: sbRowText.implicitHeight
+        Text {
+          id: sbRowText
+          anchors.left: parent.left
+          anchors.right: parent.right
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: scoreboardBlock.rowLine(sbRow.modelData)
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
+        MouseArea {
+          id: sbRowArea
+          anchors.fill: parent
+          hoverEnabled: true
+          cursorShape: sbRow.tipText !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+        }
+        PanelToolTip { visible: sbRowArea.containsMouse && sbRow.tipText !== ""; text: sbRow.tipText; fontFamily: root.fontFamily }
+      }
+    }
+    Item {
+      id: sbTotals
+      visible: !!scoreboardBlock.range && !!scoreboardBlock.range.totals && (scoreboardBlock.range.rows || []).length > 0
+      readonly property string tipText: scoreboardBlock.range && scoreboardBlock.range.totals ? scoreboardBlock.rowTip(scoreboardBlock.range.totals, "\n") : ""
+      width: parent.width
+      height: sbTotalsText.implicitHeight
+      Text {
+        id: sbTotalsText
+        anchors.left: parent.left
+        anchors.right: parent.right
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: scoreboardBlock.range && scoreboardBlock.range.totals ? scoreboardBlock.rowLine(scoreboardBlock.range.totals) : ""
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+      MouseArea {
+        id: sbTotalsArea
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Qt.NoButton
+      }
+      PanelToolTip { visible: sbTotalsArea.containsMouse && sbTotals.tipText !== ""; text: sbTotals.tipText; fontFamily: root.fontFamily }
     }
   }
 
@@ -868,7 +986,7 @@ Column {
                 cursorShape: Qt.PointingHandCursor
                 onClicked: root.writeSetting(["maxCopies", String(Math.max(1, Math.min(10, Number(copiesStep.parent.modelData.limit) + modelData.delta))), copiesStep.parent.modelData.agent])
               }
-              PanelToolTip { visible: stepArea.containsMouse; text: "Most copies she may run at once (1–10; 10 is Devin's published limit). New copies start one at a time, only when the machine's load and free memory allow."; fontFamily: root.fontFamily }
+              PanelToolTip { visible: stepArea.containsMouse; text: "Most copies she may run at once (1–10; 10 is Devin's published limit). New copies start a few seconds apart, as soon as the machine has enough free memory."; fontFamily: root.fontFamily }
             }
           }
         }

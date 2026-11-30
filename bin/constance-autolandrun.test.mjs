@@ -64,7 +64,10 @@ function makeDeps(over = {}) {
       inLock = true;
       try { return fn(); } finally { inLock = false; }
     },
-    rebase: () => { out.calls.rebase++; return out.rebaseResult; },
+    rebase: () => {
+      out.calls.rebase++;
+      return typeof out.rebaseResult === "function" ? out.rebaseResult() : out.rebaseResult;
+    },
     selfMergeBranch: () => { out.calls.selfMergeBranch++; return out.mergeResult; },
   };
   return { deps, out };
@@ -98,12 +101,12 @@ function makeDeps(over = {}) {
   assert.equal(out.calls.selfMergeBranch, 0, "nothing merges");
 }
 
-// Rebase moved the branch: one retest outside the lock, then exactly one
-// merge inside a second lock hold.
+// Rebase moved the branch once: one retest outside the lock, then exactly
+// one merge inside a second lock hold whose rebase no longer moves.
 {
   const repo = makeRepo("moved");
   const { deps, out } = makeDeps();
-  out.rebaseResult = { ok: true, moved: true };
+  out.rebaseResult = () => (out.calls.rebase <= 1 ? { ok: true, moved: true } : { ok: true, moved: false });
   const r = await runLanding(jobFor(repo), deps);
   assert.equal(r.status, "merged");
   assert.equal(r.retried, true);
@@ -111,6 +114,34 @@ function makeDeps(over = {}) {
   assert.equal(out.calls.withMergeLock, 2, "two lock holds: rebase, then merge");
   assert.equal(out.calls.selfMergeBranch, 1, "exactly one merge");
   assert.equal(out.runSuiteInLock, false);
+}
+
+// The branch moves on the first two rebases: the landing keeps retesting and
+// still merges on the third hold.
+{
+  const repo = makeRepo("moved-twice");
+  const { deps, out } = makeDeps();
+  out.rebaseResult = () => (out.calls.rebase <= 2 ? { ok: true, moved: true } : { ok: true, moved: false });
+  const r = await runLanding(jobFor(repo), deps);
+  assert.equal(r.status, "merged");
+  assert.equal(r.retried, true);
+  assert.equal(out.calls.runSuite, 3, "one test run before the landing and one after each move");
+  assert.equal(out.calls.withMergeLock, 3, "three lock holds: two moved rebases, then the merge");
+  assert.equal(out.calls.selfMergeBranch, 1, "exactly one merge");
+  assert.equal(out.runSuiteInLock, false);
+}
+
+// The branch moves on every rebase: refused as "kept moving", never merged.
+{
+  const repo = makeRepo("moved-always");
+  const { deps, out } = makeDeps();
+  out.rebaseResult = { ok: true, moved: true };
+  const r = await runLanding(jobFor(repo), deps);
+  assert.equal(r.status, "refused");
+  assert.equal(r.landed, false);
+  assert.ok(r.reason.includes("kept moving"), "reason names the endless rebase");
+  assert.equal(out.calls.selfMergeBranch, 0, "nothing merges");
+  assert.equal(out.runSuiteInLock, false, "runSuite never runs inside the merge lock");
 }
 
 // Merge conflict and rebase conflict both surface as status "conflict".

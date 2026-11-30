@@ -29,9 +29,23 @@ Dark and light themes, live (folder names blurred for privacy):
 ![The tabs view in a dark theme](docs/tabs-dark.png)
 ![The tabs view in a light theme](docs/tabs-light.png)
 
-The header has five square buttons, all the same style: **+** (add an account), **>_** (start your default agent), **CS** (Claude
-Squad), **C** (Constance) and the gear (settings). All five open as **their own screen**: the agent chips and usage meters are
+The header has four square buttons, all the same style: **+** (add an account), **>_** (start your default agent), **C**
+(Constance) and the gear (settings). All four open as **their own screen**: the agent chips and usage meters are
 hidden, only that screen's options are shown, and a **Back** button in the header returns to the normal view.
+
+## What's new in 1.59.0
+
+The big Constance release — full detail in [CHANGELOG.md](CHANGELOG.md):
+
+- **Model catalog** (`model-catalog.json`): per-agent plans, pools, tiers and free windows in one editable JSON; live CLI lists still win.
+- **Plan detection + "Re-check plans"** (`bin/plan-detect.mjs`): login signals map to an exact plan, owner picks kept; the button sits in Settings.
+- **Lead Chef picker**: choose the lead's model under the Brain chips (`PanelLeadChefPicker.qml`).
+- **Five lead-capable agents**: Claude, Codex, Grok, Antigravity and Copilot can all hold her brain (`LEAD_CANDIDATES` in `bin/constance-leadpick.mjs`).
+- **`C doctor`**: a plain-words setup check per agent, each failure with the exact fix.
+- **`C uninstall`**: removes Constance's state, worktrees and per-project `.constance/` folders — dry run by default, `--yes` deletes.
+- **`C joblog --export`**: her per-job launch log as jsonl or csv, straight to a file if you like.
+- **Scoreboard**: job outcomes per agent (and per agent+model) over this goal, today or this week.
+- **First-run card**: on a new machine she asks once — brain, per-agent plan and sandbox level — before the first real job.
 
 ## Quick start (new to Omarchy?)
 
@@ -52,6 +66,8 @@ omarchy plugin add https://github.com/SpacemanProducts/spaceman-agent-usage-tabs
 ```
 
 From a local copy of the repo instead: `omarchy plugin add /path/to/spaceman-agent-usage-tabs --enable`.
+Setting it up for the first time on a fresh machine? [SETUP.md](SETUP.md) walks through
+every requirement and sign-in, step by step.
 
 **3. Click the robot icon in the bar.** Each tool you have installed gets a tab. Tools you
 haven't installed are hidden, and a new one shows up on its own the next time the panel
@@ -195,7 +211,7 @@ an account for that agent.
 
 ### Start the default agent in a folder
 
-The **>_** button opens a screen with the same folder picker as **CS**: your recent git repos first (the last one used is
+The **>_** button opens a screen with a folder picker: your recent git repos first (the last one used is
 preselected), then **+ New project** (made in `~/Projects` with git set up), then **Browse...** (any folder; a plain folder is used as it
 is, no `git init`). **Start** opens your default agent (the first tab) in a normal tiled terminal in that folder, the same window
 Omarchy's own launcher uses. The two buttons share one list, so a repo you open from either becomes the last one in both.
@@ -207,42 +223,21 @@ Dark and light:
 ![The Start picker in a dark theme](docs/start-dark.png)
 ![The Start picker in a light theme](docs/start-light.png)
 
-### Claude Squad
-
-![Choosing agents for Claude Squad](docs/squad.png)
-
-The **CS** button in the header opens [Claude Squad](https://github.com/smtg-ai/claude-squad) (`cs`) on its own screen, with a **Back**
-button. It first checks that `cs` is installed and offers a one-click install (it runs the project's install script in a terminal, so
-you see it). Then two steps and **Run**:
-
-- **Agents:** tick the agents to run (the selected tab's agent starts ticked).
-- **Folder:** your recent git repos (the last one used is preselected), **+ New project** (asks for a name in a small dialog; made in
-  `~/Projects` with git set up and a first commit) or **Browse...** (a normal folder chooser; a plain folder gets `git init` after you
-  confirm). Backups and desktop files are never listed.
-
-Run opens **one** terminal window, tiled like any terminal, titled with the repo's name. It shows **Starting agents** and ignores your
-keypresses until it is done (anything typed meanwhile is discarded, so none of it reaches `cs`), then leaves you in `cs`'s list with one
-session per ticked agent. `cs` has no command line for creating sessions, so the plugin types the keys for you (`n`, a name, Enter,
-then detach), running `cs -p <agent>` for each so every session keeps its own program. It needs `python3`, `tmux` and `git`; without
-Python it opens `cs` on the first agent only. The plugin never edits `cs`'s own config.
-
-A session counts as **started** once the agent's program is running in its tmux session, so an agent waiting on a trust or login
-prompt (Codex asking whether to trust the folder, say) is a successful start. The window says `COULD NOT START` only if the session
-never came up or its program exited at once.
-
-**Only one Squad window can be open at a time:** a second launch says so, because two `cs` processes overwrite each other's saved
-sessions. The lock goes away when the window closes, even if it crashed.
-
 ### Constance, the quarterback
 
-The big **C** button next to **CS** opens **Constance**. Tell her a goal once, in plain words ("add a dark mode switch"), pick
-the folder, and press **Give it to Constance**. She runs in the background as Claude Code (Opus) on your Claude plan, breaks the goal
-into pieces, hands the routine ones to free agents, reviews everything that comes back, and writes a short report. She only runs when
+The big **C** button opens **Constance**. Tell her a goal once, in plain words ("add a dark mode switch"), pick
+the folder, and press **Give it to Constance**. Her brain — the Lead Chef — can be Claude, Codex, Grok, Antigravity or Copilot:
+you pick it under **Brain** (setting `constanceBrain`), and with no pick a default lead is chosen from the plans your agents'
+logins report (`defaultBrain` in `bin/constance-leadpick.mjs`, called from `bin/constance-ctx.mjs`). She breaks the goal into
+pieces, hands the routine ones to free agents, reviews everything that comes back, and writes a short report. She only runs when
 you give her a goal.
 
-- **Who she uses:** only agents that are installed, signed in, readable, under every limit (below the red line, 85%) and free. Claude
-  is Constance herself, so it is never a worker; bring-your-own-key agents are never used, and Devin only on its free SWE-2 Flash model
-  while that is free. She re-checks right before every handoff, and no agent is the default.
+- **Who she uses:** only agents that are installed, signed in, readable, under every limit (below the red line, 85%) and free.
+  Claude works as a worker only when you turn on "Claude may work as a worker" in Settings (`constanceClaudeWorker`); bring-your-own-key
+  agents are never used, and Devin only on a free model while one of its catalog free windows is open (`bin/devin-model.mjs`
+  picks whichever open window ends latest and matches a model your installed CLI lists); after every window has closed Devin is
+  off unless you turn on "may use my Devin plan quota" (`constanceDevinPlanQuota`), which spends your paid plan. She re-checks
+  right before every handoff, and no agent is the default.
 - **Sandbox:** every agent she starts runs inside bubblewrap (`bwrap`), because its permission prompts are off. It can write only
   the project folder, its own config and login folders, and a fresh temp folder. The rest of the system is read-only and your home
   starts empty: `~/.ssh`, `~/.config` (outside its own folder), Documents, your other projects, other agents' logins and Claude's
@@ -265,7 +260,7 @@ you give her a goal.
   after a shell restart.
 - **Goal checklist:** a goal's checklist item is ticked only when she runs `C check N --note "..."` after checking the whole item
   in the code; a merged job never ticks one, because one job is often just part of it.
-- **Practice mode** (on by default, switch beside the Give button): she still plans the goal, picks the agents and writes every
+- **Practice mode** (off by default, switch beside the Give button): she still plans the goal, picks the agents and writes every
   handoff prompt — the log shows which agent she'd pick, why, and the full prompt — but she launches nothing and changes no files.
   It is a dry run for trying a goal before trusting it.
 - **Model fallback:** if Opus isn't allowed on your Claude plan, she uses the best model that is (Sonnet, then Haiku) and says so in
@@ -376,8 +371,9 @@ reset windows are cloud-only for both, so neither gets meters — each says so i
 Both keep file logins, not the keyring, so neither needs `constanceKeyringAgents`.
 
 For Constance, **Kilo Code is a free-only worker**: it runs `kilo run --auto -m kilo-auto/free`,
-up to 2 copies ranked right after Devin, and a run that reports a paid model or any cost over 0
-fails the job. **Freebuff is never delegated to** — its CLI has no headless mode (interactive TUI
+up to 2 copies, always the lowest-priority fallback — picked only when no other agent is
+available — and a run that reports a paid model or any cost over 0 fails the job. **Freebuff is
+never delegated to** — its CLI has no headless mode (interactive TUI
 only), so its tab is shown but it can't take work, and its sponsor banners are stripped from the
 text Constance reviews. The research behind both is in
 [docs/agents-freebuff-kilo.md](docs/agents-freebuff-kilo.md).
@@ -392,7 +388,7 @@ worked on, what's done, what's next and any open problems, built from recent git
 **It asks first.** The first time, nothing is written: a card at the top of the panel (and a notification) asks **Allow**, **Not now**
 or **Never**. This has its own fixed 90% rule, separate from the alert threshold, and it fires **once per usage window**: held at 100%
 it still does not repeat, and it can only come back after that window resets. The active repo is the one the most recent Claude Code
-session worked in, else the last folder used for Claude Squad. `handoff/` is added to the repo's local `.git/info/exclude`, so it stays
+session worked in, else the last folder picked in the folder picker. `handoff/` is added to the repo's local `.git/info/exclude`, so it stays
 on your machine unless you choose to commit it. You can also switch it under **Alerts** in the settings.
 
 ### Tab order and the default agent
@@ -488,6 +484,9 @@ Agent ids: `claude`, `antigravity`, `grok`, `codex`, `copilot`, `cursor`, `openc
 `mcode`). Back up `shell.json` before editing it, and restart
 the shell after changing a setting there.
 
+Every `constance*` setting — what it does, its default and where it lives — is listed in
+[docs/settings-reference.md](docs/settings-reference.md).
+
 ## Where the data comes from
 
 `bin/collect.mjs` writes one file, `~/.local/state/omarchy/agent-usage-tabs/data.json`, and the
@@ -537,12 +536,62 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   [agyresets.com](https://agyresets.com/); please credit it if you reuse that data.
 - Everything the plugin keeps is in `~/.local/state/omarchy/agent-usage-tabs/`, with two exceptions it is told to make: the
   handoff note (`handoff/` and one line in `AGENTS.md`, in the repo you are working in; off switch in the gear settings) and
-  `~/.claude-squad/config.json` and `~/.config/omarchy/defaults/agent`, which Claude Squad and the default-agent link write.
-- Constance runs agents only after you give her a goal, with permission prompts off, inside a bubblewrap sandbox, in the folder you picked. Their done files go
-  in that folder's `.constance/` (added to `.git/info/exclude`); her jobs, log and agent output stay in the state folder above.
+  `~/.config/omarchy/defaults/agent`, which the default-agent link writes.
 - The sounds (the cha-ching and the surprise jackpot) and the notification pictures (the
   cash-burst and the surprise lightning-burst) are self-made (see `sounds/make-*.py` and
   `notify/*.svg`) and released to the public domain.
+
+### What runs where
+
+- **Workers** run inside a bubblewrap sandbox. Strict (the default): the writable parts
+  are the project folder (a copy works in its own git worktree), the agent's own
+  login/config folders and a per-job `/tmp`. The home folder is an empty tmpfs with only
+  the toolchains bound back read-only; all git data and `.constance/` are read-only
+  (Constance commits a job's listed files on the host after the guard). There is no
+  D-Bus, ssh-agent or display. The network stays on, because each worker must reach its
+  own vendor's API. Extended (opt-in, `constanceSandboxLevels`) adds named read-only
+  paths. Host (opt-in) drops the sandbox for one agent in one folder for at most 24
+  hours, never for copies, and shows a red banner on the job card. Anything malformed
+  or expired falls back to Strict.
+- Every worker launches its CLI with its permission-bypass flag
+  (`--dangerously-skip-permissions`, `bypassPermissions`,
+  `--dangerously-bypass-approvals-and-sandbox`, `--allow-all`): the sandbox, not the
+  flag, is the barrier.
+- The environment inside the sandbox is an allowlist. Secret-looking names
+  (`TOKEN`, `SECRET`, `PASSW`, `API_KEY`, `CREDENTIAL`, `COOKIE`, `PRIVATE`) and the
+  bus, ssh-agent, Wayland and display variables never cross in.
+- **Claude as a worker** is off by default: it needs Settings `constanceClaudeWorker`,
+  and then runs sandboxed like the rest, its own `~/.claude` login folder writable.
+- **Keyring and login-file agents:**
+
+  | Agent | Where its login lives | What a sandboxed worker gets | Short-lived login file? |
+  | --- | --- | --- | --- |
+  | Codex | `~/.codex` (`auth.json`) | only its own folder is bound; `config.toml` read-only | no keyring |
+  | Grok | `~/.grok` | only its own folder is bound | no keyring |
+  | Copilot | desktop keyring | needs `constanceKeyringAgents` (the bus proxy exposes the whole keyring); its CLI accepts `COPILOT_GITHUB_TOKEN`/`GH_TOKEN` env, but the only host-readable token is either gh's (broad repo scope, can push) or a direct keyring read, so a per-agent handoff is not built | no |
+  | Cursor | keyring + `~/.cursor` | needs `constanceKeyringAgents`; its only non-keyring route is `CURSOR_API_KEY`, a separate API key rather than the login, so not used | no |
+  | Antigravity | keyring (service gemini) | needs `constanceKeyringAgents`; a file fallback exists under `~/.gemini/antigravity-cli` but the keyring login has no file or env handoff, so not built | no |
+
+  The keyring opt-in stays the only way for Copilot, Cursor and Antigravity, and it is off
+  by default. No per-agent short-lived login file is built.
+- **The lead** (her brain) runs on the host, not sandboxed, because it writes her state
+  and launches the workers' sandboxes. A non-Claude lead needs your opt-ins first —
+  `constanceBrainUnsandboxed` for grok, codex and copilot, `constanceKeyringAgents`
+  for antigravity and copilot (copilot needs both). Without them the lead stays
+  Claude Code. How each lead runs:
+
+  | Lead | How it runs |
+  | --- | --- |
+  | Claude | Claude Code with permission prompts off (her own CLI) |
+  | Copilot | narrow `--allow-tool`/`--deny-tool` rules for the lead only (node, git, file writes; git push and rm denied); as a worker Copilot runs `--allow-all --no-ask-user` inside the sandbox |
+  | Codex | fresh runs use `--dangerously-bypass-approvals-and-sandbox`; resume runs (`codex exec resume`) carry no bypass flag |
+  | Grok | `bypassPermissions` (its `--allow`, `--deny`, `--permission-mode` and `--sandbox` flags are documented in `grok --help`, but the lead still runs on the host with permissions bypassed) |
+  | Antigravity | `--dangerously-skip-permissions` |
+
+- A **Host** run is logged (kind `host`), and the no-push / no-spend / no-home-writes
+  promises can no longer be enforced: the agent has your full session. Its done file
+  goes in the job's temp folder on the real `/tmp`, never in the project.
+- **Done files** are written in the job's own sandbox `/tmp`, never inside the project.
 
 ## Report a problem
 
@@ -581,7 +630,8 @@ rm -r ~/.local/state/omarchy/agent-usage-tabs
 
 That removes the plugin folder and its state folder (usage data, settings, Constance's
 jobs and log). It leaves nothing else behind: the handoff note it may have written stays in
-your repo unless you delete it, and Claude Squad's own config is untouched.
+your repo unless you delete it. Per-project `.constance/` folders and the worktrees Constance
+made in your projects also stay — `C uninstall` removes them.
 
 ## Support
 

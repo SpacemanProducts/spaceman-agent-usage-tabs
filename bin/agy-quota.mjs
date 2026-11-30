@@ -1,7 +1,8 @@
 // Antigravity's quota reply -> one bar per pool and window. Google groups quota into POOLS (Gemini models; Claude and GPT
 // models), each with its own buckets (a 5-hour session window, a weekly window). Every bucket Google reports becomes its
-// own bar, titled "<pool> Session" or "<pool> Weekly"; nothing is merged and nothing is invented. A plan that has no
-// bucket for a pool simply has no bar for it (a Free plan today reports only the Claude/GPT weekly bucket).
+// own bar, titled "<pool> Session" or "<pool> Weekly"; nothing is merged and nothing is invented. An untouched bucket
+// (remainingFraction 1) still shows as a bar at 0% used, and a bucket with no resetTime keeps resetsAt "" and carries a
+// resetNote rather than an invented time.
 const clamp01 = (n) => Math.max(0, Math.min(1, n));
 
 export const used = (b) => {
@@ -12,7 +13,9 @@ export const used = (b) => {
   return Number.isFinite(n) ? clamp01(1 - n) : null;
 };
 export const resetOf = (b) => { const d = new Date(b.resetTime || b.reset_time || ""); return isNaN(d.getTime()) ? "" : d.toISOString(); };
-const isWeekly = (b) => /week/i.test(`${b.window || ""} ${b.bucketId || ""} ${b.displayName || ""}`);
+const windowOf = (b) => `${b.window || ""} ${b.bucketId || ""} ${b.displayName || ""}`;
+// Weekly when window/bucketId/displayName say "week"; a 5h/5-hour/session bucket (or anything not weekly) is a Session.
+const isWeekly = (b) => /week/i.test(windowOf(b));
 export const poolLabel = (name) => { const n = String(name || "").trim(); return /gemini/i.test(n) ? "Gemini" : (/claude|gpt/i.test(n) ? "Claude/GPT" : n || "Other"); };
 
 export function quotaGroups(q) {
@@ -21,11 +24,13 @@ export function quotaGroups(q) {
   return groups;
 }
 
-// What real accounts report (checked 2026-11-22):
-//  - Free: only the Claude/GPT weekly bucket ("3p-weekly"); no Gemini limit.
-//  - Ultra (a real paid account): the Claude/GPT weekly pool and no Gemini limit, both read correctly (verified).
-//  - A 5-hour bucket on Pro or Ultra: NOT confirmed. None has been seen yet. If Google sends one, it is shown as
-//    its own "<pool> Session" bar right before that pool's weekly bar; nothing here assumes it exists.
+// What real accounts report (checked 2026-11-28):
+//  - Free: the Claude/GPT pool reports BOTH its 5-hour and weekly buckets, each at remainingFraction 1 with no resetTime
+//    (the reset time only appears after first use). Both show as 0%-used bars with a resetNote.
+//  - Ultra: a real paid account (2026-11-22) showed the Claude/GPT weekly pool and no Gemini limit. If Google also sends
+//    Gemini and 5-hour buckets (tested only with made-up data so far), each becomes its own bar.
+//  - A bucket Google reports without a usable figure (disabled, or no remainingFraction and no resetTime) is skipped:
+//    no data, no bar.
 export function parseQuota(q) {
   const limits = [];
   for (const g of quotaGroups(q)) {
@@ -33,11 +38,11 @@ export function parseQuota(q) {
     const rows = [];
     for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
       const u = used(b); if (u === null) continue;
-      rows.push({ title: `${label} ${isWeekly(b) ? "Weekly" : "Session"}`, percent: u, resetsAt: resetOf(b) });
+      const resetsAt = resetOf(b);
+      const row = { title: `${label} ${isWeekly(b) ? "Weekly" : "Session"}`, percent: u, resetsAt };
+      if (resetsAt === "" && !(b.resetTime || b.reset_time)) row.resetNote = "reset time appears after first use";
+      rows.push(row);
     }
-    // Non-Gemini pools are scoped allowances: shown once any of their windows is touched, then all of them
-    // (a fresh 5-hour window still shows beside a used weekly one).
-    if (label !== "Gemini" && !rows.some((r) => r.percent > 0)) continue;
     rows.sort((a, b) => a.title.endsWith("Weekly") - b.title.endsWith("Weekly"));   // Session, then Weekly
     limits.push(...rows);
   }

@@ -26,7 +26,6 @@ jobs:
       - name: Scripts parse
         run: |
           for f in bin/*.sh; do bash -n "$f"; done
-          python3 -m py_compile bin/squad-drive.py
           for f in bin/*.mjs; do node --check "$f"; done
           python3 -c "import json; json.load(open('agents-catalog.json')); json.load(open('models.json')); json.load(open('manifest.json'))"
 

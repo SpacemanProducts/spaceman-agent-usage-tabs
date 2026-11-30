@@ -227,6 +227,18 @@ const args = (o) => sandboxArgs({ tmp: jobtmp, ...o });
   assert.equal(sandboxEnv(dirty, "grok", true).DBUS_SESSION_BUS_ADDRESS, `unix:path=/run/user/${uid}/bus`, "withBus points at the proxy socket");
   assert.equal(sandboxEnv(dirty, "cursor").DISPLAY, ":99", "cursor's profile re-adds its dead DISPLAY");
   assert.ok(!("DISPLAY" in sandboxEnv(dirty, "grok")), "other agents get no display");
+  // Allowlist: an exported token never crosses into the box; PATH/LC_*/XDG_* and the
+  // account-home names do; a prefix match with a secret-looking name stays out; an
+  // explicit keep name comes in.
+  const leaky = { ...dirty, PATH: "/usr/bin", LC_ALL: "C", XDG_CONFIG_HOME: "/h/.config", CODEX_HOME: "/h/.codex-2",
+    GITHUB_TOKEN: "ghp_x", OPENAI_API_KEY: "sk-x", AWS_SECRET_ACCESS_KEY: "a", ANTHROPIC_API_KEY: "k",
+    COPILOT_GITHUB_TOKEN: "t", XAI_API_KEY: "x", CONSTANCE_PROC: "/p", CONSTANCE_X_TOKEN: "t", RANDOM_VAR: "r" };
+  const el = sandboxEnv(leaky, "codex");
+  for (const k of ["PATH", "LC_ALL", "XDG_CONFIG_HOME", "CODEX_HOME", "CONSTANCE_PROC", "HOME"]) assert.equal(el[k], leaky[k], `sandboxEnv keeps ${k}`);
+  for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY", "COPILOT_GITHUB_TOKEN", "XAI_API_KEY", "CONSTANCE_X_TOKEN", "RANDOM_VAR"])
+    assert.ok(!(k in el), `sandboxEnv drops ${k}`);
+  assert.equal(sandboxEnv(leaky, "codex", false, ["RANDOM_VAR"]).RANDOM_VAR, "r", "an explicit keep name passes");
+  assert.ok(!Object.values(sandboxEnv(leaky, "")).some((v) => /ghp_|sk-/.test(v)), "no token value inside");
   // Qt runs offscreen inside, overriding the session's wayland;xcb, for every agent.
   for (const id of [...Object.keys(PROFILES), ""]) {
     assert.equal(sandboxEnv({ ...dirty, QT_QPA_PLATFORM: "wayland;xcb" }, id).QT_QPA_PLATFORM, "offscreen", `${id || "no agent"}: Qt pinned offscreen`);
@@ -296,8 +308,8 @@ const args = (o) => sandboxArgs({ tmp: jobtmp, ...o });
   assert.equal(sandboxEnv(null).TMPDIR, "/tmp", "a null env doesn't throw");
   const src = { KEEP: "1", N: 5, DBUS_SESSION_BUS_ADDRESS: "unix:path=/x" };
   const out = sandboxEnv(src, "nobody", 1);
-  assert.equal(out.KEEP, "1");
-  assert.equal(out.N, 5, "non-string values pass through untouched");
+  assert.ok(!("KEEP" in out), "an unlisted variable stays outside (allowlist)");
+  assert.ok(!("N" in out), "a non-string value never crosses");
   assert.equal(out.DBUS_SESSION_BUS_ADDRESS, `unix:path=/run/user/${uid}/bus`, "a truthy withBus sets the proxy bus");
   assert.equal(src.DBUS_SESSION_BUS_ADDRESS, "unix:path=/x", "the input env object is never mutated");
   assert.ok(!("DBUS_SESSION_BUS_ADDRESS" in sandboxEnv(src, "nobody", 0)), "a falsy withBus still strips the bus");

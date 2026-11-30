@@ -37,7 +37,7 @@ for (const k of ["goal", "board", "progress", "tokens", "jobs", "agents", "pace"
   assert.ok(k in p, `statusPayload missing ${k}`);
 assert.equal(p.goal, null);
 assert.equal(p.jobs.length, 0);
-assert.equal(p.practice, true, "no settings.json -> practice on");
+assert.equal(p.practice, false, "no settings.json -> practice off (default since job 921)");
 assert.equal(p.brain.id, "claude");
 assert.equal(p.copies.fake, true, "copiesView hook is used");
 assert.equal(p.board.week, null, "no weekly reading -> null week");
@@ -64,7 +64,7 @@ assert.equal(p.overview.metric, "not available", "metricToday null -> not availa
   try { V.status(); } finally { process.stdout.write = orig; }
   const parsed = JSON.parse(writes.join(""));
   assert.equal(parsed.goal, null);
-  assert.equal(parsed.practice, true);
+  assert.equal(parsed.practice, false);
   assert.ok("overview" in parsed, "status() JSON carries overview");
 }
 assert.equal(V.SAMPLE_GAP_MS, 60000);

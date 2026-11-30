@@ -116,7 +116,7 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
   { id: "claude", installed: true, signedIn: true, limits: [{ title: "Session", percent: 0.1, resetsAt: soon(4) }, { title: "Weekly", percent: 0.1, resetsAt: soon(150) }] },
   { id: "grok", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] }] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 
 // Calm fake /proc for the copy ramp, and worktrees inside this scratch root.
 fs.writeFileSync(path.join(proc, "loadavg"), "0.10 0.50 0.50 1/500 999\n");

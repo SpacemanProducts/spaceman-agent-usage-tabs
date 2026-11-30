@@ -13,9 +13,26 @@ const root = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), "consta
 const repo = path.join(root, "repo");
 // Worktrees go in this test's own folder, never the real /var/tmp/constance-worktrees.
 process.env.CONSTANCE_WORKTREES = path.join(root, "worktrees");
+// No git child may read the real home: HOME and XDG_CONFIG_HOME point inside
+// the scratch dir, git's global/system config is disabled, and commit identity
+// comes from the env. process.env gets the same values so the module's own git
+// calls (constance-git.mjs safeGit inherits process.env) are covered too.
+const gitEnv = {
+  ...process.env,
+  HOME: path.join(root, "home"),
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  XDG_CONFIG_HOME: path.join(root, "xdg-config"),
+  GIT_AUTHOR_NAME: "test", GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "test", GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
+for (const k of ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "XDG_CONFIG_HOME", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"]) process.env[k] = gitEnv[k];
+fs.mkdirSync(gitEnv.HOME, { recursive: true });
+fs.mkdirSync(gitEnv.XDG_CONFIG_HOME, { recursive: true });
+process.on("exit", () => { try { fs.rmSync(root, { recursive: true, force: true }); } catch {} });
 fs.mkdirSync(repo);
-const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
-const gitIn = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
+const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8", env: gitEnv });
+const gitIn = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8", env: gitEnv });
 git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
 fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-qm", "init");
 assert.equal(repoBranch(repo), git("branch", "--show-current").trim());

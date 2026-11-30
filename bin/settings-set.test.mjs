@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs"; import os from "node:os"; import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { applySetting, applyHidden, applyVolume, applyOrder, applyMaxCopies, applyBrain, DEFAULT_ORDER } from "./settings-set.mjs";
+import { applySetting, applyHidden, applyVolume, applyOrder, applyMaxCopies, applyBrain, applyBrainModel, applyBrainConfirmed, applyPlanPick, PLAN_PICK_AGENTS, DEFAULT_ORDER } from "./settings-set.mjs";
 
 assert.deepEqual(applySetting({}, "hideUninstalledAgents", "false"), { hideUninstalledAgents: false });
 assert.deepEqual(applySetting({ showUnusedModels: true }, "hideUninstalledAgents", "true"), { showUnusedModels: true, hideUninstalledAgents: true }, "other keys kept");
@@ -103,3 +103,49 @@ for (const id of ["grok", "codex", "copilot"]) {
 }
 for (const bad of ["agy", "cursor", "devin", "", "claude,grok"]) assert.throws(() => applyBrain({}, bad), /constanceBrain must be one of/, `rejects ${JSON.stringify(bad)}`);
 console.log("settings-set: brain tests passed");
+
+// Constance's brain model override: trimmed, one line, at most 120 chars; empty clears.
+assert.deepEqual(applyBrainModel({ resetSound: true }, "  gemini-4-neon  "), { resetSound: true, constanceBrainModel: "gemini-4-neon" }, "trims and keeps other keys");
+assert.deepEqual(applyBrainModel({ constanceBrainModel: "x", resetSound: true }, ""), { resetSound: true }, "empty clears the key");
+assert.deepEqual(applyBrainModel({ constanceBrainModel: "x" }, "   "), {}, "blank clears the key");
+assert.deepEqual(applyBrainModel({}, "claude-opus-4-6"), { constanceBrainModel: "claude-opus-4-6" });
+assert.deepEqual(applyBrainModel({}, "a".repeat(120)).constanceBrainModel.length, 120, "120 chars is the limit");
+for (const bad of ["line\nbreak", "carriage\rreturn"]) assert.throws(() => applyBrainModel({}, bad), /single line/, `rejects ${JSON.stringify(bad)}`);
+assert.throws(() => applyBrainModel({}, "a".repeat(121)), /at most 120/, "121 chars rejected");
+console.log("settings-set: brain model tests passed");
+
+// Constance's brain pick confirmation: a plain boolean only.
+assert.deepEqual(applyBrainConfirmed({}, "true"), { constanceBrainConfirmed: true });
+assert.deepEqual(applyBrainConfirmed({ resetSound: true }, "false"), { resetSound: true, constanceBrainConfirmed: false }, "keeps other keys");
+assert.throws(() => applyBrainConfirmed({}, "maybe"), /true or false/);
+console.log("settings-set: brain confirmed tests passed");
+
+// Constance's per-agent plan picks: { plan, at } per agent; empty deletes just that agent.
+assert.deepEqual(Object.keys(PLAN_PICK_AGENTS).length >= 5, true, "plan pick agents listed");
+const pick = applyPlanPick({}, "claude", "pro-max");
+assert.equal(pick.constancePlanPicks.claude.plan, "pro-max");
+assert.equal(typeof pick.constancePlanPicks.claude.at, "number", "records a timestamp");
+assert.deepEqual(applyPlanPick(pick, "codex", "team").constancePlanPicks.codex.plan, "team", "a second agent keeps the first");
+const two = applyPlanPick(applyPlanPick({}, "claude", "pro-max"), "codex", "team");
+assert.deepEqual(applyPlanPick(two, "claude", "").constancePlanPicks, { codex: two.constancePlanPicks.codex }, "'' deletes only that agent");
+assert.deepEqual(applyPlanPick({ resetSound: true, constancePlanPicks: { claude: { plan: "x", at: 1 } } }, "grok", "plus"), { resetSound: true, constancePlanPicks: { claude: { plan: "x", at: 1 }, grok: applyPlanPick({}, "grok", "plus").constancePlanPicks.grok } }, "other keys kept");
+assert.throws(() => applyPlanPick({}, "cursor", "pro"), /agent must be one of/, "cursor has no plan pick");
+assert.throws(() => applyPlanPick({}, "claude\nx", "pro"), /agent must be one of/, "newline in agent rejected by id check");
+assert.throws(() => applyPlanPick({}, "claude", "bad\nplan"), /single line/, "newline plan rejected");
+assert.throws(() => applyPlanPick({}, "claude", "a".repeat(121)), /at most 120/, "long plan rejected");
+assert.deepEqual(applyPlanPick({ resetSound: true }, "claude", "  pro  ").constancePlanPicks.claude.plan, "pro", "plan id is trimmed");
+console.log("settings-set: plan pick tests passed");
+
+// CLI end to end for the new keys, in a fresh throwaway state dir.
+const dir2 = fs.mkdtempSync(path.join(scratch, "ss2-")); const home2 = fs.mkdtempSync(path.join(scratch, "ss2-home-"));
+const run2 = (...a) => spawnSync(process.execPath, [script, ...a], { env: { ...process.env, HOME: home2, XDG_STATE_HOME: dir2 }, encoding: "utf8" });
+assert.equal(run2("constancePlanPick", "codex", "team").status, 0);
+const file2 = path.join(dir2, "omarchy", "agent-usage-tabs", "settings.json");
+assert.equal(JSON.parse(fs.readFileSync(file2, "utf8")).constancePlanPicks.codex.plan, "team", "CLI writes the plan pick");
+assert.equal(run2("constanceBrainModel", "  gemini-4-neon  ").status, 0);
+assert.equal(JSON.parse(fs.readFileSync(file2, "utf8")).constanceBrainModel, "gemini-4-neon", "CLI writes the brain model trimmed");
+const before = fs.readFileSync(file2);
+const refused = run2("constanceBrainConfirmed", "maybe");
+assert.notEqual(refused.status, 0, "bad boolean refused");
+assert.deepEqual(fs.readFileSync(file2), before, "refused call leaves settings.json byte-for-byte unchanged");
+fs.rmSync(dir2, { recursive: true }); fs.rmSync(home2, { recursive: true });

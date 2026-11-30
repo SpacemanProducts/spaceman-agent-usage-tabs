@@ -5,13 +5,13 @@ import Quickshell.Io
 // Folder/name picker logic, extracted verbatim from Panel.qml lines 520-871:
 // the agentHereOpen flag, all folder-picker state (folderUsage*, folderPins,
 // folderRestored, hiddenFolderTimes, folderPreferencesReady, showHiddenFolders,
-// folderPicker*), the folder/squad picker functions (folderActivityByPath,
+// folderPicker*), the folder picker functions (folderActivityByPath,
 // folderPickerEntry, folderIsPinned, folder*Hidden, folderEntryVisible,
 // folderCandidates, refreshFolderPickerScan, ensureVisibleStartFolder,
 // startFolderRepos, hiddenFolderRepos, runFolderPreferenceAction,
 // toggleFolderPin, hideFolder, restoreFolder, folderUsageEntries,
 // refreshFolderUsage, toggleAgentHere, agentHereCommand, launchAgentHere),
-// the squad picker state (squadOpen, squadHasCs, squadRepos, squadRepo,
+// the shared folder picker state (squadRepos, squadRepo,
 // squadNewName, squadZenity), the agentHere launch state
 // (agentHereReady/agentHereError/agentHereStarting), and the Process objects
 // behind folderBrowser, nameAsker and FolderPicker: agentLauncher, repoLister,
@@ -38,6 +38,7 @@ Item {
   property var folderRestored: []
   property var hiddenFolderTimes: ({})
   property bool folderPreferencesReady: false
+  property string folderActionError: ""
   readonly property bool folderPreferenceBusy: folderPreferenceAction.running
   property bool showHiddenFolders: false
   property var folderPickerEntries: []
@@ -64,7 +65,14 @@ Item {
     return entry ? !!entry.pinned : folderPins.indexOf(folder) >= 0
   }
   function folderManualHidden(entry) {
-    return !!entry && isFinite(Number(entry.hiddenAt)) && Number(entry.activity || 0) <= Number(entry.hiddenAt)
+    if (!entry) return false
+    var hidden = entry.hiddenAt
+    var at = typeof hidden === "number" ? hidden
+      : (typeof hidden === "string" && hidden.trim() !== "" ? Number(hidden) : NaN)
+    return isFinite(at) && Number(entry.activity || 0) <= at
+  }
+  function isConstanceWorktree(folder) {
+    return typeof folder === "string" && (folder === "/var/tmp/constance-worktrees" || folder.indexOf("/var/tmp/constance-worktrees/") === 0)
   }
   function folderDefaultHidden(entry) {
     if (!entry) return true
@@ -72,11 +80,11 @@ Item {
     if (entry.system) return !(entry.pinned || entry.picked || entry.restored)
     return !(entry.pinned || entry.picked || entry.project || entry.restored)
   }
-  function folderEntryVisible(entry) { return !!entry && !folderManualHidden(entry) && !folderDefaultHidden(entry) }
+  function folderEntryVisible(entry) { return !!entry && !isConstanceWorktree(entry.folder) && !folderManualHidden(entry) && !folderDefaultHidden(entry) }
   function folderCandidates() {
-    var folders = squadRepos.slice()
+    var folders = squadRepos.filter(function(folder) { return !isConstanceWorktree(folder) })
     function add(folder) {
-      if (typeof folder === "string" && folder.charAt(0) === "/" && folders.indexOf(folder) < 0) folders.push(folder)
+      if (typeof folder === "string" && folder.charAt(0) === "/" && !isConstanceWorktree(folder) && folders.indexOf(folder) < 0) folders.push(folder)
     }
     Object.keys(folderActivityByPath()).forEach(add)
     folderUsageRecords.forEach(function(record) { if (record && typeof record === "object") add(record.folder) })
@@ -122,6 +130,7 @@ Item {
     if (!folderPickerReady) return []
     var ranked = []
     folderPickerEntries.forEach(function(entry, index) {
+      if (isConstanceWorktree(entry.folder)) return
       if (entry.folder === root.home) return
       if (!folderEntryVisible(entry)) ranked.push({ entry: entry, index: index })
     })
@@ -132,7 +141,8 @@ Item {
     return ranked.map(function(item) { return item.entry.folder })
   }
   function runFolderPreferenceAction(args) {
-    if (!folderPreferencesReady || folderPreferenceAction.running) return
+    if (!folderPreferencesReady) { folderActionError = "Folder actions aren't ready yet."; return }
+    if (folderPreferenceAction.running) { folderActionError = "A folder action is already running."; return }
     folderPreferenceAction.command = ["python3", root.pluginDir + "/bin/folder-preferences.py"].concat(args)
     folderPreferenceAction.running = true
   }
@@ -194,7 +204,7 @@ Item {
   function toggleAgentHere() {
     agentHereOpen = !agentHereOpen
     if (agentHereOpen) {
-      squadOpen = false; root.addOpen = false; root.settingsOpen = false; root.constanceOpen = false; root.welcomeOpen = false; root.weeklyOpen = false
+      root.addOpen = false; root.settingsOpen = false; root.constanceOpen = false; root.welcomeOpen = false; root.weeklyOpen = false
       squadRepo = ""; squadNewName = ""
       if (!repoLister.running) repoLister.running = true
       if (!zenityCheck.running) zenityCheck.running = true
@@ -228,18 +238,15 @@ Item {
     }
   }
 
-  // Squad: pick an installed agent, then Claude Squad (`cs -p <agent>`) opens in a terminal in a git repo
-  // folder (bin/squad.sh finds it). If cs isn't installed the picker says how to get it instead.
-  property bool squadOpen: false
-  property string squadHasCs: "unknown"
-  // The folder step: recent repos, a repo picked with Browse, or a new project named in a small dialog.
+  // Folder picker: shared state for picking where an agent runs — recent repos
+  // (bin/list-repos.sh finds them), a picked repo folder, or a new project name.
   property var squadRepos: []
   property string squadRepo: ""
   property string squadNewName: ""
   property bool squadZenity: false
   Process {
     id: repoLister
-    command: ["bash", root.pluginDir + "/bin/squad.sh", "--repos"]
+    command: ["bash", root.pluginDir + "/bin/list-repos.sh"]
     stdout: StdioCollector {
       onStreamFinished: {
         var list = String(text).split("\n").filter(function(l) { return l.trim() !== "" })
@@ -255,7 +262,12 @@ Item {
     command: ["python3", root.pluginDir + "/bin/folder-usage.py"]
     stderr: StdioCollector { id: folderUsageRefreshErr }
     onExited: function(code) {
-      if (code !== 0) console.warn("usage-tabs: folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim())
+      if (code !== 0) {
+        console.warn("usage-tabs: folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim())
+        root.folderActionError = ("Folder usage refresh failed: " + String(folderUsageRefreshErr.text).trim()).slice(0, 120)
+      } else {
+        root.folderActionError = ""
+      }
     }
   }
   Process {
@@ -266,6 +278,7 @@ Item {
     onExited: function(code) {
       if (code !== 0) {
         root.folderPreferencesReady = false
+        root.folderActionError = "Folder preferences couldn't be read."
         console.warn("usage-tabs: folder preferences couldn't be read: " + String(folderPreferencesReadErr.text).trim())
         return
       }
@@ -293,10 +306,12 @@ Item {
         root.folderRestored = restored
         root.hiddenFolderTimes = hidden
         root.folderPreferencesReady = true
+        root.folderActionError = ""
         root.refreshFolderPickerScan(true)
         root.ensureVisibleStartFolder()
       } catch (e) {
         root.folderPreferencesReady = false
+        root.folderActionError = "Folder preferences couldn't be parsed."
         console.warn("usage-tabs: folder preferences couldn't be parsed: " + String(e))
       }
     }
@@ -307,8 +322,13 @@ Item {
     running: false
     stderr: StdioCollector { id: folderPreferenceActionErr }
     onExited: function(code) {
-      if (code !== 0) console.warn("usage-tabs: folder preference update failed: " + String(folderPreferenceActionErr.text).trim())
-      else if (!folderPreferencesRead.running) folderPreferencesRead.running = true
+      if (code !== 0) {
+        root.folderActionError = "Folder update failed: " + (String(folderPreferenceActionErr.text).trim() || "exit " + code)
+        console.warn("usage-tabs: folder preference update failed: " + String(folderPreferenceActionErr.text).trim())
+      } else {
+        root.folderActionError = ""
+        if (!folderPreferencesRead.running) folderPreferencesRead.running = true
+      }
     }
   }
   Process {
@@ -321,6 +341,7 @@ Item {
       root.folderPickerScanQueued = false
       if (code !== 0) {
         console.warn("usage-tabs: folder picker scan failed: " + String(folderPickerScanErr.text).trim())
+        root.folderActionError = ("Folder scan failed: " + String(folderPickerScanErr.text).trim()).slice(0, 120)
       } else {
         try {
           var data = JSON.parse(String(folderPickerScanOut.text || ""))
@@ -337,9 +358,11 @@ Item {
           root.folderPickerByFolder = byFolder
           root.folderPickerGroups = groups
           root.folderPickerReady = true
+          root.folderActionError = ""
           root.ensureVisibleStartFolder()
         } catch (e) {
           root.folderPickerReady = false
+          root.folderActionError = ("Folder scan couldn't be parsed: " + String(e)).slice(0, 120)
           console.warn("usage-tabs: folder picker scan couldn't be parsed: " + String(e))
         }
       }

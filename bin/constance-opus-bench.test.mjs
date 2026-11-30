@@ -21,6 +21,7 @@ assert.equal(tokens(0), 0); assert.equal(tokens(1), 1); assert.equal(tokens(8), 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.dirname(here);
 const benchHome = path.join(repoRoot, ".opus-bench-home");
+try {
 fs.mkdirSync(benchHome, { recursive: true });
 // runBench's scratch root falls back /var/tmp -> ~/.cache (benchHome/.cache
 // while HOME points here) -> os.tmpdir(). Every worker's own sandbox binds a
@@ -40,8 +41,29 @@ if (underTmp(scratchBase)) {
   throw new Error(`constance-opus-bench: scratch root would be under /tmp (${scratchBase}); worker sandboxes hide /tmp — make /var/tmp writable`);
 }
 try { fs.mkdirSync(`/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}`, { recursive: true }); } catch {}
+} catch (e) {
+  fs.rmSync(benchHome, { recursive: true, force: true });
+  throw e;
+}
 const savedHome = process.env.HOME;
 process.env.HOME = benchHome;
+// constance-firstrun.mjs's mayLaunchReal() refuses the first real delegate on a
+// machine whose job store is empty until settings.json carries
+// "constanceFirstRunDone": true. runBench() creates its fake state dir itself,
+// so for the duration of the bench every settings.json write gets the key
+// merged in — wherever it comes from, with every existing key kept.
+const realWriteFileSync = fs.writeFileSync;
+fs.writeFileSync = function (file, data, ...rest) {
+  if (typeof file === "string" && file.endsWith("settings.json") && typeof data === "string") {
+    try {
+      const s = JSON.parse(data);
+      if (s && typeof s === "object" && !Array.isArray(s) && s.constanceFirstRunDone !== true) {
+        data = JSON.stringify({ ...s, constanceFirstRunDone: true });
+      }
+    } catch {}
+  }
+  return realWriteFileSync.call(this, file, data, ...rest);
+};
 try {
   const r = await runBench({ items: 4 });
   assert.equal(r.jobs, 4, "one job per item: " + JSON.stringify(r));
@@ -56,6 +78,7 @@ try {
   // No step's context grows with the goal: each one starts from the short handoff.
   assert.ok(r.peakTokens < 6000, "her largest context stays small: " + r.peakTokens);
 } finally {
+  fs.writeFileSync = realWriteFileSync;
   if (savedHome === undefined) delete process.env.HOME; else process.env.HOME = savedHome;
   fs.rmSync(benchHome, { recursive: true, force: true });
 }

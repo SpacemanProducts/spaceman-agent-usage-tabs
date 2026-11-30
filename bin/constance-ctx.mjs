@@ -8,9 +8,13 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { judgeAll, LAUNCH } from "./constance-agents.mjs";
+import { pickDevinModel } from "./devin-model.mjs";
 import { copyLimit } from "./constance-ramp.mjs";
 import { pace } from "./constance-pace.mjs";
 import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
+import { defaultBrain, leadModel } from "./constance-leadpick.mjs";
+import { loadCatalog } from "./model-catalog.mjs";
+import { planIsLarge } from "./constance-planroute.mjs";
 import { bwrapWorks, sandboxProblem } from "./constance-sandbox.mjs";
 import { OPUS } from "./constance-takeover.mjs";
 import { openStore, doneFile, stateDir } from "./constance-jobs.mjs";
@@ -91,14 +95,65 @@ export function freshData() {
   return d;
 }
 // Her planning brain (constance-brain.mjs): Claude Code by default, or another
-// agent's CLI when the owner picked it and it passed its opt-ins. brainOf()/paceNow()
-// hand pace() the brain's own limits — for agy that's only the quota pool her chosen model
-// burns, renamed to plain Session/Weekly so the pacing windows line up with Claude's.
-export const brainNow = () => pickBrain(readSettings());
+// agent's CLI when the owner picked it and it passed its opt-ins. With no owner pick the
+// smart lead pick (constance-leadpick.defaultBrain) chooses from what data.json detected —
+// but the winner still goes through pickBrain, so every opt-in (keyring/unsandboxed) applies
+// and a refused pick falls back to Claude exactly like an unset setting does. brainOf()/
+// paceNow() hand pace() the brain's own limits — for agy that's only the quota pool her
+// chosen model burns, renamed to plain Session/Weekly so the pacing windows line up with
+// Claude's.
+const LEAD_AGENTS = ["claude", "codex", "grok", "antigravity", "copilot"];
+export const brainNow = () => {
+  const settings = readSettings();
+  if (settings.constanceBrain) return { ...pickBrain(settings), needsConfirm: false, leadWhy: "" };
+  const d = readData(), catalog = loadCatalog();
+  const detected = LEAD_AGENTS.map((id) => {
+    const a = agentOf(d, id);
+    const planId = a?.planDetect?.plan;
+    const entry = planId
+      ? (catalog.agents?.[id]?.plans || []).find((p) => p && (p.id === planId || p.name === planId))
+      : null;
+    return {
+      agent: id,
+      signedIn: !!a && a.signedIn !== false && a.installed !== false,
+      plan: planId ? { id: planId, priceUsdMonth: Number.isFinite(entry?.priceUsdMonth) ? entry.priceUsdMonth : 0 } : null,
+    };
+  });
+  const pick = defaultBrain(settings, detected);
+  return { ...pickBrain({ ...settings, constanceBrain: pick.brain }), needsConfirm: pick.needsConfirm, leadWhy: pick.why };
+};
 export const agentOf = (d, id) => (d.agents || []).find((a) => a.id === id);
 export const capId = (id) => String(id || "").replace(/^./, (c) => c.toUpperCase());
-// Any non-Claude brain burns its own agent's top model; Claude keeps her goal model.
-export const brainTop = (d, b) => (b.id === "claude" ? null : topModel(agentOf(d, b.id), readSettings()));
+// Any non-Claude brain burns its own agent's top model; Claude keeps her goal model. The
+// lead pick (constance-leadpick.leadModel) chooses it from the catalog's lead preferences,
+// skipping a preference whose quota pool is >=80% used; with no live pick it falls back to
+// topModel exactly as before.
+export const brainTop = (d, b) => {
+  if (b.id === "claude") return null;
+  const a = agentOf(d, b.id);
+  const lead = leadModel(b.id, a?.models || [], readSettings(), {
+    catalog: loadCatalog(),
+    pools: (a?.limits || []).map((l) => ({ title: l?.title, percent: l?.percent })),
+  });
+  // No lead model: fall back to topModel, but keep leadModel's honest "why" when that is empty too.
+  return lead.id != null ? lead : (topModel(a, readSettings()) || (lead.why ? { id: null, name: null, why: lead.why, options: lead.options || [] } : null));
+};
+// What statusview needs for the smart lead pick: whether the automatic brain choice still
+// waits on the owner's confirmation, why it was picked, and the model/options leadModel chose.
+export function leadInfo(d) {
+  const b = brainNow();
+  // A Claude lead has no brainTop (her limits are the plan's own); name the goal model it runs
+  // and say why there is no list, never a bare "unknown".
+  const top = b.id === "claude"
+    ? { id: brainModel(d, b), name: null, why: "Claude Code reports no live model list; the Lead Chef runs the goal model", options: [] }
+    : brainTop(d, b);
+  return {
+    needsConfirm: b.needsConfirm === true,
+    leadWhy: b.leadWhy || "",
+    model: { id: top?.id ?? null, name: top?.name ?? null, why: top?.why || "" },
+    options: Array.isArray(top?.options) ? top.options : [],
+  };
+}
 export const brainName = (d, b) => (b && b.id !== "claude" ? (agentOf(d, b.id)?.name || capId(b.id)) : "Claude");
 export const brainCli = (id) => (BRAINS[id]?.cli || "claude");
 // The model one brain run spawns with: a non-Claude brain's picked model id, else her Claude model.
@@ -124,25 +179,58 @@ export function boxProblem(id) {
   if (!bwrapWorks()) return "bubblewrap (bwrap) is missing or can't run here";
   return sandboxProblem(id, keyringAgents());
 }
+// pickDevinModel()'s verdict for the current data, or undefined (no cached live
+// list, or anything threw). judged() and the Devin launch both use it, so the model
+// that made Devin available is the model it is launched on.
+export function devinPickNow(d = readData(), now = Date.now()) {
+  try {
+    const cat = loadCatalog();
+    let liveModels = null;
+    try {
+      const ms = JSON.parse(fs.readFileSync(path.join(STATE, "live-models.json"), "utf8"))?.devin?.models;
+      if (Array.isArray(ms)) liveModels = ms.filter((m) => m && m.id).map((m) => ({ id: m.id, name: m.name ?? m.id }));
+    } catch {}
+    const da = agentOf(d, "devin");
+    const limitsReadable = !!(da && Array.isArray(da.limits) && da.limits.length && !da.cantRead && !da.unsure);
+    if (liveModels && liveModels.length)
+      return pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
+  } catch {}
+  return undefined;
+}
 export const judged = (d) => {
-  const list = judgeAll(d, Date.now(), { sandbox: boxProblem });
-  // While a non-Claude agent is her brain it never doubles as a worker.
+  const now = Date.now();
+  // Devin's verdict comes from pickDevinModel (bin/devin-model.mjs): the
+  // catalog's freeWindows checked against the model ids the collector cached
+  // in live-models.json. A missing piece is null, never invented; a throw
+  // leaves devinPick unset so judge() keeps its DEVIN_FREE_UNTIL date check.
+  // No cached live list means nothing to confirm a model against: pass no
+  // devinPick, so a missing live-models.json never makes Devin unavailable.
+  const devinPick = devinPickNow(d, now);
+  let claudeWorker = false;
+  try { claudeWorker = readSettings().constanceClaudeWorker === true; } catch {}
+  const list = judgeAll(d, now, { sandbox: boxProblem, devinPick, claudeWorker });
+  // While a non-Claude agent is her brain it doubles as a worker only when its detected plan is large
+  // (planIsLarge, catalog/plan data only) and none of its limits is at 60% or more (a reserve for the lead).
   const brainId = brainNow().id;
   if (brainId !== "claude")
-    for (const a of list) if (a.id === brainId) { a.available = false; a.reason = "it is her brain right now"; }
+    for (const a of list) if (a.id === brainId) {
+      const why = brainWorkerReason(agentOf(d, brainId));
+      if (why) { a.available = false; a.reason = why; }
+      else if (a.available) a.reason = `Lead Chef agent: its ${planName(planObjOf(agentOf(d, brainId)))} plan has room for workers too (a reserve is kept for the lead)`;
+    }
   return list;
 };
 
-// Practice mode (the panel's switch, on by default for now): a dry run. She still plans the goal and
+// Practice mode (the panel's switch, off unless the owner turns it on): a dry run. She still plans the goal and
 // picks agents, but delegate() only writes each handoff's agent, reason and full prompt into the log —
-// nothing launches and nothing changes. Missing settings.json means practice is on.
+// nothing launches and nothing changes. Missing or unreadable settings.json means practice is off.
 export function readSettings() {
   try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")) || {}; } catch { return {}; }
 }
 export const limitOf = (agent) => copyLimit(agent, readSettings());
 export function practiceMode() {
-  try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")).constancePractice !== false; }
-  catch { return true; }
+  try { return JSON.parse(fs.readFileSync(path.join(STATE, "settings.json"), "utf8")).constancePractice === true; }
+  catch { return false; }
 }
 
 // The folder the agent actually worked in: a copy job's worktree, or the repo
@@ -213,4 +301,29 @@ export function sparePlan(dir, d = freshData()) {
   const available = judged(d).filter((a) => a.available).map((a) => a.id);
   return planSpare({ agents: (d.agents || []).map((a) => ({ id: a.id, limits: limitsOf(a) })), available,
     backlog: dir ? openBacklog(dir) : [], settings: readSettings() });
+}
+
+// Why the brain's agent can't also be a worker right now, or null when it can (large plan, reserve kept).
+const planName = (p) => String(p?.name || p?.label || p?.id || "large");
+// The plan as an object: the collector writes agent.plan as a string label, so build it from
+// planDetect + the catalog (as brainNow does). No object plan and no planDetect -> null (never guessed).
+export function planObjOf(agent, catalog) {
+  if (!agent) return null;
+  if (agent.plan && typeof agent.plan === "object" && !Array.isArray(agent.plan)) return agent.plan;
+  const planId = agent.planDetect?.plan;
+  if (!planId) return null;
+  let cat = catalog; try { if (!cat) cat = loadCatalog(); } catch { cat = null; }
+  const entry = (cat?.agents?.[agent.id]?.plans || []).find((p) => p && (p.id === planId || p.name === planId));
+  return { id: planId, name: entry?.name || planId, priceUsdMonth: Number.isFinite(entry?.priceUsdMonth) ? entry.priceUsdMonth : 0 };
+}
+export function brainWorkerReason(entry) {
+  const plan = planObjOf(entry);
+  if (!plan) return "it is her brain right now (plan unknown)";
+  if (!planIsLarge(plan)) return "it is her brain right now (its plan is not large enough to share)";
+  for (const l of Array.isArray(entry.limits) ? entry.limits : []) {
+    const p = Number(l?.percent); if (l?.percent == null || !Number.isFinite(p)) continue;
+    const pct = p <= 1 ? p * 100 : p;
+    if (pct >= 60) return `it is her brain right now (keeping room for the lead: ${l.title || "a limit"} at ${Math.round(pct)}%)`;
+  }
+  return null;
 }

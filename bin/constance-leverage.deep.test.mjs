@@ -74,7 +74,7 @@ assert.equal(leverage({ tokens: 10e6, spentPct: 0.499999 }).perPct, null);
 for (const spentPct of ["12", NaN, Infinity, -Infinity, null, undefined, -5]) {
   const l = leverage({ tokens: 10e6, spentPct });
   assert.equal(l.perPct, null, `spentPct=${spentPct}`);
-  assert.equal(l.label, "not enough Opus spent to measure yet", `spentPct=${spentPct}`);
+  assert.equal(l.label, "not enough Lead Chef usage to measure yet", `spentPct=${spentPct}`);
 }
 
 // tokens must be finite too; 0 is a real measurement, not "unknown".
@@ -95,7 +95,7 @@ assert.equal(leverage({ tokens: 1, spentPct: "12" }).spentPct, 0);
 assert.equal(leverage({ tokens: 1, spentPct: 12.5 }).spentPct, 12.5);
 
 // `name` only appears in the not-enough label, never in the no-tokens one.
-assert.equal(leverage({ tokens: "x", spentPct: 0.1, name: "Sonnet" }).label, "not enough Sonnet spent to measure yet");
+assert.equal(leverage({ tokens: "x", spentPct: 0.1, name: "Sonnet" }).label, "not enough Sonnet usage to measure yet");
 assert.equal(leverage({ tokens: "x", spentPct: 12, name: "Sonnet" }).label, "no worker tokens to measure yet");
 
 // perSession extrapolates perPct across a whole 100% window.

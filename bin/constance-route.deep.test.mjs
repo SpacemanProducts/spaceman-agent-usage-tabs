@@ -85,8 +85,8 @@ try {
 
   // failedBefore on an already-Opus pick appends the top-tier note, whatever
   // the reason it was Opus (fixed step or unknown step).
-  assert.match(routeModel("plan", { failedBefore: true }).why, /always runs on Opus; already at the top tier/);
-  assert.match(routeModel("bogus", { failedBefore: true }).why, /unknown step "bogus": Opus; already at the top tier/);
+  assert.match(routeModel("plan", { failedBefore: true }).why, /always runs on the Lead Chef; already at the top tier/);
+  assert.match(routeModel("bogus", { failedBefore: true }).why, /unknown step "bogus": the Lead Chef; already at the top tier/);
 
   // Each call returns a fresh object; mutating one result can't leak.
   const r1 = routeModel("spec", { milk: 80 });

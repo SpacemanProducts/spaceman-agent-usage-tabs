@@ -1,0 +1,464 @@
+{
+  "schemaVersion": 1,
+  "checkedOn": "2026-11-27",
+  "agents": {
+    "antigravity": {
+      "checkedOn": "2026-11-27",
+      "sources": [
+        "agy CLI model list and usage reports",
+        "owner check 2026-11-27"
+      ],
+      "plans": [
+        {
+          "id": "free",
+          "name": "Free",
+          "priceUsdMonth": 0,
+          "notes": "Free tier reported by agy; real reply has buckets 3p-weekly and 3p-5h.",
+          "unsure": false,
+          "windows": [
+            "5h",
+            "weekly"
+          ]
+        },
+        {
+          "id": "google-ai-ultra-5x",
+          "name": "Google AI Ultra 5x",
+          "priceUsdMonth": 100,
+          "notes": "agy reports \"ultra\" for both Ultra plans; the user picks which.",
+          "unsure": false,
+          "ambiguousWith": [
+            "google-ai-ultra-20x"
+          ]
+        },
+        {
+          "id": "google-ai-ultra-20x",
+          "name": "Google AI Ultra 20x",
+          "priceUsdMonth": 200,
+          "notes": "agy reports \"ultra\" for both Ultra plans; the user picks which.",
+          "unsure": false,
+          "ambiguousWith": [
+            "google-ai-ultra-5x"
+          ]
+        }
+      ],
+      "pools": [
+        {
+          "id": "claude-gpt",
+          "name": "Claude and GPT models",
+          "match": "^(claude|gpt)"
+        },
+        {
+          "id": "gemini",
+          "name": "Gemini models",
+          "match": "^gemini"
+        }
+      ],
+      "models": [
+        {
+          "name": "Claude Opus 5.5 (thinking)",
+          "ids": [],
+          "family": "claude",
+          "version": "5.5",
+          "pool": "claude-gpt",
+          "tier": "lead",
+          "removal": null,
+          "note": "Lead model."
+        },
+        {
+          "name": "Gemini 4 Neon",
+          "ids": [],
+          "family": "gemini",
+          "version": "4",
+          "pool": "gemini",
+          "tier": "lead",
+          "removal": null,
+          "note": "Lead fallback."
+        },
+        {
+          "name": "Orchestrator",
+          "ids": [],
+          "family": "orchestrator",
+          "version": null,
+          "pool": null,
+          "tier": "lead",
+          "removal": null,
+          "note": "Pickable lead. Quota pool not checked yet."
+        },
+        {
+          "name": "Claude Sonnet 5.5",
+          "ids": [],
+          "family": "claude",
+          "version": "5.5",
+          "pool": "claude-gpt",
+          "tier": "hard",
+          "removal": null,
+          "note": null
+        },
+        {
+          "name": "Gemini 4 Hydrogen",
+          "ids": [
+            "gemini-4-hydrogen-low",
+            "gemini-4-hydrogen-medium",
+            "gemini-4-hydrogen-high",
+            "gemini-4-hydrogen-xhigh"
+          ],
+          "family": "gemini",
+          "version": "4",
+          "pool": "gemini",
+          "tier": "routine",
+          "removal": null,
+          "note": null
+        },
+        {
+          "name": "Gemini 4 Carbon",
+          "ids": [],
+          "family": "gemini",
+          "version": "4",
+          "pool": "gemini",
+          "tier": "routine",
+          "removal": null,
+          "note": "Tier not verified."
+        },
+        {
+          "name": "Orchestrator Carbon",
+          "ids": [],
+          "family": "orchestrator",
+          "version": null,
+          "pool": null,
+          "tier": "routine",
+          "removal": null,
+          "note": "Tier not verified. Quota pool not checked yet."
+        },
+        {
+          "name": "Gemini 4 Argon",
+          "ids": [],
+          "family": "gemini",
+          "version": "4",
+          "pool": "gemini",
+          "tier": "routine",
+          "removal": "2026-11-30",
+          "note": "Removal announced 2026-11-30."
+        },
+        {
+          "name": "Gemini 3.8 Flash",
+          "ids": [
+            "gemini-3.8-flash-low",
+            "gemini-3.8-flash-medium",
+            "gemini-3.8-flash-high"
+          ],
+          "family": "gemini",
+          "version": "3.8",
+          "pool": "gemini",
+          "tier": "routine",
+          "removal": "2026-11-30",
+          "note": "Removal announced 2026-11-30."
+        },
+        {
+          "name": "Claude Sonnet 4.6",
+          "ids": [
+            "claude-sonnet-4-6"
+          ],
+          "family": "claude",
+          "version": "4.6",
+          "pool": "claude-gpt",
+          "tier": "routine",
+          "removal": "2026-11-30",
+          "note": "Removal announced 2026-11-30."
+        },
+        {
+          "name": "Claude Opus 4.6",
+          "ids": [
+            "claude-opus-4-6-thinking"
+          ],
+          "family": "claude",
+          "version": "4.6",
+          "pool": "claude-gpt",
+          "tier": "routine",
+          "removal": "2026-11-30",
+          "note": "Removal announced 2026-11-30."
+        },
+        {
+          "name": "GPT-OSS 120B",
+          "ids": [
+            "gpt-oss-120b-medium"
+          ],
+          "family": "gpt-oss",
+          "version": "120b",
+          "pool": "claude-gpt",
+          "tier": "cheap",
+          "removal": "2026-11-30",
+          "note": "Removal announced 2026-11-30."
+        }
+      ],
+      "preference": {
+        "lead": [
+          "Claude Opus 5.5 (thinking)",
+          "Gemini 4 Neon",
+          "Orchestrator"
+        ],
+        "hard": [
+          "Claude Sonnet 5.5"
+        ],
+        "routine": [
+          "Gemini 4 Hydrogen",
+          "Gemini 4 Carbon",
+          "Orchestrator Carbon"
+        ]
+      },
+      "freeWindows": []
+    },
+    "claude": {
+      "checkedOn": "2026-11-27",
+      "sources": [
+        "claude.ai plan pages and usage payload",
+        "owner check 2026-11-27"
+      ],
+      "plans": [
+        {
+          "id": "pro",
+          "name": "Pro",
+          "priceUsdMonth": null,
+          "windows": [
+            "5h",
+            "weekly"
+          ],
+          "notes": "Price not verified in this check.",
+          "unsure": true
+        },
+        {
+          "id": "max",
+          "name": "Max",
+          "priceUsdMonth": 100,
+          "windows": [
+            "5h",
+            "weekly"
+          ],
+          "notes": null,
+          "unsure": false
+        },
+        {
+          "id": "ultra",
+          "name": "Ultra",
+          "priceUsdMonth": 200,
+          "windows": [
+            "weekly"
+          ],
+          "notes": "No 5-hour limit when verified; weekly allowance is 10x Pro; Fable up to half.",
+          "unsure": false
+        }
+      ],
+      "pools": [],
+      "models": [
+        {
+          "name": "Opus 5.5",
+          "ids": [],
+          "family": "claude",
+          "version": "5.5",
+          "pool": null,
+          "tier": "lead",
+          "removal": null,
+          "note": null
+        },
+        {
+          "name": "Sonnet 5.5",
+          "ids": [],
+          "family": "claude",
+          "version": "5.5",
+          "pool": null,
+          "tier": "hard",
+          "removal": null,
+          "note": null
+        },
+        {
+          "name": "Haiku 5.5",
+          "ids": [],
+          "family": "claude",
+          "version": "5.5",
+          "pool": null,
+          "tier": "routine",
+          "removal": null,
+          "note": null
+        }
+      ],
+      "preference": {
+        "lead": [
+          "Opus 5.5"
+        ],
+        "hard": [
+          "Sonnet 5.5"
+        ],
+        "routine": [
+          "Haiku 5.5"
+        ]
+      },
+      "freeWindows": []
+    },
+    "codex": {
+      "checkedOn": "2026-11-27",
+      "sources": [
+        "codex CLI plan and model reports",
+        "owner check 2026-11-27"
+      ],
+      "plans": [
+        {
+          "id": "pro-100",
+          "name": "Pro",
+          "priceUsdMonth": 100,
+          "windows": [
+            "weekly"
+          ],
+          "notes": "No 5-hour limit for now.",
+          "unsure": true
+        },
+        {
+          "id": "pro-200",
+          "name": "Pro",
+          "priceUsdMonth": 200,
+          "windows": [
+            "weekly"
+          ],
+          "notes": "No 5-hour limit for now.",
+          "unsure": true
+        },
+        {
+          "id": "pro-500",
+          "name": "Pro",
+          "priceUsdMonth": 500,
+          "windows": [
+            "weekly"
+          ],
+          "notes": "No 5-hour limit for now.",
+          "unsure": true
+        }
+      ],
+      "pools": [],
+      "models": [
+        {
+          "name": "GPT-6.2 Astra",
+          "ids": [],
+          "family": "gpt",
+          "version": "6.2",
+          "pool": null,
+          "tier": "lead",
+          "removal": null,
+          "note": "Lead model."
+        }
+      ],
+      "preference": {
+        "lead": [
+          "GPT-6.2 Astra"
+        ],
+        "hard": [],
+        "routine": []
+      },
+      "freeWindows": []
+    },
+    "grok": {
+      "checkedOn": "2026-11-27",
+      "sources": [
+        "grok CLI plan and model reports",
+        "owner check 2026-11-27"
+      ],
+      "plans": [
+        {
+          "id": "ultra",
+          "name": "Ultra",
+          "priceUsdMonth": 200,
+          "windows": [
+            "weekly"
+          ],
+          "notes": "One weekly pool.",
+          "unsure": false
+        }
+      ],
+      "pools": [],
+      "models": [
+        {
+          "name": "Grok 4.7",
+          "ids": [],
+          "family": "grok",
+          "version": "4.7",
+          "pool": null,
+          "tier": "lead",
+          "removal": null,
+          "note": "Lead model."
+        }
+      ],
+      "preference": {
+        "lead": [
+          "Grok 4.7"
+        ],
+        "hard": [],
+        "routine": []
+      },
+      "freeWindows": []
+    },
+    "copilot": {
+      "checkedOn": "2026-11-27",
+      "sources": [
+        "copilot CLI plan and model reports",
+        "owner check 2026-11-27"
+      ],
+      "plans": [
+        {
+          "id": "max",
+          "name": "Max",
+          "priceUsdMonth": 100,
+          "windows": [
+            "monthly"
+          ],
+          "notes": "20000 AI credits a month.",
+          "unsure": false
+        }
+      ],
+      "pools": [],
+      "models": [
+        {
+          "name": "Opus 5.5",
+          "ids": [],
+          "family": "claude",
+          "version": "5.5",
+          "pool": null,
+          "tier": "lead",
+          "removal": null,
+          "note": "Lead model."
+        }
+      ],
+      "preference": {
+        "lead": [
+          "Opus 5.5"
+        ],
+        "hard": [],
+        "routine": []
+      },
+      "freeWindows": []
+    },
+    "devin": {
+      "checkedOn": "2026-11-27",
+      "sources": [
+        "docs.devin.ai",
+        "Devin CLI on self-serve plans"
+      ],
+      "plans": [],
+      "pools": [],
+      "models": [],
+      "preference": {
+        "lead": [],
+        "hard": [],
+        "routine": []
+      },
+      "freeWindows": [
+        {
+          "model": "SWE-2 Flash",
+          "until": "2026-12-04T18:00:00Z",
+          "note": "Free until this time per docs.devin.ai."
+        },
+        {
+          "model": "SWE-2.1",
+          "until": "2026-12-08T23:59:59-08:00",
+          "note": "Free through 2026-12-08 Pacific per docs.devin.ai."
+        }
+      ]
+    }
+  }
+}

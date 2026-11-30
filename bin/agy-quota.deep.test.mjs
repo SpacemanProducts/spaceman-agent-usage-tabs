@@ -155,12 +155,11 @@ try {
   assert.equal(weeklyBy("window", "rolling"), "Gemini Session");
   assert.equal(weeklyBy("bucketId", "biweekly"), "Gemini Weekly", "substring 'week' matches 'biweekly'");
 
-  // ---- parseQuota(): non-Gemini visibility boundary ----
-  // Every row at exactly 0 used hides the whole non-Gemini pool.
+  // ---- parseQuota(): every reported bucket is a bar, untouched ones included ----
   assert.deepEqual(parseQuota({ groups: [{ displayName: "Claude and GPT models", buckets: [
     { window: "weekly", remainingFraction: 1, resetTime: R },
-    { window: "5-hour", remainingFraction: 1, resetTime: R }] }] }), [],
-    "percent exactly 0 on every row hides a scoped pool");
+    { window: "5-hour", remainingFraction: 1, resetTime: R }] }] }).map((l) => [l.title, l.percent]),
+    [["Claude/GPT Session", 0], ["Claude/GPT Weekly", 0]], "an untouched scoped pool shows at 0% used");
   // One millionth of a percent used is enough to show the whole pool.
   const tiny = parseQuota({ groups: [{ displayName: "Claude and GPT models", buckets: [
     { window: "weekly", remainingFraction: 0.999999, resetTime: R },
@@ -175,16 +174,16 @@ try {
   // An out-of-range fraction can also reveal the pool (clamped to 1).
   assert.deepEqual(parseQuota({ groups: [{ displayName: "Claude and GPT models", buckets: [
     { window: "weekly", remainingFraction: -2, resetTime: R }] }] }).map((l) => l.percent), [1]);
-  // ...but a fraction that coerces to exactly 1 remaining cannot.
+  // A fraction that coerces to exactly 1 remaining is a 0% bar.
   assert.deepEqual(parseQuota({ groups: [{ displayName: "Claude and GPT models", buckets: [
-    { window: "weekly", remainingFraction: "1", resetTime: R }] }] }), []);
+    { window: "weekly", remainingFraction: "1", resetTime: R }] }] }).map((l) => l.percent), [0]);
   // A pool whose only 'use' is an unparseable fraction stays hidden (bucket dropped entirely).
   assert.deepEqual(parseQuota({ groups: [{ displayName: "Claude and GPT models", buckets: [
     { window: "weekly", remainingFraction: "junk", resetTime: R }] }] }), []);
 
-  // ---- parseQuota(): unnamed groups are 'Other' and follow the scoped-pool rule ----
-  assert.deepEqual(parseQuota({ groups: [{ buckets: [{ window: "weekly", remainingFraction: 1, resetTime: R }] }] }), [],
-    "unnamed untouched pool is hidden like any non-Gemini pool");
+  // ---- parseQuota(): unnamed groups are 'Other' and are shown like any pool ----
+  assert.deepEqual(parseQuota({ groups: [{ buckets: [{ window: "weekly", remainingFraction: 1, resetTime: R }] }] }).map((l) => l.title), ["Other Weekly"],
+    "unnamed untouched pool is shown");
   assert.deepEqual(parseQuota({ groups: [{ buckets: [{ window: "weekly", remainingFraction: 0.4, resetTime: R }] }] })
     .map((l) => l.title), ["Other Weekly"]);
 

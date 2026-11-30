@@ -224,5 +224,42 @@ exec qml6 --help`;
   assert.ok(!sandboxArgs({ agent: "grok", dir: proj, tmp, env: qenv }).some((x) => /wayland/i.test(x)), "no Wayland path is bound into the box");
 } else console.log("constance-sandbox: qml6 not installed, headless Qt test skipped");
 
+// extraRead: absolute paths bound read-only (--ro-bind-try) on top of the home
+// and toolchain binds, always below the project bind and its protected
+// .git/.constance binds — so a read can never shadow them.
+{
+  const plain = sandboxArgs({ agent: "grok", dir: proj, tmp, env });
+  assert.deepEqual(sandboxArgs({ agent: "grok", dir: proj, tmp, env, extraRead: [] }), plain,
+    "extraRead: [] must not change the args");
+
+  const roDir = fs.mkdtempSync(path.join(base, "extra-read-")); // outside HOME and the project
+  const args = sandboxArgs({ agent: "grok", dir: proj, tmp, env, extraRead: [roDir] });
+  const i = args.indexOf("--ro-bind-try");
+  assert.ok(i > 0, "extraRead adds a --ro-bind-try triple");
+  assert.deepEqual(args.slice(i, i + 3), ["--ro-bind-try", roDir, roDir]);
+  const iTmpfsHome = args.findIndex((x, k) => x === "--tmpfs" && args[k + 1] === home);
+  const iProjBind = args.findIndex((x, k) => x === "--bind" && args[k + 1] === proj);
+  const iGit = args.indexOf(path.join(proj, ".git"));
+  const iConst = args.indexOf(path.join(proj, ".constance"));
+  assert.ok(iTmpfsHome >= 0 && iProjBind > iTmpfsHome && iGit > iTmpfsHome && iConst > iTmpfsHome,
+    `home tmpfs, project bind and protected binds all present: ${args.join(" ")}`);
+  assert.ok(i > iTmpfsHome, "the read bind lands after the empty-home tmpfs");
+  assert.ok(i < iProjBind, "the read bind lands before the project bind");
+  assert.ok(i < iGit && i < iConst, "the read bind lands before the protected .git/.constance binds");
+
+  assert.throws(() => sandboxArgs({ agent: "grok", dir: proj, tmp, env, extraRead: ["rel/path"] }),
+    /not an absolute path/);
+  for (const bad of ["/", home, base, proj, path.join(proj, "sub"),
+    path.join(proj, ".git"), path.join(proj, ".constance")]) {
+    assert.throws(() => sandboxArgs({ agent: "grok", dir: proj, tmp, env, extraRead: [bad] }),
+      /extraRead/, `extraRead ${bad} must be refused`);
+  }
+
+  const launch = sandboxLaunch(["true"], { agent: "grok", dir: proj, tmp, env, extraRead: [roDir] });
+  const j = launch.cmd.indexOf("--ro-bind-try");
+  assert.ok(j > 0, "sandboxLaunch passes extraRead through to the bwrap args");
+  assert.deepEqual(launch.cmd.slice(j, j + 3), ["--ro-bind-try", roDir, roDir]);
+}
+
 fs.rmSync(base, { recursive: true, force: true });
 console.log("constance-sandbox: tests passed");

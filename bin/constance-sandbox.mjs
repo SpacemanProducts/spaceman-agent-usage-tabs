@@ -110,6 +110,22 @@ function gitPointer(dir) {
   } catch { return null; }
 }
 
+// Agent configs at the project root that the owner's unsandboxed CLIs would
+// trust if a worker planted or rewrote them: MCP server lists and agent
+// settings/hook folders. Existing ones are bound read-only like the git data.
+export const AGENT_CONFIGS = [".mcp.json", ".claude", ".cursor", ".codex", ".gemini", ".vscode/mcp.json", "kilo.json", "opencode.json", ".opencode"];
+
+// The existing AGENT_CONFIGS paths under proj. lstatSync (not stat) so a
+// symlink is skipped rather than followed: a link could point the read-only
+// bind at something outside the project. Absent entries are not listed —
+// bwrap can't bind what doesn't exist; the guard's allowed-files check still
+// flags a newly created one.
+const agentConfigs = (proj) => AGENT_CONFIGS
+  .map((x) => path.join(proj, x))
+  .filter((p) => {
+    try { return !fs.lstatSync(p).isSymbolicLink(); } catch { return false; }
+  });
+
 // What stays read-only inside a project bind: ALL of its git data and its
 // .constance/ folder. Workers never write either; Constance (the controller)
 // makes every commit, ref change and .constance/ write herself, on the host.
@@ -123,7 +139,7 @@ export function protectedPaths(proj) {
   const gi = gitPointer(proj);
   if (gi?.type === "dir") out.push(gi.dir);
   else if (gi?.type === "worktree") out.push(gi.file, gi.common, gi.gitDir);
-  out.push(path.join(proj, ".constance"));
+  out.push(path.join(proj, ".constance"), ...agentConfigs(proj));
   return out;
 }
 
@@ -148,14 +164,22 @@ export function protectedBinds(proj, exists = (p) => fs.existsSync(p)) {
   if (st && !st.isDirectory()) throw new Error(`${dc} is not a plain folder`);
   if (!st) fs.mkdirSync(dc);
   a.push("--ro-bind", dc, dc);
+  // Existing agent configs (AGENT_CONFIGS) go read-only on top of the
+  // writable project bind, after .constance. Absent ones are not bound —
+  // bwrap can't bind what doesn't exist; the guard's allowed-files check
+  // still flags a newly created one.
+  for (const p of agentConfigs(proj)) a.push("--ro-bind", p, p);
   return a;
 }
 
 // The bwrap argv (without the command) for one job. `extraRw` takes absolute
-// folders that also belong to the agent (a non-seated account's login home).
+// folders that also belong to the agent (a non-seated account's login home);
+// `extraRead` takes absolute paths bound read-only on top of the home binds —
+// after the empty-home tmpfs and the toolchain binds, before the project and
+// its protected read-only binds, so it can never shadow them.
 // Order matters: bwrap applies mounts in order, so the empty home comes first
 // and every bind on top of it after.
-export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], keyringAgents = [], busSock = "", readOnly = [] }) {
+export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], extraRead = [], keyringAgents = [], busSock = "", readOnly = [] }) {
   const problem = sandboxProblem(agent, keyringAgents);
   if (problem) throw new Error(`${agent} can't run sandboxed: ${problem}`);
   assertProjectDir(dir, env);
@@ -193,6 +217,17 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     const p = path.resolve(raw);
     if (p === "/" || under(home, p) || roPaths.some((r) => under(r, p)) || prot.some((r) => under(r, p) || under(p, r))) {
       throw new Error(`extraRw ${p} would reopen the home folder or cover the project's git data or another read-only bind`);
+    }
+  }
+  // extraRead is bound verbatim read-only, so the same refusals apply as for
+  // extraRw — and each path must be absolute (a relative one would resolve
+  // against the caller's cwd, not anything the sandbox means).
+  const reads = extraRead.filter((p) => typeof p === "string" && p.trim() !== "");
+  for (const raw of reads) {
+    if (!path.isAbsolute(raw)) throw new Error(`extraRead ${raw} is not an absolute path`);
+    const p = path.resolve(raw);
+    if (p === "/" || under(home, p) || under(p, proj) || under(proj, p) || prot.some((r) => under(r, p) || under(p, r))) {
+      throw new Error(`extraRead ${p} would reopen the home folder or cover the project dir or the project's git data`);
     }
   }
   for (const rel of HOME_RO) {
@@ -238,6 +273,11 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     const p = path.join(home, rel);
     if (exists(p)) a.push("--ro-bind", p, p);
   }
+  // extraRead sits on top of the home/toolchain binds but below the project
+  // bind and its protected read-only binds: readable inside, never writable,
+  // and never able to shadow .git or .constance. --ro-bind-try so a path that
+  // vanished since the check still launches.
+  for (const p of reads) a.push("--ro-bind-try", p, p);
   a.push("--bind", proj, proj);
   a.push(...protectedBinds(proj, exists));
   // Folders inside the project that only the controller writes (her
@@ -261,8 +301,33 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
 // the owner's session exports QT_QPA_PLATFORM=wayland;xcb, and with no display
 // socket inside, qml6 (even `qml6 --help`) and other Qt tools abort with
 // SIGABRT and leave a core dump instead of running headless.
-export function sandboxEnv(env = process.env, agent = "", withBus = false) {
-  const e = { ...env, TMPDIR: "/tmp", QT_QPA_PLATFORM: "offscreen" };
+//
+// Only allowlisted variables cross into the box (ENV_KEEP, ENV_KEEP_PREFIX), so a
+// token the owner exported in their shell (GITHUB_TOKEN, OPENAI_API_KEY, AWS_*...)
+// never reaches a worker that has network. Names an account login needs (CODEX_HOME
+// and friends) are on the list; anything else a caller must pass on purpose in `keep`.
+export const ENV_KEEP = new Set([
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "COLORTERM", "TZ",
+  "NO_COLOR", "FORCE_COLOR", "EDITOR", "VISUAL", "PAGER",
+  "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME",
+  "GOPATH", "GOROOT", "GOCACHE", "GOMODCACHE", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN",
+  "NVM_DIR", "NVM_BIN", "BUN_INSTALL", "PNPM_HOME", "JAVA_HOME", "VIRTUAL_ENV", "PYENV_ROOT",
+  "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+  "http_proxy", "https_proxy", "no_proxy", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+]);
+export const ENV_KEEP_PREFIX = ["LC_", "XDG_", "CONSTANCE_", "MISE_"];
+const SECRETISH = /(TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|COOKIE|PRIVATE)/i;
+export function sandboxEnv(env = process.env, agent = "", withBus = false, keep = []) {
+  const want = new Set(Array.isArray(keep) ? keep.map(String) : []);
+  const e = {};
+  for (const [k, v] of Object.entries(env || {})) {
+    if (typeof v !== "string") continue;
+    const listed = ENV_KEEP.has(k) || ENV_KEEP_PREFIX.some((p) => k.startsWith(p));
+    // A prefix match never carries a secret-looking name (CONSTANCE_FOO_TOKEN stays out);
+    // only an explicit `keep` name may.
+    if (want.has(k) || (listed && !(SECRETISH.test(k) && !ENV_KEEP.has(k)))) e[k] = v;
+  }
+  e.TMPDIR = "/tmp"; e.QT_QPA_PLATFORM = "offscreen";
   for (const k of ["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "WAYLAND_DISPLAY", "DISPLAY", "XAUTHORITY"]) delete e[k];
   if (withBus) e.DBUS_SESSION_BUS_ADDRESS = `unix:path=/run/user/${typeof process.getuid === "function" ? process.getuid() : 1000}/bus`;
   return { ...e, ...(profile(agent)?.env || {}) };
@@ -297,7 +362,7 @@ export function sandboxLaunch(argv, opts, bin = "bwrap") {
   }
   const box = [bin, ...sandboxArgs({ ...opts, busSock }), "--", ...argv];
   const cmd = keyring ? ["sh", "-c", PROXY_SH, "sh", busSock, env.DBUS_SESSION_BUS_ADDRESS, ...box] : ["sh", "-c", PLAIN_SH, "sh", ...box];
-  return { cmd, env: sandboxEnv(env, opts.agent, keyring) };
+  return { cmd, env: sandboxEnv(env, opts.agent, keyring, opts.keepEnv) };
 }
 
 // ---------------------------------------------------------------- the self-merge suite

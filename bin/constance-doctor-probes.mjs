@@ -1,0 +1,162 @@
+// Constance doctor probes: the real implementations behind
+// bin/constance-doctor.mjs's doctor(). Read-only and offline — `which` only
+// stats PATH entries, `version` runs `<bin> --version` through the injected
+// runner with a 5 s cap, and the data probes read the agent's record from the
+// data.json the caller passes in (never the network, never a credential
+// file: records carry ids, booleans and plain status strings only). A probe
+// that can't tell returns doctor's grey shape ({ ok: null } / { readable:
+// null } / name: "" / ready: null) with a plain `why` — nothing is guessed.
+//
+//   realProbes({ home, data, settings, which, run }) ->
+//     { which(bin), version(bin), signedIn(id), limits(id), plan(id),
+//       models(id), sandbox(id) }
+//
+// `home` is the user's home folder (default os.homedir()); it only widens the
+// default PATH search with ~/.local/bin. `data` may be data.json itself
+// ({ agents: [...] }), the agents array, or an { id: record } /
+// { agents: { id: record } } map — the same shapes plan-signals' detectAll()
+// accepts. `settings` is the parsed settings.json (or its JSON text); only
+// `constanceKeyringAgents` is read, for the sandbox probe. `which`/`run` are
+// injectable so tests need no real CLI: which(bin) -> path | null,
+// run(bin, args) -> spawnSync-shaped { status, stdout, ... } or a plain
+// stdout string.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { sandboxProblem } from "./constance-sandbox.mjs";
+
+const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
+
+// The agent's data.json record, wherever `data` keeps it.
+function recordOf(data, id) {
+  if (!data || typeof data !== "object") return null;
+  if (Array.isArray(data)) return data.find((a) => a && a.id === id) || null;
+  const agents = data.agents;
+  if (Array.isArray(agents)) return agents.find((a) => a && a.id === id) || null;
+  if (agents && typeof agents === "object" && !Array.isArray(agents)) return agents[id] || null;
+  const rec = data[id];
+  return rec && typeof rec === "object" && !Array.isArray(rec) ? rec : null;
+}
+
+// Default which: the binary's PATH dirs, plus ~/.local/bin (where Omarchy
+// installs the agent CLIs when PATH doesn't already cover it). A hit must be
+// an executable regular file — a directory or a non-executable file doesn't
+// count, same rule as bin/installed.mjs.
+function defaultWhich(bin, home) {
+  const dirs = [...new Set(
+    [...(process.env.PATH || "").split(":"), path.join(home, ".local", "bin")].filter(Boolean),
+  )];
+  for (const d of dirs) {
+    const p = path.join(d, bin);
+    try {
+      fs.accessSync(p, fs.constants.X_OK);
+      if (fs.statSync(p).isFile()) return p;
+    } catch {}
+  }
+  return null;
+}
+
+// Default run: spawnSync with a 5 s cap, stdout captured, stderr ignored.
+// A timeout or spawn error comes back as { error } — version() reads that as
+// failure. Never throws.
+function defaultRun(bin, args) {
+  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+  return { status: r.status, stdout: String(r.stdout || ""), error: r.error || null };
+}
+
+// `<bin> --version` -> its first stdout line, or null on any failure (spawn
+// error, non-zero exit, timeout, empty output). Only the first line survives.
+function versionOf(bin, run) {
+  let r;
+  try { r = run(bin, ["--version"]); } catch { return null; }
+  if (r && typeof r === "object") {
+    if (r.error) return null;
+    if (typeof r.status === "number" && r.status !== 0) return null;
+  }
+  const out = typeof r === "string" ? r : String(r?.stdout ?? "");
+  const first = out.split("\n", 1)[0].trim();
+  return first || null;
+}
+
+// { ok: true|false|null, why } — null is doctor's grey "couldn't tell".
+function signedInOf(rec, id) {
+  if (!rec) return { ok: null, why: `no data.json record for ${id}` };
+  if (rec.signedIn === true) return { ok: true, why: "signed in" };
+  if (rec.signedIn === false)
+    return { ok: false, why: str(rec.status) || str(rec.cantRead) || "not signed in" };
+  return { ok: null, why: "sign-in state unknown — data.json doesn't report one" };
+}
+
+// { readable: true|false|null, why }.
+function limitsOf(rec, id) {
+  if (!rec) return { readable: null, why: `no data.json record for ${id}` };
+  if (str(rec.cantRead)) return { readable: false, why: str(rec.cantRead) };
+  if (str(rec.unsure)) return { readable: null, why: str(rec.unsure) };
+  const n = Array.isArray(rec.limits) ? rec.limits.length : 0;
+  if (n > 0) return { readable: true, why: `${n} limit${n === 1 ? "" : "s"} reported` };
+  if (rec.signedIn === false) return { readable: false, why: "not signed in — nothing to read" };
+  return { readable: null, why: "data.json reports no limits" };
+}
+
+// { name, why } — name stays "" (grey) whenever the record doesn't carry one;
+// a plan is never guessed.
+function planOf(rec, id) {
+  if (!rec) return { name: "", why: `no data.json record for ${id}` };
+  // The collector's plan detection (planDetect) wins: a known plan by name,
+  // or its own reason when the tier can't be told. Never guessed.
+  const pd = rec.planDetect && typeof rec.planDetect === "object" ? rec.planDetect : null;
+  if (pd && pd.known === true && (str(pd.name) || str(pd.plan))) return { name: str(pd.name) || str(pd.plan), why: pd.pickedByYou ? "picked by you" : "" };
+  if (pd && str(pd.why)) return { name: "", why: str(pd.why) };
+  const plan = str(rec.plan);
+  if (plan) return { name: plan, why: "" };
+  if (rec.usageType === "byok_no_limits") return { name: "", why: "bring-your-own-key agent — no plan is reported" };
+  if (rec.signedIn === false) return { name: "", why: "not signed in, so no plan was read" };
+  if (str(rec.cantRead)) return { name: "", why: str(rec.cantRead) };
+  if (rec.catalog) return { name: "", why: str(rec.planNote) || "its usage record carries no plan name" };
+  return { name: "", why: "the collector reported no plan" };
+}
+
+// { count, why } — count is the models list length; 0 (or missing) greys.
+function modelsOf(rec, id) {
+  if (!rec) return { count: 0, why: `no data.json record for ${id}` };
+  const models = Array.isArray(rec.models) ? rec.models : null;
+  if (models && models.length) return { count: models.length, why: "" };
+  return { count: 0, why: models ? "0 models recorded" : "data.json has no models list" };
+}
+
+// { ready, why } — ready only when constance-sandbox's sandboxProblem() has
+// no objection for this agent under the owner's keyring opt-ins.
+function sandboxOf(id, keyringAgents) {
+  try {
+    const problem = sandboxProblem(id, keyringAgents);
+    return problem ? { ready: false, why: problem } : { ready: true, why: "ready" };
+  } catch (e) {
+    return { ready: null, why: `couldn't check: ${String(e?.message || e)}` };
+  }
+}
+
+// settings.constanceKeyringAgents as a string list ([] when absent or the
+// settings weren't an object / JSON text).
+function keyringList(settings) {
+  let s = settings;
+  if (typeof s === "string") { try { s = JSON.parse(s); } catch { s = null; } }
+  const v = s && typeof s === "object" ? s.constanceKeyringAgents : null;
+  return Array.isArray(v) ? v.map(String) : [];
+}
+
+export function realProbes({ home = os.homedir(), data = null, settings = {}, which = null, run = null } = {}) {
+  const find = typeof which === "function" ? which : (bin) => defaultWhich(bin, home);
+  const exec = typeof run === "function" ? run : defaultRun;
+  const record = (id) => recordOf(data, id);
+  const keyring = keyringList(settings);
+  return {
+    which: (bin) => find(bin) || null,
+    version: (bin) => versionOf(bin, exec),
+    signedIn: (id) => signedInOf(record(id), id),
+    limits: (id) => limitsOf(record(id), id),
+    plan: (id) => planOf(record(id), id),
+    models: (id) => modelsOf(record(id), id),
+    sandbox: (id) => sandboxOf(id, keyring),
+  };
+}

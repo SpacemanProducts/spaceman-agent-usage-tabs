@@ -20,6 +20,7 @@ import { runLanding } from "./constance-autolandrun.mjs";
 import { settling } from "./constance-jobs.mjs";
 import { sendBackAdvice } from "./constance-retry.mjs";
 import { recordReview, readScorecard, rankAgents } from "./constance-scorecard.mjs";
+import { finishRecord } from "./constance-joblog.mjs";
 import { preferOrder } from "./constance-agents.mjs";
 import { handOut } from "./constance-handouts.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
@@ -60,8 +61,15 @@ export function commitForJob(j) {
     if (!files.length || j.commit && j.controllerCommit) return;
     const dir = runDir(j);
     const before = new Set(j.guardBefore?.dirty || []);
-    const paths = dirtyPaths(dir).filter((p) => !before.has(p) && coversPath(files, p) && !isProtectedPath(p));
-    if (!paths.length) return;
+    const covered = dirtyPaths(dir).filter((p) => coversPath(files, p) && !isProtectedPath(p));
+    const paths = covered.filter((p) => !before.has(p));
+    if (!paths.length) {
+      // Every covered path was already dirty before the run, so the job's
+      // edits to it can't be committed apart from the owner's own: say so
+      // instead of returning silently.
+      if (covered.length) store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id}'s edits to pre-dirty paths (${covered.join(", ")}) were left uncommitted in ${dir} for review.` });
+      return;
+    }
     const first = String(j.summary || j.task || "").split("\n")[0].trim().slice(0, 72) || "work";
     const msg = `${j.worker || j.agent} (job ${j.id}): ${first}\n\nCommitted by Constance for ${j.agent}; files: ${paths.join(", ")}`;
     let r = null;
@@ -199,7 +207,32 @@ async function landCopy(j, id) {
     // reach falls back to the project's own checks (testCommands on the repo,
     // as runSelfMerge uses); no checks at all still means no landing.
     runSuite: async (dir, tests) => {
-      if ((tests || []).length) return runSuite(dir, { commands: tests.map((t) => ({ kind: "test", cmd: `node ${t}` })), env: ENV });
+      const list = Array.isArray(tests) ? tests.map(String) : [];
+      if (list.length) {
+        // Each test runs as `node <path>` through sh -c in the suite box, so
+        // only a plain repo-relative .test.mjs name is safe: anything else
+        // (shell metacharacters, a leading '-', '..') is skipped and named in
+        // the returned log instead of running.
+        const safe = (t) => /^[A-Za-z0-9_./-]+\.test\.mjs$/.test(t) && !t.startsWith("-") && !t.includes("..");
+        const skipped = list.filter((t) => !safe(t));
+        const safeTests = list.filter(safe);
+        const note = skipped.length ? `skipped unsafe test path(s): ${skipped.join(", ")}\n` : "";
+        if (!safeTests.length) return { ran: 0, passed: 0, failed: [], output: note.trim() };
+        const commands = safeTests.map((t) => ({ kind: "test", cmd: `node ${t}` }));
+        const r = await runSuite(dir, { commands, env: ENV });
+        // runSuite stops at the first failing command (failed = cmd strings),
+        // so only the commands up to it ran; count over the safe list only —
+        // skipped paths never ran and are never counted as passed.
+        const failedCmds = (r.failed || []).map(String);
+        const stop = failedCmds.length ? commands.findIndex((c) => c.cmd === failedCmds[0]) : -1;
+        const ran = stop >= 0 ? stop + 1 : safeTests.length;
+        return {
+          ran,
+          passed: ran - failedCmds.length,
+          failed: failedCmds.map((c) => ({ test: c, tail: String(r.output || "").slice(-2000) })),
+          output: note + String(r.output || ""),
+        };
+      }
       const commands = testCommands(j.dir);
       if (!commands.length) return { ran: 0, passed: 0, failed: [] };
       const r = await runSuite(dir, { commands, env: ENV });
@@ -225,7 +258,8 @@ async function landCopy(j, id) {
     },
     // Same rebase selfMerge() does under the lock: onto the repo's current
     // branch, only when the worktree is clean, aborting a started rebase on
-    // conflict. runLanding retests once when the branch moved.
+    // conflict. runLanding retests after each move — at most twice — then
+    // refuses when the branch keeps moving.
     rebase: ({ worktree, repo }) => {
       const base = repoBranch(repo);
       if (!base) return { ok: true, moved: false };
@@ -368,6 +402,16 @@ export function score(j, verdict) {
   } catch (e) { store.log({ kind: "note", job: j.id, text: `Scorecard not updated: ${e.message}` }); }
 }
 
+// The job log's finish line (item 10): files touched, when the run ended and
+// the review verdict, folded into the job's launch record by readLog.
+// Best-effort — a log failure must never change the review's result.
+export function logFinish(j, verdict, note) {
+  try {
+    const cur = store.read().jobs.find((x) => x.id === j.id) || j;
+    finishRecord(store.dir, { jobId: cur.id, status: cur.status, filesTouched: cur.committedFiles || cur.changedFiles || [], finishedAt: cur.endedAt || Date.now(), review: { verdict, note } });
+  } catch {}
+}
+
 export function review() {
   const id = Number(process.argv[3]), verdict = process.argv[4], note = arg("--note");
   if (!["accept", "send-back"].includes(verdict)) fail("Usage: review ID accept|send-back --note TEXT");
@@ -400,6 +444,7 @@ export function review() {
     store.log({ kind: "review", job: id, agent: found.agent, worker: found.worker, verdict, text: note });
     const j = store.update((s) => { const x = s.jobs.find((y) => y.id === id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } return x; });
     score(j, verdict);
+    logFinish(j, verdict, note);
     out(`Job ${id} ${j.status}.${dep("autoNext")(j)}`);
     return;
   }
@@ -407,6 +452,7 @@ export function review() {
   store.log({ kind: "review", job: id, agent: j.agent, worker: j.worker, verdict, text: note });
   const cleaned = verdict === "send-back" && j.worktree ? ` ${cleanupRejected(j)}` : "";
   score(j, verdict);
+  logFinish(j, verdict, note);
   const extra = verdict === "accept" ? dep("autoNext")(j) : `${cleaned}${(() => { const a = sendBackAdvice(store.read().jobs, j); return a ? ` ${a}` : ""; })()}`;
   out(`Job ${id} ${j.status}.${extra}`);
 }
@@ -440,10 +486,18 @@ export function reviewMerged(j, verdict, note) {
     markReviewed(reviewsFile(), j.id, "ok");
     store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "accepted"; x.reviewNote = note; x.reviewedAt = Date.now(); } });
     score(j, "accept");
+    logFinish(j, "accept", note);
     out(`Job ${j.id} accepted; its self-merge of ${j.branch || "the branch"} is confirmed.${dep("autoNext")(j)}`);
     return;
   }
-  const target = j.mergeCommit || j.commit;
+  // j.commit is the controller commit on the job's branch, not the merge:
+  // reverting it would undo only part of the job's work. With no recorded
+  // merge commit there is nothing safe to revert.
+  const target = j.mergeCommit;
+  if (!target) {
+    out(`Job ${j.id} send-back refused: nothing recorded to revert (no mergeCommit); it stays merged and pending.`);
+    return;
+  }
   const rv = withMergeLock(() => revertMerge(j.dir, target), { waitMs: 90e3, pollMs: 200 });
   if (!rv.ok) {
     out(`Job ${j.id} send-back failed: reverting ${String(target).slice(0, 9)} didn't apply (${(rv.output || "").trim().slice(-300)}). It stays merged and pending; nothing was forced.`);
@@ -453,13 +507,14 @@ export function reviewMerged(j, verdict, note) {
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) { x.status = "sent back"; x.revertedAt = Date.now(); x.reviewNote = note; x.reviewedAt = Date.now(); } });
   store.log({ kind: "revert", job: j.id, agent: j.agent, worker: j.worker, text: `reverted the self-merge of ${j.branch || "the branch"}${note ? `: ${note}` : ""}` });
   score(j, "send-back");
+  logFinish(j, "send-back", note);
   out(`Job ${j.id} sent back; its self-merge was reverted.`);
 }
 
 // The diff a self-merged job brought into the repo: its merge commit against
 // the branch it landed on (the first parent), for the batch review prompt.
 export function mergedDiff(j) {
-  const c = j.mergeCommit || j.commit;
+  const c = j.status === "merged" ? j.mergeCommit : (j.mergeCommit || j.commit);
   if (!c || !/^[0-9a-f]{7,40}$/i.test(String(c))) return "";
   const d = safeGit(j.dir, ["diff", `${c}^`, c]);
   return d.status === 0 ? d.stdout : "";
@@ -468,7 +523,7 @@ export function mergedDiff(j) {
 // The files a self-merged job actually changed: the same commit pair
 // mergedDiff() diffs, name-only. Feeds riskOf() for the first-review split.
 export function mergedFiles(j) {
-  const c = j.mergeCommit || j.commit;
+  const c = j.status === "merged" ? j.mergeCommit : (j.mergeCommit || j.commit);
   if (!c || !/^[0-9a-f]{7,40}$/i.test(String(c))) return [];
   const d = safeGit(j.dir, ["diff", "--name-only", `${c}^`, c]);
   return d.status === 0 ? d.stdout.split("\n").filter(Boolean) : [];
@@ -589,7 +644,7 @@ export function batchReviewCmd() {
   const extras = [];
   const summary = applyVerdicts(verdicts, {
     jobs: batch,
-    revert: (job) => withMergeLock(() => revertMerge(job.dir, job.mergeCommit || job.commit)),
+    revert: (job) => withMergeLock(() => job.mergeCommit ? revertMerge(job.dir, job.mergeCommit) : { ok: false, output: "nothing recorded to revert" }),
     markReviewed: (job, verdict) => {
       const j = store.read().jobs.find((k) => k.id === job.id) || job;
       const ok = verdict === "ok";

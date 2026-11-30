@@ -43,6 +43,10 @@ import { readDshUsage } from "./dsh-usage.mjs";
 import { readMcodeUsage } from "./mcode-usage.mjs";
 import { readKiloUsage } from "./kilo-usage.mjs";
 import { readFreebuffUsage } from "./freebuff-usage.mjs";
+import { detectAll } from "./plan-signals.mjs";
+import { needsRecheck, applyPick } from "./plan-detect.mjs";
+import { loadCatalog as loadModelCatalog } from "./model-catalog.mjs";
+import { modelsNote } from "./models-note.mjs";
 
 const HOME = os.homedir();
 const STATE = path.join(process.env.XDG_STATE_HOME || path.join(HOME, ".local/state"), "omarchy");
@@ -276,6 +280,13 @@ const installed = AGENTS.filter((a) => installedIds.has(a.id));
 // then carries every account's limits (bin/refresh-targets.mjs).
 refreshBuiltins(refreshTargets([...new Set(installed.map((a) => a.builtin).filter(Boolean))], path.join(STATE, "agents", "accounts")));
 
+// The models-panel freshness note (bin/models-note.mjs): the model catalog and each
+// agent's last live-models check time are read once per run. A missing or bad file
+// just means no note — never a failed collect.
+const modelCatalog = (() => { try { return loadModelCatalog(); } catch { return null; } })();
+const liveCache = readJson(path.join(OUT_DIR, "live-models.json")) || {};
+const now = Date.now();
+
 const agents = [];
 for (const a of AGENTS) {
   // Every agent is emitted so the panel can offer a "show uninstalled agents"
@@ -377,12 +388,91 @@ for (const a of AGENTS) {
     live,
     config: modelsConfig()?.agents?.[a.id]?.models || [],
   }), a.name);
+  const note = modelsNote({ catalog: modelCatalog, liveAt: liveCache[a.id]?.at, now });
+  if (note) out.modelsNote = note;
   for (const m of checkAgentData({ ...out, installed: true })) diag.add(a.id, m);
   out.dataWarning = diag.summary(a.id);
   out.today = out.days.length ? out.days[out.days.length - 1].tokens : 0;
   out.hasTokens = a.id === "cursor" ? out.days.some((d) => d.tokens > 0) : out.days.length > 0;   // Cursor keeps no token counts of its own, so a week of zeros is "no source", not "0 used"
   delete out.note;
   agents.push(out);
+}
+
+// --------------------------------------------------------- plan detection
+// Best-effort, read-only: bin/plan-signals.mjs shapes each agent's own stored
+// signals (credentials files, the collector's own data.json record) into a
+// detected plan. Only the whitelisted fields land on the agent — never a raw
+// signal or token. A failure degrades to one honest "plan check failed" line
+// and never blocks the collect run.
+// Detection is not run every collect: the result is kept in data.json next to
+// a planCheckedAt (ms) stamp, and a re-check happens only when
+// needsRecheck(planCheckedAt) says the last check is over a day old, when the
+// on-demand <state>/plan-recheck file exists (deleted once a re-check runs),
+// or when no check was ever stored. Between re-checks the stored planDetect is
+// reused unchanged except that a saved constancePlanPicks pick is applied on
+// top again via applyPick; a failed check keeps the last good plan and only
+// changes its why — never a guessed plan.
+const PLAN_DETECT_IDS = ["claude", "codex", "grok", "antigravity", "copilot"];
+const PLAN_RECHECK = path.join(OUT_DIR, "plan-recheck");
+const planDetectShape = (d, checkedAt) => ({
+  plan: d.plan ?? null, name: d.name || "", known: !!d.known,
+  candidates: Array.isArray(d.candidates) ? d.candidates : [],
+  why: d.why || "", pickedByYou: !!d.pickedByYou,
+  source: d.source || "", missing: d.missing || null, checkedAt,
+});
+const prevPlanDetect = (id) => {
+  const p = prevAgent(id);
+  const pd = p?.planDetect;
+  return pd && typeof pd === "object" && !Array.isArray(pd) ? { pd, at: Number(p?.planCheckedAt) } : null;
+};
+try {
+  const ui = readJson(path.join(OUT_DIR, "settings.json")) || {};
+  const picks = ui.constancePlanPicks || {};
+  const catalog = (() => { try { return loadModelCatalog(); } catch { return null; } })();
+  const recheckAll = fs.existsSync(PLAN_RECHECK);
+  const checkedAt = new Date().toISOString();
+  for (const a of agents) {
+    if (!PLAN_DETECT_IDS.includes(a.id)) continue;
+    const stored = prevPlanDetect(a.id);
+    const lastGood = stored && Number.isFinite(stored.at) && stored.at > 0 ? stored : null;
+    if (lastGood && !recheckAll && !needsRecheck(lastGood.at, now)) {
+      // Between re-checks the stored plan stands; only the owner's pick is
+      // re-applied. planNames/planWindows are rebuilt from the catalog so a
+      // pick still gets its display name and windows.
+      const planList = Array.isArray(catalog?.agents?.[a.id]?.plans) ? catalog.agents[a.id].plans : [];
+      const planNames = {}, planWindows = {};
+      for (const p of planList) if (p && p.id) {
+        planNames[p.id] = p.name || p.id;
+        planWindows[p.id] = Array.isArray(p.windows) ? p.windows : [];
+      }
+      const prevCheckedAt = typeof lastGood.pd.checkedAt === "string" && Number.isFinite(Date.parse(lastGood.pd.checkedAt))
+        ? lastGood.pd.checkedAt : new Date(lastGood.at).toISOString();
+      a.planDetect = planDetectShape(applyPick({ ...lastGood.pd, agent: a.id, planNames, planWindows }, picks), prevCheckedAt);
+      a.planCheckedAt = lastGood.at;
+      continue;
+    }
+    let d = null, failed = "";
+    try { d = detectAll([a.id], { catalog, data: agents, picks })[a.id] || null; }
+    catch (e) { failed = `plan check failed: ${String(e?.message || e)}`; }
+    if (d) {
+      a.planDetect = planDetectShape(d, checkedAt);
+      a.planCheckedAt = now;
+    } else if (lastGood) {
+      a.planDetect = { ...lastGood.pd, why: failed || "plan check failed." };
+      a.planCheckedAt = lastGood.at;
+    } else {
+      a.planDetect = { plan: null, name: "", known: false, candidates: [], why: failed || "plan check failed.", pickedByYou: false, source: "", missing: null, checkedAt };
+      a.planCheckedAt = 0;
+    }
+  }
+  if (recheckAll) { try { fs.rmSync(PLAN_RECHECK, { force: true }); } catch {} }
+} catch (e) {
+  const why = `plan check failed: ${String(e?.message || e)}`;
+  for (const a of agents)
+    if (PLAN_DETECT_IDS.includes(a.id)) {
+      const prev = prevPlanDetect(a.id);
+      a.planDetect = prev ? { ...prev.pd, why } : { plan: null, known: false, why };
+    }
 }
 
 // ------------------------------------------------------- multiple accounts

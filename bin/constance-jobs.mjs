@@ -18,6 +18,10 @@ export function stateDir(env = process.env) {
 }
 
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const pidAlive = (pid) => {
+  if (!(pid > 0)) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+};
 
 export function openStore(dir = stateDir()) {
   fs.mkdirSync(dir, { recursive: true });
@@ -27,16 +31,59 @@ export function openStore(dir = stateDir()) {
     catch { return { goal: null, jobs: [], next: 1, guards: {} }; }
   };
   const write = (d) => { const tmp = file + "." + process.pid + ".tmp"; fs.writeFileSync(tmp, JSON.stringify(d, null, 2) + "\n"); fs.renameSync(tmp, file); };
-  // Run fn(state) under the lock and save what it returns state as. A lock older than 10 s is stale.
+  // The lock dir holds a `pid` file with its owner's pid (same check as
+  // withCounterLock in constance-instances.mjs). It is stale only when that pid
+  // is dead — a live update may legitimately hold it far past 10 s — or when
+  // there is no readable pid and the lock is over 10 s old. A lock dir with
+  // anything in it besides `pid`, or a non-directory at the lock path, is not
+  // ours to break and is left alone.
+  // Returns what made it stale ({ holder }: the dead pid, or 0 for an old
+  // pid-less lock), or null when the lock must be left alone.
+  const staleLock = () => {
+    let holder = 0;
+    try { holder = parseInt(fs.readFileSync(path.join(lock, "pid"), "utf8"), 10) || 0; } catch {}
+    if (holder > 0) return pidAlive(holder) ? null : { holder };
+    try {
+      const st = fs.statSync(lock);
+      if (!st.isDirectory() || Date.now() - st.mtimeMs <= 10000) return null;
+      return fs.readdirSync(lock).every((n) => n === "pid") ? { holder: 0 } : null;
+    } catch { return null; }
+  };
+  // Break a verified-stale lock atomically: rename it aside (freeing the lock
+  // path in one step, so a waiter can grab it) then remove the aside copy. If
+  // the rename fails someone else already broke it; never unlink `lock` itself.
+  // Between the check and the rename another waiter may have broken it and
+  // taken a fresh lock: the aside copy is re-checked, and a lock that is not
+  // the one judged stale goes straight back (or, if that fails, is left as is).
+  const breakLock = (seen) => {
+    const aside = `${lock}.stale-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    try { fs.renameSync(lock, aside); } catch { return; }
+    let now = 0;
+    try { now = parseInt(fs.readFileSync(path.join(aside, "pid"), "utf8"), 10) || 0; } catch {}
+    let fresh = false;
+    try { fresh = Date.now() - fs.statSync(aside).mtimeMs <= 10000; } catch {}
+    if (now !== seen.holder || (seen.holder === 0 && fresh)) { try { fs.renameSync(aside, lock); } catch {} return; }
+    try { fs.rmSync(aside, { recursive: true, force: true }); } catch {}
+  };
+  // Run fn(state) under the lock and save what it returns state as.
   const update = (fn) => {
     for (let i = 0; ; i++) {
       try { fs.mkdirSync(lock); break; } catch {
-        try { if (Date.now() - fs.statSync(lock).mtimeMs > 10000) { fs.rmdirSync(lock); continue; } } catch {}
+        const seen = staleLock();
+        if (seen) { breakLock(seen); continue; }
         if (i > 200) throw new Error("job file is locked");
         sleepSync(25);
       }
     }
-    try { const d = read(); const out = fn(d); write(d); return out; } finally { try { fs.rmdirSync(lock); } catch {} }
+    try { fs.writeFileSync(path.join(lock, "pid"), String(process.pid)); }
+    catch (e) { try { fs.rmSync(lock, { recursive: true, force: true }); } catch {} throw e; }
+    try { const d = read(); const out = fn(d); write(d); return out; }
+    finally {
+      try {
+        if (parseInt(fs.readFileSync(path.join(lock, "pid"), "utf8"), 10) === process.pid)
+          fs.rmSync(lock, { recursive: true, force: true });
+      } catch {}
+    }
   };
   const log = (entry) => fs.appendFileSync(logFile, JSON.stringify({ at: Date.now(), ...entry }) + "\n");
   const readLog = (n = 200) => {
@@ -62,7 +109,8 @@ export function overlaps(a = [], b = []) {
 // count: a worktree copy's branch isn't merged until review accepts it, so its
 // files are just as spoken for as a running job's.
 export function conflicts(jobs, dir, files) {
-  return jobs.filter((j) => ["held", "running", "waiting", "finished"].includes(j.status) && (j.repo || j.dir) === dir && overlaps(j.files, files).length > 0);
+  // "conflict" jobs keep their worktree and branch for the owner, so their files stay reserved too.
+  return jobs.filter((j) => ["held", "running", "waiting", "finished", "conflict"].includes(j.status) && (j.repo || j.dir) === dir && overlaps(j.files, files).length > 0);
 }
 
 export const doneFile = (dir, id) => path.join(dir, ".constance", `done-${id}.json`);

@@ -63,13 +63,13 @@ Panel {
   readonly property color unsureColor: Qt.rgba(foreground.r, foreground.g, foreground.b, 0.45)
   function tintFor(p, unsure) { return unsure && p < 0.6 ? unsureColor : meterColor(p) }
   // Constance's stage bar (board.stage.hue, bin/constance-meters.mjs): 0 red while
-  // preparing, 55 yellow on the checklist, 120 green in review/done. The color is
-  // built from the hue and kept readable on the panel's own background.
+  // preparing, 55 yellow on the checklist, 120 green in review/done. The hue maps
+  // onto the same OKLCH usage ramp the meters use: hue 0 -> p 1 (red end),
+  // hue 120 -> p 0 (green end).
   function stageColor(hue) {
     var h = Number(hue)
-    if (!isFinite(h)) h = 120
-    var hh = (((h % 360) + 360) % 360) / 360
-    return UsageColors.ensure(UsageColors.hslToRgb({ h: hh, s: 0.85, l: 0.55 }), panelUsage.bg || panelBackground)
+    var p = isFinite(h) ? 1 - Math.min(120, Math.max(0, h)) / 120 : 0
+    return UsageColors.gradient(p, panelUsage)
   }
   // The Rev Meter's grade picks the needle color: idle gray, warming amber,
   // cooking green, redline red.
@@ -144,6 +144,7 @@ Panel {
   }
   // Handoff notes: not decided yet (undefined) = ask the first time; true = write them; false = never.
   readonly property bool handoffNote: userSettings.handoffNote === true
+  readonly property bool devinPlanQuota: userSettings.constanceDevinPlanQuota === true
   readonly property bool handoffUndecided: userSettings.handoffNote === undefined
   property var handoffPending: null
   FileView {
@@ -174,24 +175,24 @@ Panel {
   // Start launches the default agent with its skip-permissions flag (on by default).
   readonly property bool skipPermissions: userSettings.skipPermissions !== undefined
     ? userSettings.skipPermissions !== false : root.setting("skipPermissions", true) !== false
-  // Settings (the gear), + (add an account), >_ (start the default agent), CS (Claude Squad), C (Constance)
+  // Settings (the gear), + (add an account), >_ (start the default agent) and C (Constance)
   // and the first-run welcome each open as their own screen: the chips and usage are hidden and the header has a
   // Back button. Only one is open at a time.
   property bool welcomeOpen: false
   property bool settingsLoaded: false
-  readonly property bool subView: squadOpen || addOpen || settingsOpen || agentHereOpen || constanceOpen || welcomeOpen || weeklyOpen
-  function leaveSubView() { squadOpen = false; addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
-  function openSettings() { settingsOpen = true; squadOpen = false; addOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
+  readonly property bool subView: addOpen || settingsOpen || agentHereOpen || constanceOpen || welcomeOpen || weeklyOpen
+  function leaveSubView() { addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
+  function openSettings() { settingsOpen = true; addOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
   function toggleWeekly() {
     weeklyOpen = !weeklyOpen
-    if (weeklyOpen) { squadOpen = false; addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false }
+    if (weeklyOpen) { addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false }
   }
   // The welcome screen opens on the first panel open after install (and again on later opens until its
   // "Got it" button writes welcomeDismissed). Auto-opened reset panels never trigger it.
   function maybeShowWelcome() {
     if (!settingsLoaded || userSettings.welcomeDismissed === true) return
     if (!opened || autoOpened || subView) return
-    squadOpen = false; addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; weeklyOpen = false
+    addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; weeklyOpen = false
     welcomeOpen = true
   }
   function dismissWelcome() { writeSetting(["welcomeDismissed", "true"]); welcomeOpen = false }
@@ -370,17 +371,17 @@ Panel {
   // add-account flow for it in a terminal. (It used to jump straight to the selected tab's provider.)
   property bool addOpen: false
   readonly property var addProviders: [{ id: "claude", name: "Claude Code" }, { id: "codex", name: "Codex" }, { id: "grok", name: "Grok" }]
-  function toggleAdd() { addOpen = !addOpen; if (addOpen) { squadOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false } }
+  function toggleAdd() { addOpen = !addOpen; if (addOpen) { settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false } }
   function addSubscription(provider) {
     if (!root.bar || !provider) return
     root.bar.run("omarchy-launch-floating-terminal-with-presentation bash " + pluginDir + "/bin/add-account.sh " + provider)
     close()
   }
-  // The header >_ button opens its own screen: the same folder picker as CS, then Start runs the default agent in a tiled
+  // The header >_ button opens its own screen: the folder picker, then Start runs the default agent in a tiled
   // terminal there (bin/agent-here.sh, in the stock agent window class org.omarchy.agent). The bar's right-click and the
   // keyboard shortcut are Omarchy's own and still start it at once, with no picker.
   // The header >_ button's folder/name picker logic lives in PanelPickersLogic.qml
-  // (split out of this file): the agentHere and squad picker state and functions,
+  // (split out of this file): the agentHere and folder-picker state and functions,
   // the folder-usage FileView, and the Processes behind agentLauncher, repoLister,
   // the folder-* readers/writers, zenityCheck and the two zenity dialogs
   // (Process { id: folderBrowser } and Process { id: nameAsker } — re-exposed
@@ -412,9 +413,8 @@ Panel {
   property alias folderPickerScanKey: pickersLogic.folderPickerScanKey
   readonly property bool agentHereReady: pickersLogic.agentHereReady
   property alias agentHereError: pickersLogic.agentHereError
+  property alias folderActionError: pickersLogic.folderActionError
   property alias agentHereStarting: pickersLogic.agentHereStarting
-  property alias squadOpen: pickersLogic.squadOpen
-  property alias squadHasCs: pickersLogic.squadHasCs
   property alias squadRepos: pickersLogic.squadRepos
   property alias squadRepo: pickersLogic.squadRepo
   property alias squadNewName: pickersLogic.squadNewName
@@ -443,19 +443,6 @@ Panel {
   function toggleAgentHere() { pickersLogic.toggleAgentHere() }
   function agentHereCommand() { return pickersLogic.agentHereCommand() }
   function launchAgentHere() { pickersLogic.launchAgentHere() }
-  // Same rule as Start: the panel closes only after the Claude Squad window really opened, else it shows why.
-  property string squadError: ""
-  property bool squadStarting: false
-  Process {
-    id: squadLauncher
-    running: false
-    stderr: StdioCollector { id: squadLauncherErr }
-    onExited: function(code) {
-      root.squadStarting = false
-      if (code === 0) root.close()
-      else root.squadError = String(squadLauncherErr.text).trim() || ("The terminal didn't open (exit " + code + ").")
-    }
-  }
   function shortPath(p) {
     var s = String(p)
     if (s.indexOf(root.home + "/Projects/") === 0) return s.slice((root.home + "/Projects/").length)
@@ -465,55 +452,6 @@ Panel {
     var s = String(p).replace(/\/+$/, "")
     return s === "" || s === "/" ? s : s.slice(s.lastIndexOf("/") + 1)
   }
-  Process {
-    id: squadCheck
-    command: ["bash", "-c", "PATH=$HOME/.local/bin:$PATH command -v cs >/dev/null"]
-    onExited: function(code) { root.squadHasCs = code === 0 ? "yes" : "no" }
-  }
-  function toggleSquad() {
-    squadOpen = !squadOpen
-    if (squadOpen) { addOpen = false; settingsOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false }
-    if (squadOpen) {
-      squadRepo = ""; squadNewName = ""
-      if (!pickersLogic.repoLister.running) pickersLogic.repoLister.running = true
-      if (!pickersLogic.zenityCheck.running) pickersLogic.zenityCheck.running = true
-      var first = {}
-      if (agent && agent.cli) first[agent.id] = true
-      squadPicked = first
-      if (!squadCheck.running) squadCheck.running = true
-    }
-  }
-  function installSquad() {
-    if (root.bar) root.bar.run("omarchy-launch-tui --app-id=org.omarchy.squad bash " + pluginDir + "/bin/squad.sh --install")
-    close()
-  }
-  // The agents ticked in the picker (agent id -> true). Opening the picker ticks the selected tab's agent.
-  property var squadPicked: ({})
-  readonly property var squadClis: {
-    var out = []
-    allOrdered.forEach(function(a) { if (squadPicked[a.id] && a.cli) out.push(a.cli) })
-    return out
-  }
-  function toggleSquadAgent(id) {
-    var next = Object.assign({}, squadPicked); next[id] = !next[id]
-    squadPicked = next
-  }
-  // Runs `cs -p <agent>` for each ticked agent. squad.sh settles the git repo folder once (pick or create one
-  // if there is none), runs the first agent in that terminal and opens a terminal for each of the others.
-  readonly property bool squadReady: squadClis.length > 0 && (squadRepo !== "" || squadNewName !== "")
-  // The command that opens the ONE Squad window: the folder is handed over through the environment, so squad.sh doesn't ask.
-  function squadCommand() {
-    var env = squadNewName !== "" ? "SQUAD_NEW=" + squadNewName : "SQUAD_DIR=" + squadRepo
-    return ["omarchy-launch-tui", "--app-id=org.omarchy.squad", "env", env, "bash", pluginDir + "/bin/squad.sh"].concat(squadClis)
-  }
-  function launchSquad() {
-    if (!squadReady || squadLauncher.running) return
-    squadError = ""
-    squadStarting = true
-    squadLauncher.command = ["bash", pluginDir + "/bin/launch-wait.sh", "org.omarchy.squad", "20"].concat(squadCommand())
-    squadLauncher.running = true
-  }
-
   // Constance (the C button): the owner gives her a goal; bin/constance.mjs runs her in the background as Claude Code
   // (Opus) on his paid plan, hands routine pieces to free agents under their limits, reviews what comes back and
   // reports. This screen shows the goal box, every agent and what it is working on, her pace, Stop, and the log.
@@ -530,6 +468,7 @@ Panel {
   function copyConstanceSummary() { return constanceState.copyConstanceSummary() }
   property alias constance: constanceState.constance
   property alias constanceError: constanceState.constanceError
+  property alias constanceReadError: constanceRunners.constanceReadError
   property alias constanceInstance: constanceState.constanceInstance
   property alias constanceInstanceIds: constanceState.constanceInstanceIds
   function constanceInstanceId() { return constanceState.constanceInstanceId() }
@@ -648,7 +587,7 @@ Panel {
   function toggleConstance() {
     constanceOpen = !constanceOpen
     if (constanceOpen) {
-      squadOpen = false; addOpen = false; settingsOpen = false; agentHereOpen = false; welcomeOpen = false; weeklyOpen = false
+      addOpen = false; settingsOpen = false; agentHereOpen = false; welcomeOpen = false; weeklyOpen = false
       constanceError = ""
       constanceLastOpen = false
       if (!pickersLogic.repoLister.running) pickersLogic.repoLister.running = true
@@ -670,7 +609,7 @@ Panel {
     onTriggered: if (root.autoOpened && root.opened) root.close()
   }
 
-  onOpenedChanged: if (!opened) { autoOpened = false; autoCloseTimer.stop(); squadOpen = false; addOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false; settingsLoaded = false; constancePanel.goalArea.focus = false; constanceTyping = false } else {
+  onOpenedChanged: if (!opened) { autoOpened = false; autoCloseTimer.stop(); addOpen = false; agentHereOpen = false; constanceOpen = false; welcomeOpen = false; weeklyOpen = false; settingsLoaded = false; constancePanel.goalArea.focus = false; constanceTyping = false } else {
     daysOpen = false
     modelsExpanded = false
     settingsOpen = false
@@ -695,6 +634,8 @@ Panel {
 
   // --- the block's ids, re-exposed so root.X keeps working -----------------
   property alias settingsWriter: dataIO.settingsWriter
+  readonly property string settingsWriteError: dataIO.settingsWriteError
+  readonly property string lastError: dataIO.lastError
   property alias csvExporter: dataIO.csvExporter
   property alias surpriseStateWriter: dataIO.surpriseStateWriter
   property alias testNotifier: dataIO.testNotifier
@@ -720,25 +661,21 @@ Panel {
     function testCelebration(): string { root.fireTest("claude"); return "ok" }
     function testWindow(window: string): string { root.fireTest("claude", "scheduled", window); return "ok" }
     function testWindowAutoOpen(window: string): string { root.autoCelebrate("claude"); root.fireTest("claude", "scheduled", window); return "ok" }
-    // Test hook: show exactly one screen: "main", "settings", "add", "squad" or "agent" (used to retake the README screenshots).
-    function view(name: string): string { root.leaveSubView(); if (name === "settings") root.openSettings(); else if (name === "add") root.toggleAdd(); else if (name === "squad") root.toggleSquad(); else if (name === "agent") root.toggleAgentHere(); else if (name === "constance") root.toggleConstance(); else if (name === "week") root.toggleWeekly(); else if (name === "welcome") root.welcomeOpen = true; return name }
+    // Test hook: show exactly one screen: "main", "settings", "add" or "agent" (used to retake the README screenshots).
+    function view(name: string): string { root.leaveSubView(); if (name === "settings") root.openSettings(); else if (name === "add") root.toggleAdd(); else if (name === "agent") root.toggleAgentHere(); else if (name === "constance") root.toggleConstance(); else if (name === "week") root.toggleWeekly(); else if (name === "welcome") root.welcomeOpen = true; return name }
     function settings(): string { if (root.settingsOpen) root.settingsOpen = false; else root.openSettings(); return root.settingsOpen ? "open" : "closed" }
-    // Test hook: show the picker as if cs were missing (or present) without running the check.
-    function squadPreview(state: string): string { root.squadOpen = true; root.squadHasCs = state; return state }
     // Test hook: select a tab by agent id (used to retake the README screenshots).
     function select(id: string): string { root.selectedId = id; return root.selectedId }
     function add(): string { root.toggleAdd(); return root.addOpen ? "open" : "closed" }
-    // Test hooks for the Claude Squad view: set the folder step and read back the command Run would execute.
+    // Test hooks for the folder picker: set the folder step and read the picker's state back.
     function squadSetRepo(p: string): string { root.squadRepo = p; root.squadNewName = ""; return root.squadRepo }
     function squadSetNew(n: string): string { root.squadNewName = n; root.squadRepo = ""; return root.squadNewName }
-    function squadCmd(): string { return root.squadReady ? JSON.stringify(root.squadCommand()) : "not ready" }
-    function squadState(): string { return JSON.stringify({ open: root.squadOpen, repos: root.squadRepos, repo: root.squadRepo, create: root.squadNewName, cs: root.squadHasCs, zenity: root.squadZenity }) }
+    function squadState(): string { return JSON.stringify({ repos: root.squadRepos, repo: root.squadRepo, create: root.squadNewName, zenity: root.squadZenity }) }
     // Test hook for the agent screen (the header terminal button): the command Start would run.
     // Test hook: pick a folder and press Start, through the same function the button calls.
     function agentStart(p: string): string { root.agentHereOpen = true; root.squadRepo = p; root.squadNewName = ""; root.launchAgentHere(); return "started" }
     function agentCmd(): string { return root.agentHereReady ? JSON.stringify(root.agentHereCommand()) : "not ready" }
     function folderPickerState(): string { return JSON.stringify({ ready: root.folderPickerReady, visible: root.startFolderRepos(), hidden: root.hiddenFolderRepos(), entries: root.folderPickerEntries }) }
-    function squad(): string { root.toggleSquad(); return root.squadOpen ? "open" : "closed" }
     function constance(): string { root.toggleConstance(); return root.constanceOpen ? "open" : "closed" }
     // Test hook: save an image of the panel's contents alone (no other window can appear in it).
     function shot(file: string): string { column.grabToImage(function(r) { r.saveToFile(file) }); return file }
@@ -842,7 +779,7 @@ Panel {
           width: flick.width
           spacing: Style.space(12)
 
-          // ---------------- Panel header, handoff card, add picker, agent-here and Claude Squad
+          // ---------------- Panel header, handoff card, add picker and agent-here
           // views (PanelSubViews.qml, split out of this file).
           PanelSubViews {
             root: root
@@ -857,6 +794,8 @@ Panel {
             visible: root.constanceOpen
             width: parent.width
             spacing: Style.space(14)
+
+            PanelFirstRunCard { root: root; width: parent.width }
 
             // First half: the tiles, instance switcher, Brain/Milk, goal box, goal
             // line, report, Now/progress, leverage and Rev tiles (PanelConstance.qml).
@@ -903,11 +842,13 @@ Panel {
             root: root
           }
 
+          // One calm line: the no-agents status, or the last failure that has
+          // no status line of its own (dataIO.lastError). Never a card.
           Text {
-            visible: root.agents.length === 0 && !root.settingsOpen && !root.subView
+            visible: root.lastError !== "" || (root.agents.length === 0 && !root.settingsOpen && !root.subView)
             width: parent.width
             topPadding: Style.space(24)
-            text: "No supported agent CLIs found."
+            text: root.lastError !== "" ? root.lastError : "No supported agent CLIs found."
             color: root.dim
             font.family: root.fontFamily
             font.pixelSize: Style.font.body

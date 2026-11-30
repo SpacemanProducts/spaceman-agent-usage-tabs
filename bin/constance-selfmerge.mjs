@@ -227,7 +227,7 @@ export function revertMerge(repo, commit) {
   // job's own branch tip is the documented fallback target.
   if (parents > 1) {
     const subj = git(repo, "log", "-1", "--format=%s", commit).stdout.trim();
-    if (!/^Merge branch 'constance\/job-/.test(subj)) {
+    if (!/^Merge branch 'constance(-[a-z])?\/job-/.test(subj)) {
       return { ok: false, commit, output: `refused: ${String(commit).slice(0, 12)} is not a self-merge commit (${subj.slice(0, 100)})` };
     }
   }

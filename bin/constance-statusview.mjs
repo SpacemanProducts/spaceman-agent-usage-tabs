@@ -6,7 +6,7 @@
 // constance.mjs; they are bound once by bindStatusDeps() before any command runs.
 import fs from "node:fs";
 import path from "node:path";
-import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, paceNow, writeAtomic, out } from "./constance-ctx.mjs";
+import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, leadInfo, writeAtomic, out } from "./constance-ctx.mjs";
 import { tokenMeter, matchJobs, snapshots, readRecords, usageFile, refreshInBackground, refreshNow } from "./constance-tokens.mjs";
 import { checklist } from "./constance-checklist.mjs";
 import { cards, nowLine, history, meters } from "./constance-board.mjs";
@@ -21,6 +21,7 @@ import { sample as slotSample, append as slotAppend } from "./constance-slotsamp
 import { memoryOf } from "./constance-handoff.mjs";
 import { readWeekState, writeWeekState, weekStatus } from "./constance-weekwire.mjs";
 import { scoreRows, readScorecard, sizeHint, scoreLine } from "./constance-scorecard.mjs";
+import { scoreboard, RANGES, RANGE_LABELS } from "./constance-scoreboard.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
 import { addSample, readSamples, sessionSpent, leverage, TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { readMilk, milkPolicy, milkStep, MILK_STEPS } from "./constance-milk.mjs";
@@ -33,6 +34,10 @@ import { PUBLISHED_MAX } from "./constance-ramp.mjs";
 import { progressLine } from "./constance-progress.mjs";
 import { modelName } from "./constance-model.mjs";
 import { milkLabel } from "./constance-brain.mjs";
+import { tiles, isLargePlan } from "./constance-tiles.mjs";
+import { loadCatalog, plansFor } from "./model-catalog.mjs";
+import { firstRunCard } from "./constance-firstrun.mjs";
+import { resolveLevel, describe as describeLevel, validateEntry } from "./constance-levels.mjs";
 
 // The pieces of statusPayload() that stayed in constance.mjs (the sweep, slot
 // filling and the copies view): bound once by constance.mjs at startup.
@@ -98,7 +103,36 @@ export function weekBoard(s, d) {
   return week;
 }
 
-function boardView(s, d, records) {
+// pace.mjs's window titles mapped to the kinds constance-tiles.mjs knows
+// (Session is the 5-hour window, Weekly the 7-day one — WINDOWS in
+// constance-pace.mjs); any other title keeps no kind and tiles falls back.
+const PACE_KIND = { Session: "5h", Weekly: "weekly" };
+
+// Whether the brain agent's plan counts as "large" for the tiles' rate tile.
+// data.json's `plan` is a display string, so the answer comes from the catalog
+// via the record's planDetect (collect.mjs): a known detection's plan id picks
+// its catalog entry; otherwise candidates count only when every id resolves
+// and each entry is large (agy reports "ultra" for both Ultra 5x and 20x, and
+// both are large anyway); a record whose `plan` is already an object keeps the
+// old direct check. A plan name string is never guessed at.
+export function leadPlanIsLarge(record, catalog, agentId) {
+  const byId = new Map();
+  for (const p of plansFor(agentId, catalog)) if (p && typeof p === "object" && p.id != null) byId.set(p.id, p);
+  const pd = record?.planDetect && typeof record.planDetect === "object" ? record.planDetect : null;
+  if (pd?.known === true) {
+    const entry = byId.get(pd.plan);
+    if (entry) return isLargePlan(entry);
+  }
+  const cands = Array.isArray(pd?.candidates) ? pd.candidates : [];
+  if (cands.length) {
+    const entries = cands.map((id) => byId.get(id));
+    if (entries.every(Boolean) && entries.every((e) => isLargePlan(e))) return true;
+  }
+  const plan = record?.plan;
+  return isLargePlan(plan && typeof plan === "object" ? plan : null);
+}
+
+function boardView(s, d, records, p, agents) {
   const names = Object.fromEntries((d.agents || []).filter((a) => a.name).map((a) => [a.id, a.name]));
   const name = (id) => names[id] || (id ? id[0].toUpperCase() + id.slice(1) : id);
   const live = matchJobs(s.jobs, records);
@@ -116,10 +150,37 @@ function boardView(s, d, records) {
   const running = busyJobs.length - lanes;
   let freeSlots = 0;
   if (s.goal) for (const agent of Object.keys(PUBLISHED_MAX)) freeSlots += Math.max(0, limitOf(agent) - copySlots(s, agent, s.goal.dir).length);
+  const lev = leverageView(s, workerTokens);
+  // The four top tiles (constance-tiles.mjs): done/total off the checklist,
+  // running out of the copy slots, the brain's binding pace window, and the
+  // rate tile — per-1% leverage, or accepted/hour on a large plan. Anything
+  // not reported goes in as null (never 0) so the tile says "unknown"/"—".
+  // A failure here must never take status down with it.
+  let tilesView = null, tilesError = null;
+  try {
+    const g = s.goal;
+    const started = g && Number.isFinite(g.startedAt) ? g.startedAt : null;
+    const brainRec = agentOf(d, brainNow().id);
+    tilesView = tiles({
+      done: g && cl.total ? `${cl.done}/${cl.total}` : null,
+      running: g ? running : null,
+      maxRunning: g ? freeSlots + running : null,
+      leadWindows: (p?.windows || []).map((w) => ({ ...w, kind: w?.kind || PACE_KIND[w?.title] || null })),
+      leverageTokensPer1: lev.perPct ?? null,
+      largePlan: leadPlanIsLarge(brainRec, loadCatalog(), brainNow().id),
+      acceptedJobs: g ? asAccepted(s.jobs).filter((j) => (!j.goal || j.goal === g.id) && j.status === "accepted").length : null,
+      hours: started === null ? null : (Date.now() - started) / 3600000,
+    });
+  } catch (e) { tilesError = { error: String(e?.message || e) }; }
+  let firstRun;
+  try { firstRun = firstRunCard({ settings: readSettings(), data: d, catalog: loadCatalog() }); }
+  catch (e) { firstRun = { needed: false, error: String(e.message || e) }; }
   return {
     ...meters({ goal: s.goal, items: cl.items, jobs: s.jobs, steps: memoryOf(s.goal).steps.length,
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
-      perPct: leverageView(s, workerTokens).perPct, workerTokens, leadTokens, log }),
+      perPct: lev.perPct, workerTokens, leadTokens, log }),
+    tiles: tilesView,
+    tilesError,
     checklist: cl,
     week: weekBoard(s, d),
     cards: cards({ jobs: s.jobs, goal: s.goal, queue: s.goal && ["running", "paused"].includes(s.goal.status) ? queueView(s.goal.dir, store.dir, s.goal.id) : [], live, names: name }),
@@ -127,20 +188,53 @@ function boardView(s, d, records) {
     now: nowLine({ goal: s.goal, jobs: s.jobs.map((j) => (j.status === "merged" ? { ...j, status: "finished" } : j)), names: name, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }),
     history: history({ records: readHistory(), log, goal: s.goal, jobs: s.jobs, live }),
     goalQueue: gq,
-    scorecard: scorecardView(name, s.goal?.dir),
+    scorecard: scorecardView(name, s.goal?.dir, agents),
+    scoreboard: scoreboardView(s),
+    firstRun,
   };
 }
 
 // The panel's SCORECARD: one line per agent with a size hint, and the use-it-or-lose-it state.
-function scorecardView(name, dir) {
-  const rows = scoreRows(readScorecard(store.dir), name).map((r) => {
-    const h = sizeHint(r);
-    return { agent: r.agent, name: r.name, line: scoreLine(r), hint: `${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job` };
-  });
+// Zero-job rows (seeded agents like Freebuff/Kilo that never ran) leave `rows` and
+// show up in `idle` instead, with the judge() reason they sat out when one is known.
+function scorecardView(name, dir, agents = []) {
+  const judgedById = new Map((Array.isArray(agents) ? agents : []).map((a) => [a && a.id, a]));
+  const rows = [], idle = [];
+  for (const r of scoreRows(readScorecard(store.dir), name)) {
+    if (r.jobs > 0) {
+      const h = sizeHint(r);
+      rows.push({ agent: r.agent, name: r.name, line: scoreLine(r), hint: `${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job` });
+    } else {
+      idle.push({ agent: r.agent, reason: judgedById.get(r.agent)?.reason || "no jobs yet" });
+    }
+  }
+  // A judged agent that never ran has no scorecard row at all, so the loop
+  // above misses it; it still belongs in `idle` with its judge() reason.
+  // Agents with jobs already sit in `rows` (or `idle` for zero-job rows) and
+  // are skipped.
+  const listed = new Set([...rows, ...idle].map((x) => x.agent));
+  for (const a of judgedById.values()) {
+    if (a && a.id && !listed.has(a.id)) idle.push({ agent: a.id, reason: a.reason || "no jobs yet" });
+  }
   const spareOn = useItOrLoseItOn(readSettings());
-  let spare = "";
-  if (spareOn && dir) { try { const p = sparePlan(dir, readData()); spare = p.picks.length ? p.reason : ""; } catch {} }
-  return { rows, spareOn, spare };
+  let spare = "", sparePlanError = null;
+  if (spareOn && dir) {
+    try { const p = sparePlan(dir, readData()); spare = p.picks.length ? p.reason : ""; }
+    catch (e) { sparePlanError = { error: String(e?.message || e) }; }
+  }
+  return { rows, idle, spareOn, spare, sparePlanError };
+}
+
+// The panel's SCOREBOARD: per-range (goal/today/week) per-agent job outcomes
+// from constance-scoreboard.mjs. A bad jobs list must never take status down:
+// the failure keeps its message instead of throwing.
+function scoreboardView(s) {
+  try {
+    return { ranges: RANGES.map((r) => ({ range: r, label: RANGE_LABELS[r],
+      ...scoreboard(s.jobs, { range: r, goalId: s.goal?.id, now: Date.now() }) })) };
+  } catch (e) {
+    return { ranges: [], error: e?.message || String(e) };
+  }
 }
 
 // ---------------------------------------------------------------- leverage, remote
@@ -250,6 +344,32 @@ export function ratioReportFor(g) {
   for (const l of saveReport(store.dir, report)) addLesson(l, store.dir);
 }
 
+// The red host-level banner's feed (PanelHostBanner.qml `levels`): every
+// constanceSandboxLevels entry at level "host" that is still in force — the
+// same resolveLevel/validateEntry rules the launcher uses decide "active", so
+// an expired or malformed entry never reaches the panel. Each row is
+// {agent, folder, expiresAt, exposes, promisesLost}; `promisesLost` is
+// describe()'s brokenPromises under the name the QML reads.
+function hostLevelsView(settings) {
+  const list = Array.isArray(settings?.constanceSandboxLevels) ? settings.constanceSandboxLevels : [];
+  const now = Date.now();
+  const rows = [];
+  for (const e of list) {
+    if (!e || typeof e !== "object" || e.level !== "host") continue;
+    const agent = typeof e.agent === "string" ? e.agent.trim() : "";
+    const project = typeof e.project === "string" ? e.project.trim() : "";
+    if (!agent || agent === "*" || !project || project === "*") continue;
+    const opts = { home: ENV.HOME, project };
+    let r;
+    try { r = resolveLevel(settings, agent, project, now, opts); } catch { continue; }
+    if (r?.level !== "host" || validateEntry(e, now, opts).length) continue;
+    const d = describeLevel(e);
+    rows.push({ agent, folder: project, expiresAt: r.expiresAt ?? e.expiresAt ?? null,
+      exposes: d.exposes, promisesLost: d.brokenPromises });
+  }
+  return rows;
+}
+
 // status.milk: the slider's policy plus the step it sits on (name, one-line
 // description) and the five steps themselves, so the panel can caption the
 // knob without duplicating bin/constance-milk.mjs. Additive fields only.
@@ -269,7 +389,8 @@ export function statusPayload() {
   sampleLeverage(p);
   const tv = tokensView(s, d, records);
   const pargs = progressArgs(s, p, tv);
-  const board = boardView(s, d, records);
+  const agents = judged(d);
+  const board = boardView(s, d, records, p, agents);
   const pline = pargs ? progressLine({ ...pargs, target: TARGET_PER_PCT }) : "";
   if (pline) board.now += ` · ${pline}`;
   lastProgressArgs = pargs;
@@ -293,11 +414,21 @@ export function statusPayload() {
   // The brain picker the panel shows: the live pick (wanted vs ok), the model it
   // would run on (the non-Claude brain's top model name, else her Claude model) and its milk label.
   const b = brainNow();
+  let lead;
+  try { lead = leadInfo(d); } catch (e) {
+    lead = { needsConfirm: false, leadWhy: "", model: { id: null, name: null, why: `unknown: lead pick failed: ${e?.message || e}` }, options: [] };
+  }
   const brain = { id: b.id, name: b.name, wanted: b.wanted, ok: b.ok, why: b.why || "",
     model: b.id !== "claude" ? (brainTop(d, b)?.name || "") : modelName(s.goal?.model || "opus"),
-    milkLabel: milkLabel(b.id) };
-  return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents: judged(d), pace: p, brain,
+    milkLabel: milkLabel(b.id), lead };
+  // Active host-level entries for PanelHostBanner; a read failure is a calm
+  // empty list plus hostLevelsError, never a thrown status.
+  let hostLevels = [], hostLevelsError = null;
+  try { hostLevels = hostLevelsView(readSettings()); }
+  catch (e) { hostLevelsError = String(e?.message || e); }
+  return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
     leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
+    hostLevels, hostLevelsError,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
 }
 

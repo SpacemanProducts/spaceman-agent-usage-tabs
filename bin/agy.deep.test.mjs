@@ -506,16 +506,15 @@ try {
     assert.deepEqual(j.limits.map((l) => l.title), ["Claude/GPT Weekly"]);
   }
   {
-    // QUIRK: a plan whose only pool is an UNTOUCHED Claude/GPT allowance parses
-    // to zero limits, so the status says "reported no quota windows" even
-    // though Google did report a (fresh) window.
+    // A plan whose only pool is an UNTOUCHED Claude/GPT allowance shows that
+    // window at 0% (item 3: a fresh account is never grey).
     const f = fixture("quota-untouched", {
       token: FRESH_TOKEN,
       spec: { quota: { body: { groups: [{ displayName: "Claude and GPT models", buckets: [{ window: "weekly", remainingFraction: 1, resetTime: FUTURE }] }] } } },
     });
     const j = f.out(f.run());
-    assert.equal(j.status, "Antigravity reported no quota windows.", "QUIRK: untouched non-Gemini pool -> 'no quota windows'");
-    assert.deepEqual(j.limits, []);
+    assert.equal(j.status, "Google reports no Gemini limit for this plan.", "untouched non-Gemini pool is shown");
+    assert.deepEqual(j.limits.map((l) => [l.title, l.percent]), [["Claude/GPT Weekly", 0]]);
   }
   for (const [name, quotaBodyVal] of [
     ["quota-empty", {}],

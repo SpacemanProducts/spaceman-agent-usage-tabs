@@ -135,4 +135,11 @@ const mCold = meters({ goal: mGoal, jobs: mJobs, now: mNow, running: 1, slots: 4
 assert.equal(mCold.rev.score, null); assert.equal(mCold.rev.share, null);
 assert.equal(mCold.rev.needle, 0.25); assert.equal(mCold.rev.grade, "warming up");
 assert.equal(meters({ goal: mGoal, jobs: mJobs, perPct: NaN }).rev.score, null, "a non-number perPct is not a score");
+// Sandbox level on cards: a host job says so, a job with none is strict.
+{
+  const [hostCard] = cards({ jobs: [{ id: 41, agent: "devin", status: "running", task: "t", files: [], sandboxLevel: "host", levelWhy: "needs docker" }] });
+  assert.equal(hostCard.sandboxLevel, "host"); assert.equal(hostCard.host, true); assert.equal(hostCard.levelWhy, "needs docker");
+  const [plainCard] = cards({ jobs: [{ id: 42, agent: "devin", status: "running", task: "t", files: [] }] });
+  assert.equal(plainCard.sandboxLevel, "strict"); assert.equal(plainCard.host, false); assert.equal(plainCard.levelWhy, "");
+}
 console.log("constance-board: ok");

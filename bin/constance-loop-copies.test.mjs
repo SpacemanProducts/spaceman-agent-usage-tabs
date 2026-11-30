@@ -9,11 +9,16 @@ import path from "node:path";
 import { makeWorld } from "./constance-testkit.mjs";
 
 const { CLI, root, state, bin, repo, tabs, fakeHome, worktrees, proc, env, run, status, until, writeData, git, soon, setLoad, setMem } = makeWorld("constance-loop-copies-");
+// The first-run gate (mayLaunchReal) refuses a real delegate on an empty job
+// store unless settings.json carries constanceFirstRunDone: true. The testkit
+// writes only { constancePractice: false }, so every fake settings.json this
+// file (re)writes keeps that key alongside its own.
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 
 // Practice with a Devin copy: the logged prompt is the one a real copy would get —
 // its own worktree under the worktree root for the pwd check and the done file,
 // not the main folder — yet no worktree or branch is created.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true, constanceFirstRunDone: true }));
 fs.writeFileSync(path.join(bin, "claude"), `#!/bin/bash
 C="node ${CLI}"
 $C delegate --agent devin --files p1.txt --task "add p1" >> "${root}/practice-copy.out" 2>&1
@@ -47,7 +52,7 @@ assert.ok(await until(() => status().goal && status().goal.status === "done"), "
   assert.ok(lt.includes(`(a real run works in ${wt} on constance/job-${pl.job})`));
   assert.ok(lt.indexOf("Goal") < lt.lastIndexOf("Practice job"), "oldest first");
 }
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 
 // Devin copies: two editing jobs run at once, each in its own worktree/branch,
 // tracked as Devin 1 and Devin 2. Both finish together; each is reviewed and

@@ -5,6 +5,7 @@ import qs.Ui
 import "panel/widgets"
 import "panel/constance"
 import "constance-last-goal.js" as LastGoal
+import "usage-colors.js" as UsageColors
 
 // Constance view, first half (split from Panel.qml's constanceView): the tiles Row,
 // the instance box, the Brain/Milk/goal box, and the run/report tiles. `root` is the
@@ -38,15 +39,51 @@ Column {
     width: parent.width
     spacing: Style.space(8)
     readonly property real tileW: (width - spacing * 3) / 4
-    Repeater {
-      model: [
+    // status.board.tiles (bin/constance-tiles.mjs) carries the same four tiles
+    // with their own label/value/hint; when it isn't a 4-array the tiles fall
+    // back to the values read straight off the payload, as before. Colours
+    // stay the panel's own rules either way.
+    readonly property var tileModels: {
+      var bt = root.constance && root.constance.board ? root.constance.board.tiles : null
+      var useBoard = bt && bt.length === 4
+      var m = [
         { label: "done", text: root.constanceChecklistTotal > 0 ? root.constanceChecklistDone + "/" + root.constanceChecklistTotal : "—",
-          color: root.constanceChecklistTotal > 0 && root.constanceChecklistDone === root.constanceChecklistTotal ? root.green : root.foreground },
-        { label: "copies", text: String(root.constanceRunningCount), color: root.foreground },
+          color: root.constanceChecklistTotal > 0 && root.constanceChecklistDone === root.constanceChecklistTotal ? root.green : root.foreground,
+          hint: "Jobs finished and reviewed this goal." },
+        { label: "running", text: String(root.constanceRunningCount), color: root.foreground,
+          hint: "Worker jobs running right now, out of the slots free." },
         { label: "session", text: root.constanceSessionUsed >= 0 ? Math.round(root.constanceSessionUsed * 100) + "%" : "—",
-          color: root.constanceSessionUsed >= 0 ? root.meterColor(root.constanceSessionUsed) : root.dim },
-        { label: "per 1%", text: root.constancePerPctText, color: root.constancePerPctColor }
+          color: root.constanceSessionUsed >= 0 ? root.meterColor(root.constanceSessionUsed) : root.dim,
+          hint: "How much of the Lead Chef's session window is used." },
+        { label: "per 1%", text: root.constancePerPctText, color: root.constancePerPctColor,
+          hint: "Worker tokens produced for each 1% of the Lead Chef's session." }
       ]
+      if (!useBoard) return m
+      var out = []
+      for (var i = 0; i < 4; i++) {
+        var t = bt[i] || {}
+        out.push({
+          label: t.label !== undefined && t.label !== null && t.label !== "" ? String(t.label) : m[i].label,
+          text: t.value !== undefined && t.value !== null && t.value !== "" ? String(t.value) : m[i].text,
+          color: constanceHead.tileColor(i, t, m[i]),
+          hint: t.hint !== undefined && t.hint !== null ? String(t.hint) : ""
+        })
+      }
+      return out
+    }
+    // A tile the board swapped (the binding limit in place of "session",
+    // accepted/hour in place of "per 1%") is coloured from its own value, not
+    // from the session/per-1% numbers it replaced; "unknown" stays dim.
+    function tileColor(i, t, fallback) {
+      if (i === 2 && t.id !== "session") {
+        var pct = /^(\d+)%$/.exec(String(t.value || ""))
+        return pct ? root.meterColor(Number(pct[1]) / 100) : root.dim
+      }
+      if (i === 3 && t.id !== "per 1%") return String(t.value || "") === "unknown" ? root.dim : root.foreground
+      return fallback.color
+    }
+    Repeater {
+      model: constanceHead.tileModels
       delegate: Rectangle {
         required property var modelData
         width: constanceHead.tileW
@@ -82,6 +119,12 @@ Column {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
+        MouseArea {
+          id: tileArea
+          anchors.fill: parent
+          hoverEnabled: true
+        }
+        PanelToolTip { visible: tileArea.containsMouse && modelData.hint !== ""; text: modelData.hint; fontFamily: root.fontFamily }
       }
     }
   }
@@ -95,22 +138,74 @@ Column {
     id: constanceInstanceBox
     width: parent.width
     spacing: Style.space(4)
-    InstanceSwitcher {
-      id: constanceInstanceSwitcher
+    // The switcher doubles as her screen title ("‹ Constance A · folder ›"):
+    // the label gets the C button's six-stripe gradient (PanelSubViews
+    // HeaderButton `stripes`) behind white outlined text. The stripes and the
+    // covering text are measured from the same label()/font the switcher draws,
+    // via the hidden Texts below; the opaque stripes hide the switcher's own
+    // label and the Text on top redraws it.
+    Item {
+      id: constanceTitle
       width: parent.width
-      canAdd: root.constanceNextAddId() !== ""
-      addLabel: "+ " + root.constanceNextAddId()
-      onAddClicked: root.constanceAddInstance()
-      ids: root.constanceSwitchIds()
-      index: root.constanceSwitchIndex()
-      folder: root.constanceSwitchFolder()
-      foreground: root.foreground
-      dim: root.dim
-      fontFamily: root.fontFamily
-      onMoved: function(i) {
-        root.constanceSwitchMoved(i)
-        // step()'s write to index removed the binding above; restore it.
-        index = Qt.binding(function() { return root.constanceSwitchIndex() })
+      height: constanceInstanceSwitcher.implicitHeight
+      readonly property real arrowW: arrowMeasure.implicitWidth + Style.space(12)
+      readonly property real labelX: arrowW + Style.space(6)
+      readonly property real labelY: Style.space(3)
+      InstanceSwitcher {
+        id: constanceInstanceSwitcher
+        width: parent.width
+        height: implicitHeight
+        canAdd: root.constanceNextAddId() !== ""
+        addLabel: "+ " + root.constanceNextAddId()
+        onAddClicked: root.constanceAddInstance()
+        ids: root.constanceSwitchIds()
+        index: root.constanceSwitchIndex()
+        folder: root.constanceSwitchFolder()
+        foreground: root.foreground
+        dim: root.dim
+        fontFamily: root.fontFamily
+        onMoved: function(i) {
+          root.constanceSwitchMoved(i)
+          // step()'s write to index removed the binding above; restore it.
+          index = Qt.binding(function() { return root.constanceSwitchIndex() })
+        }
+      }
+      Text { id: arrowMeasure; visible: false; textFormat: Text.PlainText; text: "‹"; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Text { id: titleMeasure; visible: false; textFormat: Text.PlainText; text: constanceInstanceSwitcher.label(); font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Item {
+        x: constanceTitle.labelX - 1
+        y: constanceTitle.labelY - 1
+        width: titleMeasure.implicitWidth + 2
+        height: titleMeasure.implicitHeight + 2
+        Rectangle {
+          anchors.fill: parent
+          radius: Style.cornerRadius
+          color: "transparent"
+          clip: true
+          Repeater {
+            model: 6
+            Rectangle {
+              x: 0
+              y: index * parent.height / 6
+              width: parent.width
+              height: parent.height / 6
+              color: root.meterColor(index / 5)
+            }
+          }
+        }
+      }
+      Text {
+        x: constanceTitle.labelX
+        y: constanceTitle.labelY
+        width: titleMeasure.implicitWidth
+        height: titleMeasure.implicitHeight
+        textFormat: Text.PlainText
+        text: constanceInstanceSwitcher.label()
+        color: "#ffffff"
+        style: Text.Outline
+        styleColor: Qt.rgba(0, 0, 0, 0.65)
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
       }
     }
     InstanceOverview {
@@ -137,6 +232,26 @@ Column {
       width: parent.width
       spacing: Style.space(14)
       y: constanceSetup.goalFirst && constanceSetup.goalH > 0 ? constanceSetup.goalH + constanceSetup.gap : 0
+    // Host level: a red banner while any worker runs outside the sandbox
+    // (bin/constance-levels.mjs); a failed read of the levels is one calm dim line.
+    PanelHostBanner {
+      width: parent.width
+      root: panelRoot
+      levels: panelRoot.constance && Array.isArray(panelRoot.constance.hostLevels) ? panelRoot.constance.hostLevels : []
+    }
+    Text {
+      readonly property string err: panelRoot.constance && panelRoot.constance.hostLevelsError ? String(panelRoot.constance.hostLevelsError) : ""
+      visible: err !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      elide: Text.ElideRight
+      maximumLineCount: 1
+      text: "Host levels unreadable: " + err
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
     // Brain: which agent's model she thinks with. The pick saves constanceBrain;
     // the caption under the chips says why the wanted brain isn't running, or what
     // it runs on. Sandbox and guardrails stay either way.
@@ -191,6 +306,13 @@ Column {
           on: root.constanceBrain === "copilot"
           onClicked: root.writeSetting(["constanceBrain", "copilot"])
         }
+        MiniChip {
+          root: panelRoot
+          label: "Use it or lose it"
+          tip: "When a reset is close and an agent has room it won't use in time, she spends it on worthwhile work from the project's backlog (.constance/backlog.md), never just to burn it. Off: leftover room is left alone."
+          on: root.constanceSpareOn
+          onClicked: root.writeSetting(["constanceUseItOrLoseIt", String(!root.constanceSpareOn)])
+        }
       }
       Text {
         visible: root.constanceBrainCaption !== ""
@@ -201,6 +323,13 @@ Column {
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
+      }
+      // Lead Chef: which of the brain's live models she runs on (Auto or a pick),
+      // and the one-time "Keep it" confirm for a brain she chose on her own.
+      PanelLeadChefPicker {
+        width: parent.width
+        height: implicitHeight
+        root: panelRoot
       }
     }
 
@@ -263,11 +392,16 @@ Column {
           height: Style.space(6)
           radius: height / 2
           color: root.track
-          Rectangle {
-            width: parent.width * root.constanceMilk / 100
-            height: parent.height
-            radius: height / 2
-            color: Color.accent
+          // The rail is the usage ramp reversed: red at the left (max lead),
+          // green at the right (max delegation).
+          gradient: Gradient {
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0.0; color: UsageColors.gradient(1 - 0.0, root.panelUsage) }
+            GradientStop { position: 0.2; color: UsageColors.gradient(1 - 0.2, root.panelUsage) }
+            GradientStop { position: 0.4; color: UsageColors.gradient(1 - 0.4, root.panelUsage) }
+            GradientStop { position: 0.6; color: UsageColors.gradient(1 - 0.6, root.panelUsage) }
+            GradientStop { position: 0.8; color: UsageColors.gradient(1 - 0.8, root.panelUsage) }
+            GradientStop { position: 1.0; color: UsageColors.gradient(1 - 1.0, root.panelUsage) }
           }
         }
         Rectangle {
@@ -493,7 +627,7 @@ Column {
             cursorShape: Qt.PointingHandCursor
             onClicked: root.writeSetting(["constancePractice", String(!root.constancePractice)])
           }
-          PanelToolTip { visible: pracArea.containsMouse; text: "Dry run, on for now: she plans and writes every handoff prompt to the log, but launches nothing and changes no files"; fontFamily: root.fontFamily }
+          PanelToolTip { visible: pracArea.containsMouse; text: "Dry run: she plans and writes every handoff prompt to the log, but launches nothing and changes no files. Off by default."; fontFamily: root.fontFamily }
         }
       }
       Text {
@@ -514,6 +648,17 @@ Column {
     wrapMode: Text.WordWrap
     text: root.constanceError
     color: root.red
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
+  Text {
+    visible: String(root.constanceReadError || '') !== ''
+    width: parent.width
+    textFormat: Text.PlainText
+    elide: Text.ElideRight
+    maximumLineCount: 1
+    text: root.constanceReadError
+    color: root.dim
     font.family: root.fontFamily
     font.pixelSize: Style.font.caption
   }

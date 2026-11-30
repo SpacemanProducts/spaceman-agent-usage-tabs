@@ -30,6 +30,16 @@ Item {
   // The Panel this data IO belongs to (replaces the `root` id in Panel.qml).
   required property var root
 
+  // One calm line when a settings write fails; '' after the next good save.
+  // Surfaced from here (dataIO.settingsWriteError) — the Panel only wires the writer.
+  property string settingsWriteError: ""
+
+  // One calm line for a failure that has no status line of its own (the
+  // Antigravity surprise-state write); '' after the next good run. Read-only
+  // to everyone else: setLastError() is the only writer.
+  readonly property string lastError: ""
+  function setLastError(s) { lastError = s }
+
   property alias settingsWriter: settingsWriter
   property alias csvExporter: csvExporter
   property alias surpriseStateWriter: surpriseStateWriter
@@ -104,6 +114,20 @@ Item {
   Process {
     id: settingsWriter
     running: false
+    stderr: StdioCollector { id: settingsWriterErr }
+    onExited: function(code) {
+      if (code === 0) { settingsWriteError = ""; return }
+      var first = ""
+      var lines = String(settingsWriterErr.text || "").split("\n")
+      for (var i = 0; i < lines.length; i++) {
+        var t = lines[i].trim()
+        if (t !== "") { first = t.slice(0, 120); break }
+      }
+      settingsWriteError = first !== ""
+        ? "Couldn't save that setting: " + first
+        : "Couldn't save that setting (exit " + code + ")"
+      console.warn("usage-tabs: " + settingsWriteError)
+    }
   }
 
   Process {
@@ -125,7 +149,11 @@ Item {
   Process {
     id: surpriseStateWriter
     running: false
-    onExited: function(code) { if (code !== 0) console.warn("usage-tabs: couldn't mark Antigravity's surprise celebration as played") }
+    onExited: function(code) {
+      if (code === 0) { setLastError(""); return }
+      setLastError("Couldn't mark Antigravity's surprise celebration as played.")
+      console.warn("usage-tabs: couldn't mark Antigravity's surprise celebration as played")
+    }
   }
   Process {
     id: testNotifier

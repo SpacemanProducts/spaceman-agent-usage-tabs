@@ -17,6 +17,14 @@ export function jobStatus(j) {
 const firstLine = (t) => String(t || "").split(/\r?\n/).map((s) => s.trim()).find(Boolean) || "";
 const clip = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
 
+// Where delegate() routed a job ({agent, model, pool}), for the card's "why" line.
+// Only plain objects count; each field is a string clipped to 60 chars or "".
+const routeOf = (r) => {
+  if (!r || typeof r !== "object" || Array.isArray(r)) return null;
+  const f = (v) => (typeof v === "string" && v ? clip(v.trim(), 60) : "");
+  return { agent: f(r.agent), model: f(r.model), pool: f(r.pool) };
+};
+
 // A short title: her --title, else the task's first sentence.
 export function jobTitle(j) {
   if (j.title) return clip(String(j.title).trim(), 60);
@@ -49,10 +57,13 @@ export function cards({ jobs = [], goal = null, queue = [], live = {}, names = (
       stuck: j.status === "running" && j.stuck ? String(j.stuck.reason || "stuck") : "",
       canTakeOver: j.status === "running" && !j.handedFrom && j.agent !== "claude",
       handedFrom: j.handedFrom ? String(j.handedFrom.worker || names(j.handedFrom.agent)) : "",
+      sandboxLevel: j.sandboxLevel || "strict", host: j.sandboxLevel === "host", levelWhy: j.levelWhy || "",
+      routeWhy: String(j.routeWhy || "").trim().slice(0, 200),
+      route: routeOf(j.route),
     };
   });
   for (const q of queue) out.push({ id: null, key: `queue-${q.id}`, worker: q.agent ? names(q.agent) : "next free agent", agent: q.agent || "", status: "queued",
-    title: clip(firstLine(q.task), 60), files: q.files || [], tokens: null, tokensText: "", startedAt: null, endedAt: null, createdAt: q.at || null, result: "", items: [] });
+    title: clip(firstLine(q.task), 60), files: q.files || [], tokens: null, tokensText: "", startedAt: null, endedAt: null, createdAt: q.at || null, result: "", items: [], routeWhy: "", route: null });
   return out;
 }
 

@@ -5,14 +5,23 @@
 //        |   settings-set.mjs volume <0-100>   |   settings-set.mjs order <id,id,...|reset>
 //        |   settings-set.mjs maxCopies <1-10> [agent]   |   settings-set.mjs constanceMilk <0-100>
 //        |   settings-set.mjs constanceBrain <claude|antigravity|grok|codex|copilot>   (alias: brain)
+//        |   settings-set.mjs constanceBrainModel <id|empty>   |   settings-set.mjs constanceBrainConfirmed <true|false>
+//        |   settings-set.mjs constancePlanPick <agent> <planId|empty>
+//        |   settings-set.mjs constanceKeyringAgent <agent> <true|false>
+//        |   settings-set.mjs constanceBrainUnsandboxed <json-array-of-agent-ids>
+//        |   settings-set.mjs constanceClaudeWorker <true|false>
+//        |   settings-set.mjs constanceSelfMerge|constanceAutoLand <true|false>
+//        |   settings-set.mjs constanceLaneCost <0.01-0.5>   |   settings-set.mjs constanceMaxLanes <0-10>
+//        |   settings-set.mjs constanceBrainEffort|constanceWorkerEffort <low|medium|high|xhigh|max|empty>
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { catalogIds } from "./catalog.mjs";
 import { BRAINS } from "./constance-brain.mjs";
 import { CAPS } from "./constance-ramp.mjs";
+import { EFFORTS } from "./agy-headless.mjs";
 
-export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed"];
+export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota", "constanceSelfMerge", "constanceAutoLand"];
 export const CORE_IDS = ["claude", "antigravity", "grok", "codex", "copilot", "cursor", "opencode", "kimi", "kiro", "devin", "amp"];
 // The catalog agents (agents-catalog.json) are real tabs too: they can be hidden and reordered like the rest.
 export const AGENT_IDS = [...CORE_IDS, ...catalogIds()];
@@ -56,6 +65,121 @@ export function applyBrain(base, value) {
   if (!Object.hasOwn(BRAINS, chosen)) throw new Error(`constanceBrain must be one of ${Object.keys(BRAINS).join(", ")}: ${value}`);
   const current = base && typeof base === "object" && !Array.isArray(base) ? base : {};
   return { ...current, constanceBrain: chosen };
+}
+
+// Constance's brain model override: a model id or name, trimmed, one line, at
+// most 120 chars. An empty value clears the override.
+export function applyBrainModel(current, value) {
+  const chosen = String(value ?? "").trim();
+  if (/[\r\n]/.test(chosen)) throw new Error(`constanceBrainModel must be a single line: ${value}`);
+  if (chosen.length > 120) throw new Error(`constanceBrainModel must be at most 120 characters: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  if (!chosen) {
+    const next = { ...base };
+    delete next.constanceBrainModel;
+    return next;
+  }
+  return { ...base, constanceBrainModel: chosen };
+}
+
+// Constance's brain pick confirmation: a plain boolean; anything else is refused.
+export function applyBrainConfirmed(current, value) {
+  if (value !== "true" && value !== "false") throw new Error(`value must be true or false: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  return { ...base, constanceBrainConfirmed: value === "true" };
+}
+
+// The agents a plan pick may name: the ones whose plan limits the plugin reads.
+export const PLAN_PICK_AGENTS = ["claude", "codex", "grok", "antigravity", "copilot"];
+
+// Constance's per-agent plan pick: writes constancePlanPicks[agent] =
+// { plan, at }, or deletes that agent's entry when the plan id is empty.
+export function applyPlanPick(current, agent, planId) {
+  const id = String(agent ?? "").trim().toLowerCase();
+  if (!PLAN_PICK_AGENTS.includes(id)) throw new Error(`agent must be one of ${PLAN_PICK_AGENTS.join(", ")}: ${agent}`);
+  const plan = String(planId ?? "").trim();
+  if (/[\r\n]/.test(plan)) throw new Error(`plan id must be a single line: ${planId}`);
+  if (plan.length > 120) throw new Error(`plan id must be at most 120 characters: ${planId}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const picks = base.constancePlanPicks && typeof base.constancePlanPicks === "object" && !Array.isArray(base.constancePlanPicks) ? base.constancePlanPicks : {};
+  const nextPicks = { ...picks };
+  if (plan) nextPicks[id] = { plan, at: Date.now() };
+  else delete nextPicks[id];
+  return { ...base, constancePlanPicks: nextPicks };
+}
+
+// The agents whose login lives in the desktop keyring (PROFILES `keyring: true`
+// in bin/constance-sandbox.mjs). Naming one in settings.json
+// `constanceKeyringAgents` lets it run sandboxed through the secrets-only D-Bus
+// proxy — which can read EVERY keyring secret, so it is strictly opt-in.
+export const KEYRING_AGENTS = ["copilot", "cursor", "antigravity"];
+
+// Toggle one keyring agent in constanceKeyringAgents: on adds it once, off
+// removes it, and an empty list deletes the key entirely.
+export function applyKeyringAgent(current, agent, on) {
+  const id = String(agent ?? "").trim().toLowerCase();
+  if (!KEYRING_AGENTS.includes(id)) throw new Error(`agent must be one of ${KEYRING_AGENTS.join(", ")}: ${agent}`);
+  if (on !== "true" && on !== "false") throw new Error(`value must be true or false: ${on}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const list = Array.isArray(base.constanceKeyringAgents) ? base.constanceKeyringAgents.filter((x) => typeof x === "string") : [];
+  const next = on === "true" ? [...new Set([...list, id])] : list.filter((x) => x !== id);
+  const out = { ...base };
+  if (next.length) out.constanceKeyringAgents = next;
+  else delete out.constanceKeyringAgents;
+  return out;
+}
+
+// The brains whose steps may run on the host, outside bubblewrap — the agents
+// bin/constance-brain.mjs's BRAIN_NEEDS lists under constanceBrainUnsandboxed.
+export const BRAIN_UNSANDBOXED_AGENTS = ["grok", "codex", "copilot"];
+
+// Set constanceBrainUnsandboxed wholesale: `value` must be a JSON array of
+// those agent ids (e.g. '["grok","codex"]'). Anything else throws; an empty
+// array deletes the key.
+export function applyBrainUnsandboxed(current, value) {
+  let list;
+  try { list = JSON.parse(String(value)); } catch { throw new Error(`constanceBrainUnsandboxed must be a JSON array of agent ids: ${value}`); }
+  if (!Array.isArray(list)) throw new Error(`constanceBrainUnsandboxed must be a JSON array of agent ids: ${value}`);
+  const ids = [...new Set(list.map((x) => String(x).trim().toLowerCase()))];
+  const bad = ids.find((id) => !BRAIN_UNSANDBOXED_AGENTS.includes(id));
+  if (bad !== undefined) throw new Error(`constanceBrainUnsandboxed agent must be one of ${BRAIN_UNSANDBOXED_AGENTS.join(", ")}: ${bad}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const out = { ...base };
+  if (ids.length) out.constanceBrainUnsandboxed = ids;
+  else delete out.constanceBrainUnsandboxed;
+  return out;
+}
+
+// Constance's backlog-lane pacing cost (bin/constance-leverage.mjs reads
+// constanceLaneCost): a float 0.01-0.5, the share of a session one extra
+// lane is assumed to use. Anything outside the range or not a number throws.
+export function applyLaneCost(current, value) {
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0.01 || n > 0.5) throw new Error(`constanceLaneCost must be a number 0.01-0.5: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  return { ...base, constanceLaneCost: n };
+}
+
+// Constance's extra backlog lanes (constanceMaxLanes): an integer 0-10; 0
+// means no extra lanes beyond the pace plan.
+export function applyMaxLanes(current, value) {
+  const n = Number(value);
+  if (!/^\d{1,2}$/.test(String(value)) || !Number.isInteger(n) || n < 0 || n > 10) throw new Error(`constanceMaxLanes must be an integer 0-10: ${value}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  return { ...base, constanceMaxLanes: n };
+}
+
+// Constance's effort overrides for agy launches (constanceBrainEffort and
+// constanceWorkerEffort): one of agy-headless.mjs's EFFORTS, trimmed and
+// lower-cased. An empty value deletes the key = Auto (agy's own default).
+export function applyEffort(current, key, value) {
+  const chosen = String(value ?? "").trim().toLowerCase();
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const out = { ...base };
+  if (!chosen) { delete out[key]; return out; }
+  if (!EFFORTS.includes(chosen)) throw new Error(`${key} must be one of ${EFFORTS.join(", ")} or empty: ${value}`);
+  out[key] = chosen;
+  return out;
 }
 
 // A tab the user hides stays hidden (by agent id) until they unhide it, even
@@ -178,6 +302,14 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "maxCopies" ? applyMaxCopies(current, process.argv[3], process.argv[4])
       : process.argv[2] === "constanceMilk" || process.argv[2] === "milk" ? applyMilk(current, process.argv[3])
       : process.argv[2] === "constanceBrain" || process.argv[2] === "brain" ? applyBrain(current, process.argv[3])
+      : process.argv[2] === "constanceBrainModel" ? applyBrainModel(current, process.argv[3])
+      : process.argv[2] === "constanceBrainConfirmed" ? applyBrainConfirmed(current, process.argv[3])
+      : process.argv[2] === "constancePlanPick" ? applyPlanPick(current, process.argv[3], process.argv[4])
+      : process.argv[2] === "constanceKeyringAgent" ? applyKeyringAgent(current, process.argv[3], process.argv[4])
+      : process.argv[2] === "constanceBrainUnsandboxed" ? applyBrainUnsandboxed(current, process.argv[3])
+      : process.argv[2] === "constanceLaneCost" ? applyLaneCost(current, process.argv[3])
+      : process.argv[2] === "constanceMaxLanes" ? applyMaxLanes(current, process.argv[3])
+      : process.argv[2] === "constanceBrainEffort" || process.argv[2] === "constanceWorkerEffort" ? applyEffort(current, process.argv[2], process.argv[3])
       : applySetting(current, process.argv[2], process.argv[3]);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next) + "\n", { mode: 0o600 });

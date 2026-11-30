@@ -8,37 +8,51 @@
 //     see can't prove it is under its limit);
 //   - the reading is fresh (data.json written in the last FRESH_MS);
 //   - it can't start charging: no bring-your-own-key agents, and Devin only while SWE-2 Flash is free;
+//     a free-models-only agent (LAUNCH freeOnly) can't charge at all, so unreadable or missing
+//     limits don't disqualify it — it comes back as a last-resort fallback instead (see preferOrder);
 //   - it can run inside the sandbox (bin/constance-sandbox.mjs), because it runs with its prompts off.
 // Pure functions; bin/constance.mjs feeds them data.json.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { kiloArgs, costCheck } from "./kilo-free.mjs";
+import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
 
 export const RED = 0.85;                               // the panel's red line: a meter above it is near the wall
 export const FRESH_MS = 15 * 60 * 1000;
+export const FALLBACK_NOTE = "free models only; lowest-priority fallback";
 // Same date as DEVIN_FLASH_FREE_UNTIL in bin/collect.mjs (constance-agents.test.mjs checks they match).
 export const DEVIN_FREE_UNTIL = Date.UTC(2026, 11, 4, 18, 0);
 
 // Headless launches with each agent's skip-permissions flag, the same flags as bin/agent-here.sh
 // (the test checks they match). The prompt is the last argument. Devin is pinned to its free model.
 export const LAUNCH = {
-  antigravity: { cli: "agy", args: (p) => ["--dangerously-skip-permissions", "-p", p], skip: "--dangerously-skip-permissions" },
-  grok: { cli: "grok", args: (p) => ["--permission-mode", "bypassPermissions", "-p", p], skip: "--permission-mode bypassPermissions" },
-  copilot: { cli: "copilot", args: (p) => ["--allow-all", "--no-ask-user", "-p", p], skip: "--allow-all" },
-  devin: { cli: "devin", freeOnly: true, args: (p) => ["--permission-mode", "dangerous", "--respect-workspace-trust", "false", "--model", "swe-2-flash-medium", "-p", p], skip: "--permission-mode dangerous --respect-workspace-trust false" },
-  codex: { cli: "codex", args: (p) => ["exec", "--dangerously-bypass-approvals-and-sandbox", p], skip: "--dangerously-bypass-approvals-and-sandbox" },
-  cursor: { cli: "cursor-agent", args: (p) => ["-p", "--yolo", "--trust", p], skip: "--yolo --trust" },
+  // claude is Lead Chef by default (judge refuses it unless claudeWorker is on);
+  // same headless flags as bin/constance-takeover.mjs's sandboxed worker.
+  claude: { cli: "claude", args: (p, o = {}) => [...(o.model ? ["--model", o.model] : []), "--dangerously-skip-permissions", "-p", p], skip: "--dangerously-skip-permissions" },
+  antigravity: { cli: "agy", args: (p, o = {}) => ["--dangerously-skip-permissions", ...agyArgs({ prompt: p, model: o.model, effort: o.effort, timeoutSec: o.timeoutSec })], skip: "--dangerously-skip-permissions" },
+  grok: { cli: "grok", args: (p, o = {}) => ["--permission-mode", "bypassPermissions", ...(o.model ? ["-m", o.model] : []), "-p", p], skip: "--permission-mode bypassPermissions" },
+  copilot: { cli: "copilot", args: (p, o = {}) => ["--allow-all", "--no-ask-user", ...(o.model ? ["--model", o.model] : []), "-p", p], skip: "--allow-all" },
+  devin: { cli: "devin", freeOnly: true, args: (p, o = {}) => {
+    const a = ["--permission-mode", "dangerous", "--respect-workspace-trust", "false"];
+    // o.model: a string is pinned via --model, null means no --model flag at
+    // all (Devin uses its own default), undefined keeps the free-model pin.
+    const model = o.model === undefined ? "swe-2-flash-medium" : o.model;
+    if (model !== null) a.push("--model", model);
+    return [...a, "-p", p];
+  }, skip: "--permission-mode dangerous --respect-workspace-trust false" },
+  codex: { cli: "codex", args: (p, o = {}) => ["exec", "--dangerously-bypass-approvals-and-sandbox", ...(o.model ? ["-m", o.model] : []), p], skip: "--dangerously-bypass-approvals-and-sandbox" },
+  cursor: { cli: "cursor-agent", args: (p, o = {}) => ["-p", "--yolo", "--trust", ...(o.model ? ["--model", o.model] : []), p], skip: "--yolo --trust" },
   // kilo run is already inside its worktree (spawn cwd), so no --dir; the model
   // is pinned to the free router and costCheck fails the job if it ever bills.
   kilo: { cli: "kilo", freeOnly: true, args: (p) => kiloArgs(p, "kilo/kilo-auto/free"), skip: "--auto" },
 };
 
-export function launchCommand(id, prompt) {
+export function launchCommand(id, prompt, o = {}) {
   const l = LAUNCH[id];
-  return l ? [l.cli, ...l.args(prompt)] : null;
+  return l ? [l.cli, ...l.args(prompt, o)] : null;
 }
 
 // How many copies of the same agent Constance may run at once (a copy is a
@@ -82,11 +96,16 @@ function statsOf(limits) {
 // { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
 // `account`/`accountId` name the login she would use ("" / null for a
 // single-account agent, so those look exactly as before).
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null } = {}) {
+export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
+  // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present
+  // it replaces the DEVIN_FREE_UNTIL date check, so a newer free window in
+  // model-catalog.json takes effect without a code change.
+  const dp = a.id === "devin" && devinPick && typeof devinPick === "object" ? devinPick : null;
+  if (dp && dp.on === true) { base.devinModel = dp.model ?? null; base.devinModelWhy = dp.why ?? null; }
   const no = (reason) => ({ ...base, reason });
-  if (a.id === "claude") return no("Constance herself (the paid plan)");
+  if (a.id === "claude" && claudeWorker !== true) return no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
   if (a.installed === false) return no("not installed");
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
   if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)");
@@ -96,16 +115,29 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null }
   const boxed = sandbox ? sandbox(a.id) : "";
   if (boxed) return no(`can't run sandboxed: ${boxed}`);
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
-  if (a.id === "devin" && now >= DEVIN_FREE_UNTIL) return no("free SWE-2 Flash window ended: would charge");
+  if (a.id === "devin") {
+    if (dp) { if (dp.on !== true) return no(dp.why || "Devin is off"); }
+    else if (now >= DEVIN_FREE_UNTIL) return no("free SWE-2 Flash window ended: would charge");
+  }
   if (a.signedIn === false) return no("sign-in needed");
-  if (a.cantRead) return no("can't read its limits");
-  if (a.unsure) return no("reading is unsure");
-  // Fresh means 0 <= age < FRESH_MS: a generatedAt in the future is a corrupt
-  // clock or bad write, and stale data must not pose as brand new.
+  // Freshness is computed before the limit-reading checks: a freeOnly agent
+  // needs no reading at all, but a stale snapshot can't prove it stays signed in.
   const age = now - generatedAt;
-  if (!(age >= 0 && age < FRESH_MS)) return no("usage reading is out of date");
+  const fresh = age >= 0 && age < FRESH_MS;
+  // A free-models-only agent can't charge (its launch pins a free model and the
+  // paid-model/cost checks still fail any job that bills), so cantRead or an
+  // empty limits list make it a fallback, not a refusal. `worst` stays null:
+  // there is no reading to rank it by, and preferOrder puts fallbacks last.
+  const freeOnly = LAUNCH[a.id].freeOnly === true;
+  const fallback = () => ({ ...base, available: true, fallback: true, reason: FALLBACK_NOTE });
+  // A freeOnly agent has no meters to go stale (kilo reports none at all),
+  // so cantRead falls back even on an old snapshot; paid-capable agents still
+  // need a fresh reading to prove they stay under their limits.
+  if (a.cantRead) return freeOnly ? fallback() : no("can't read its limits");
+  if (a.unsure) return no("reading is unsure");
+  if (!fresh) return no("usage reading is out of date");
   const srcs = sourcesOf(a).map((s) => ({ ...s, st: statsOf(s.limits) })).filter((s) => s.st);
-  if (!srcs.length) return no("reports no limits");
+  if (!srcs.length) return freeOnly ? fallback() : no("reports no limits");
   // Her pick: a source under the red line with the most room; when every source
   // is blocked she still names the one closest to freeing up.
   const open = srcs.filter((s) => !s.st.hit && s.st.worst < RED);
@@ -119,10 +151,10 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null }
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` };
 }
 
-export function judgeAll(data, now = Date.now(), { sandbox = null } = {}) {
+export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false } = {}) {
   const generatedAt = Number(data?.generatedAt) || 0;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
-  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox }));
+  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker }));
 }
 
 // The env that pins a CLI to a registered account's home, or {} when the job
@@ -152,8 +184,11 @@ export function accountEnv(agentId, accountId, env = process.env) {
 // lowest fullest-limit percent (`worst`; a missing reading sorts last, it
 // can't prove room), then the free-models-only preference
 // (LAUNCH[id].freeOnly or a row's own freeOnly flag — such an agent can't
-// charge, so it wins ties), then id. A row with available:false gets no
-// free-models boost. Fully deterministic: exact ties keep input order.
+// charge, so it wins ties), then id. A fallback row (judge()'s freeOnly
+// verdict with no readable limits, marked fallback:true) ranks after every
+// other agent — it is the last resort, never the first pick. A row with
+// available:false gets no free-models boost. Fully deterministic: exact
+// ties keep input order.
 export function preferOrder(rows, card = null) {
   const list = Array.isArray(rows) ? rows.slice() : [];
   const idOf = (r) => (typeof r === "string" ? r : r && r.id) || "";
@@ -163,10 +198,13 @@ export function preferOrder(rows, card = null) {
     return Number.isFinite(w) ? w : Infinity;
   };
   const freeOnly = (r) => open(r) && ((r !== null && typeof r === "object" && r.freeOnly === true) || LAUNCH[idOf(r)]?.freeOnly === true);
+  const isFallback = (r) => open(r) && r !== null && typeof r === "object" && r.fallback === true;
   const record = new Map();
   if (card) for (const row of scoreRows(card)) record.set(row.agent, { rate: row.acceptRate ?? 0.7, tokens: row.avgTokens ?? Infinity });
   const recOf = (r) => record.get(idOf(r)) || { rate: 0.7, tokens: Infinity };
   return list.map((r, i) => ({ r, i })).sort((a, b) => {
+    const fbA = isFallback(a.r) ? 1 : 0, fbB = isFallback(b.r) ? 1 : 0;
+    if (fbA !== fbB) return fbA - fbB;
     const ra = recOf(a.r), rb = recOf(b.r);
     if (ra.rate !== rb.rate) return rb.rate - ra.rate;
     if (ra.tokens !== rb.tokens) return ra.tokens - rb.tokens;

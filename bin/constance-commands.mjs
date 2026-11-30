@@ -8,6 +8,8 @@
 // command name), so this file never imports constance.mjs (that would be an
 // import cycle and would run main()).
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { reviewText, preferOrder, KILO_NOTE } from "./constance-agents.mjs";
 import { checklist, parseItemArg } from "./constance-checklist.mjs";
 import { addTask, removeTask, queueView } from "./constance-queue.mjs";
@@ -30,7 +32,7 @@ import { reportFor } from "./constance-prodreport.mjs";
 import { addInstance } from "./constance-addinstance.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
-import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings } from "./constance-ctx.mjs";
+import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings, STATE, writeAtomic } from "./constance-ctx.mjs";
 
 // reviews.json / remote-status.txt live in her state dir; both were one-line
 // helpers in constance.mjs next to the commands that used them.
@@ -229,6 +231,15 @@ function addInstanceCmd() {
   }
 }
 
+// `plan-recheck`: drops the empty marker collect.mjs watches (its PLAN_RECHECK
+// is <OUT_DIR>/plan-recheck, and STATE here is that same agent-usage-tabs dir).
+// The next collector run re-reads every plan; nothing runs the collector here.
+function planRecheckCmd() {
+  const file = path.join(STATE, "plan-recheck");
+  writeAtomic(file, "");
+  out("Plan re-check requested: the next collector run re-reads every plan.");
+}
+
 function needsOwnerCmd() {
   const text = process.argv.slice(3).join(" ").trim();
   if (!text) fail("Usage: needs-owner TEXT");
@@ -244,7 +255,7 @@ function routeCmd() {
   out(routeModel(step, { milk: readMilk(readSettings()) }));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|stop|recover";
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -287,6 +298,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "job") jobCmd();
   else if (cmd === "report") reportCmd();
   else if (cmd === "add-instance") addInstanceCmd();
+  else if (cmd === "plan-recheck") planRecheckCmd();
   else if (cmd === "needs-owner") needsOwnerCmd();
   else if (cmd === "route") routeCmd();
   else if (cmd === "handoff") h("handoff")();
@@ -294,5 +306,15 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "split") splitCmd();
   else if (cmd === "spec") specCmd();
   else if (cmd === "recover") h("recover")();
+  else if (cmd === "levels") levelsCmd();
   else fail(USAGE);
+}
+
+// `C levels show|set ...`: the sandbox levels CLI (bin/constance-levels-cli.mjs)
+// under the same front door as every other command. It only passes the args
+// through; nothing is turned on unless the owner runs `set` themselves.
+export function levelsCmd(args = process.argv.slice(3)) {
+  const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "constance-levels-cli.mjs");
+  const r = spawnSync(process.execPath, [cli, ...args], { stdio: "inherit" });
+  process.exitCode = r.status ?? 1;
 }

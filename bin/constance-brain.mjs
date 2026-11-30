@@ -3,11 +3,17 @@
 // in the desktop keyring, so it is allowed only when the owner already opted that agent in via
 // constanceKeyringAgents; grok, codex and copilot run her steps outside the sandbox, so they
 // need the per-agent opt-in constanceBrainUnsandboxed (copilot needs the keyring opt-in too).
-// Everything here is pure: the caller reads settings and data.json and passes them in. agy,
+// Everything here is pure except brainCommand's one read of the collector's cached
+// live-models.json: the caller reads settings and data.json and passes them in. agy,
 // grok, codex and copilot have no system-prompt flag, so their runs are always fresh-shaped and
 // the role rides inside the prompt; their walls are read off the report text plus the agent's
 // own limit bars, not Claude's "hit your limit" exit.
+import fs from "node:fs";
+import path from "node:path";
 import { limitWall } from "./constance-wall.mjs";
+import { loadCatalog, rankModels } from "./model-catalog.mjs";
+import { EFFORTS, DEFAULT_TIMEOUT_SEC, checkModel } from "./agy-headless.mjs";
+import { stateDir } from "./constance-jobs.mjs";
 
 export const BRAINS = {
   claude: { id: "claude", name: "Claude Code", cli: "claude" },
@@ -51,13 +57,17 @@ export function pickBrain(settings = {}) {
   return { ...BRAINS[wanted], wanted, ok: true, why: "" };
 }
 
-// agy model preference, best first. A live model agy no longer lists (state "unavailable")
-// never wins, no matter where it sits.
-export const AGY_RANK = [
-  "Claude Opus 5.5", "Gemini 4 Carbon", "Orchestrator Carbon", "Gemini 4 Argon",
-  "Claude Sonnet 5.5", "Claude Opus 4.6", "Gemini 4 Hydrogen", "Claude Sonnet 4.6",
-  "Gemini 3.8 Flash",
-];
+// agy model preference, best first, kept for old importers: the catalog's antigravity
+// preference lists flattened (lead, then hard, then routine, no duplicates), [] when the
+// catalog can't load. A live model agy no longer lists (state "unavailable") never wins,
+// no matter where it sits.
+const AGY_CATALOG = loadCatalog();
+const AGY_AGENT = AGY_CATALOG?.agents?.antigravity;
+export const AGY_RANK = AGY_CATALOG?.error || !AGY_AGENT
+  ? []
+  : [...new Set(["lead", "hard", "routine"].flatMap((role) =>
+      (Array.isArray(AGY_AGENT.preference?.[role]) ? AGY_AGENT.preference[role] : [])
+        .filter((m) => typeof m === "string")))];
 
 // Brains with no curated rank list: the model comes straight from the agent's own live
 // models in data.json — the owner's constanceBrainModel override first, then a model the
@@ -79,6 +89,16 @@ export function topModel(agent, settings = {}) {
   if (LIVE_LIST_BRAINS.has(agent?.id)) {
     const pick = models.find(isFlagged) || models[0];
     return { id: pick.id, name: pick.name };
+  }
+  // Antigravity ranks against the model catalog: the live list wins, vanished models drop
+  // out, and newer unknown family versions rank above their catalog family. On a catalog
+  // error or an empty ranking the AGY_RANK loop / first-usable fallback below still applies.
+  if (agent?.id === "antigravity" && !AGY_CATALOG?.error) {
+    const ranked = rankModels("antigravity", models, AGY_CATALOG, { role: "lead" });
+    if (ranked.length) {
+      const pick = ranked[0];
+      return { id: pick.id, name: pick.name };
+    }
   }
   for (const rank of AGY_RANK) {
     const hit = models.find((m) => same(m.name, rank));
@@ -118,17 +138,59 @@ export function brainLimits(data, brain, model) {
   return entry || { id: own, limits: [], unsure: true };
 }
 
+// agy's live model list rebuilt from the collector's cached live-models.json — the same
+// "id<TAB>name" text checkModel parses (constance-handouts.mjs agyModelsText reads the same
+// file). "" when nothing usable is cached: an empty list can never vouch for a model, so
+// --model then passes through as given.
+function agyModelsText() {
+  try {
+    const ms = JSON.parse(fs.readFileSync(path.join(path.dirname(stateDir()), "live-models.json"), "utf8"))?.antigravity?.models;
+    if (!Array.isArray(ms)) return "";
+    return ms.filter((m) => m && m.id).map((m) => `${m.id}\t${m.name || m.id}`).join("\n");
+  } catch { return ""; }
+}
+
 // The argv for one run of her brain. claude gets the role as a system prompt and can resume a
 // session; the other brains have no system-prompt flag, so the role is folded into the prompt
-// (agy always starts fresh; grok/copilot resume with -r, codex with `exec resume`).
-export function brainCommand({ brain, model, role, prompt, session, resume } = {}) {
+// (agy always starts fresh; grok/copilot resume with -r, codex with `exec resume`). agy also
+// gets --print-timeout (default 1800s; agy's 0s "wait forever" is never emitted — a brain step
+// must not hang) and --effort high by default, because she is the lead and plans and reviews;
+// an `effort` option, a `constanceBrainEffort` option, or settings.constanceBrainEffort that is
+// a known EFFORTS level (case-insensitive) wins, while a set-but-invalid value omits the flag
+// entirely. A given --model is checked against agy's cached live list (live-models.json, parsed
+// by checkModel from "id<TAB>name" lines): a listed model launches as its id, an unlisted one is
+// dropped — agy then runs its default instead of exiting 1 — and the return carries modelDropped
+// with the reason; with no cached list --model passes through unchecked. `jsonSchema` is an
+// antigravity-only option (the same shape buildArgs takes): it adds --json-schema with the value
+// stringified unless it already is a string; every other brain ignores it.
+export function brainCommand({ brain, model, role, prompt, session, resume, effort, constanceBrainEffort, timeoutSec, jsonSchema, settings } = {}) {
   const id = typeof brain === "string" ? brain : brain?.id;
   const text = `${role}\n\n${prompt}`;
   if (id === "antigravity") {
+    const sec = Number(timeoutSec);
+    const timeout = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : DEFAULT_TIMEOUT_SEC;
+    const wantEffort = effort ?? constanceBrainEffort ?? settings?.constanceBrainEffort;
+    const noEffort = wantEffort == null || wantEffort === "";
+    const e = noEffort ? "high" : String(wantEffort).toLowerCase();
+    let modelArg = model ? String(model) : "";
+    let modelDropped = "";
+    if (modelArg) {
+      const live = agyModelsText();
+      if (live) {
+        const chk = checkModel(modelArg, live);
+        if (chk.ok) modelArg = chk.id;
+        else { modelArg = ""; modelDropped = chk.why; }
+      }
+    }
     return {
       cmd: "agy",
-      args: ["--dangerously-skip-permissions", "--output-format", "text",
-        ...(model ? ["--model", model] : []), "-p", text],
+      args: ["--dangerously-skip-permissions", "--output-format", "json",
+        "--print-timeout", `${timeout}s`,
+        ...(noEffort || EFFORTS.includes(e) ? ["--effort", e] : []),
+        ...(modelArg ? ["--model", modelArg] : []),
+        ...(jsonSchema != null && jsonSchema !== "" ? ["--json-schema", typeof jsonSchema === "string" ? jsonSchema : JSON.stringify(jsonSchema)] : []),
+        "-p", text],
+      ...(modelDropped ? { modelDropped } : {}),
     };
   }
   if (id === "grok") {
@@ -151,7 +213,8 @@ export function brainCommand({ brain, model, role, prompt, session, resume } = {
   if (id === "copilot") {
     return {
       cmd: "copilot",
-      args: ["--allow-all", "--no-ask-user", "-s",
+      args: ["--allow-tool=shell(node:*)", "--allow-tool=shell(git:*)", "--allow-tool=write",
+        "--deny-tool=shell(git push)", "--deny-tool=shell(rm:*)", "--no-ask-user", "-s",
         ...(model ? ["--model", model] : []),
         ...(resume && session ? ["-r", session] : []), "-p", text],
     };

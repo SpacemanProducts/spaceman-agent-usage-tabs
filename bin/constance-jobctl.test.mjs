@@ -76,7 +76,21 @@ assert.equal(blockedReason("❯ 1. Yes\n  2. No"), "asking which option");
 // ---- jobDiff ---------------------------------------------------------------
 {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobctl-git-"));
-  const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8" });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "jobctl-home-"));
+  const xdgConfig = path.join(home, "xdg-config");
+  fs.mkdirSync(xdgConfig, { recursive: true });
+  const env = {
+    ...process.env,
+    HOME: home,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    XDG_CONFIG_HOME: xdgConfig,
+    GIT_AUTHOR_NAME: "test",
+    GIT_AUTHOR_EMAIL: "test@example.invalid",
+    GIT_COMMITTER_NAME: "test",
+    GIT_COMMITTER_EMAIL: "test@example.invalid",
+  };
+  const git = (...a) => spawnSync("git", a, { cwd: dir, encoding: "utf8", env });
   assert.equal(git("init", "-q").status, 0);
   git("config", "user.email", "t@t");
   git("config", "user.name", "t");
@@ -109,6 +123,7 @@ assert.equal(blockedReason("❯ 1. Yes\n  2. No"), "asking which option");
   assert.ok(c.patch.length <= 2100, `clipped patch stays near the cap (${c.patch.length})`);
 
   fs.rmSync(dir, { recursive: true });
+  fs.rmSync(home, { recursive: true });
 }
 
 // ---- pauseJob / resumeJob --------------------------------------------------

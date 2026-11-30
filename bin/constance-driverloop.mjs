@@ -37,6 +37,7 @@ import { canResume, keptGoing, readKeepGoing, keepGoingFile } from "./constance-
 import { resumePlan } from "./constance-resume.mjs";
 import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
+import { judgeResult, REVIEW_SCHEMA } from "./agy-headless.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { handOut } from "./constance-handouts.mjs";
@@ -605,22 +606,58 @@ Your toolbox is \`node ${SELF} <command>\` (call it C below). Work only in ${dir
 - \`C agents\`: who is available right now (under their limits, signed in, readable, free), best scorecard first, each with its record (jobs, accepted, sent back, average tokens and time) and how big a job suits it. Re-check right before every handoff; availability changes as limits reset. No agent is the default: spread work over whoever has spare capacity, and size each task to its agent's record. Never use an agent that isn't listed as available, and never anything that costs money.
 - The goal's checklist: \`C status\` shows the goal split into numbered items (board.checklist), which the owner watches tick. Tag every handoff with the item it is for, \`--item N\` (or \`--item 1,3\`), and give it \`--title "fixing the guard"\`: a few plain words, starting with a verb in -ing form, shown to the owner as "Devin 2 is fixing the guard". An item ticks ONLY when you run \`C check N --note "what proves it"\`; a merged job never ticks it, because one job is often just a part. Once an item's jobs are merged and none is open, check every part of it in the code (new code must be wired in and reachable, not merely written, and a release item needs the version, docs and full tests): then tick it, or delegate what is missing. This applies to items you finished yourself too.
 - \`C needs-owner "one plain sentence"\` is only for what truly needs the owner: a decision only they can make, a merge conflict, or a failure that two tries could not fix — never an ordinary failure you can retry or delegate again. Run it before your report; the owner's next queued goal then waits for them instead of starting.
-- \`C delegate --agent ID --files a,b --item N --title "..." --task "..."\`: hand off one small, clear task — the smaller and more self-contained, the better; give weaker agents smaller pieces. List every file it may edit; two editing jobs may never share files, and you must not edit a running job's files yourself. For read-only work (investigating a cause, summarizing a file) omit \`--files\`. The tool adds the folder check, git rules, tests/build and done file to the prompt, so the task text itself only needs to say what to do.
+- \`C delegate --agent ID --files a,b --item N --title "..." --task "..."\`: hand off one small, clear task — the smaller and more self-contained, the better; give weaker agents smaller pieces. List every file it may edit; two editing jobs may never share files, and you must not edit a running job's files yourself. For read-only work (investigating a cause, summarizing a file) omit \`--files\`. The tool adds the folder check, git rules, tests/build and done file to the prompt, so the task text itself only needs to say what to do. Add \`--kind hard\` for tricky or risky work and \`--kind routine\` (the default) for the rest; the job card shows why it went where it did.
 - Devin may run as several copies at once (up to ${limitOf("devin")}): each editing job gets its own worktree and branch, shows up as Devin 1..${limitOf("devin")}, and merges into the project only after you accept it. Give copies tasks whose files never overlap; if a merge ever conflicts the job is marked and left for the owner — report it, don't force it. Copies ramp up as the machine allows: a delegate may come back "held" — its files are reserved and it starts by itself when the load and free memory allow, so never delegate it again; just keep going.
 - Second-try rule: when a job comes back wrong, a redo goes out with \`--again ID\` (the job it redoes). Work sent back twice is never resent as it was: split it into smaller jobs with fewer files each, or do it yourself. \`delegate\` refuses a third try with the same files.
-- Use it or lose it: \`C spare\` shows which agents have room they would lose at a reset that is close, and which items of this project's backlog (\`C backlog\`; \`C backlog add --kind review|bug|design|task|test|docs --text "..."\`) could use it. Spend leftover room only on backlog items, never on made-up work just to burn it. Your own leftover Opus goes to reviews, tangled bugs and design. When you hand a backlog item out, \`C backlog take N --job ID\`; when it is finished, \`C backlog done N\`.
+- Use it or lose it: \`C spare\` shows which agents have room they would lose at a reset that is close, and which items of this project's backlog (\`C backlog\`; \`C backlog add --kind review|bug|design|task|test|docs --text "..."\`) could use it. Spend leftover room only on backlog items, never on made-up work just to burn it. Your own leftover Lead Chef time goes to reviews, tangled bugs and design. When you hand a backlog item out, \`C backlog take N --job ID\`; when it is finished, \`C backlog done N\`.
 - When a bug's cause is unknown, the first handoff changes nothing: tell the agent to find the cause, report it in a few lines and stop. Send the fix as a second handoff once you know the cause.
 - When a large file needs reading, hand that to a free agent to summarize instead of reading it all yourself.
 - Some work stays with you, never delegated: live database changes, bugs tangled across many parts of the code, and anything involving secrets or credentials.
 - Reviews come to you as review steps: the controller waits for the jobs (never run \`C wait\` yourself) and starts a fresh session with a batch of finished jobs, each with its report, changed files, guard result and log tail. The agent runs the tests and build itself and reports in plain text what changed, the results and the files. Check the report against the goal; read the full diff yourself only when the change is risky or the report doesn't add up. Compare with any earlier job it lists under checkAgainst. Fix small problems yourself or send it back with a new delegate. Then \`C review ID accept|send-back --note "..."\`.
 - The handoff file (.constance/handoff.md, given to you in full at the start of every step) is your whole memory between sessions: goal, checklist, job board, decisions, open problems and notes for the next session. Only the controller writes it; never edit it yourself. Record with \`C handoff decide "..."\` (a decision and its reason), \`C handoff problem "..."\` (something unresolved; \`C handoff solved N --note "..."\` once fixed) and \`C handoff next "..."\` (what the next session must know). One line each; the next session knows nothing else.
-- \`C status\` shows \`practice: true\` during a dry run (the panel's Practice switch, on by default for now): plan and delegate exactly as usual — the tool logs each handoff's agent, reason and full prompt instead of launching it — but don't edit files yourself, and say in your report that it was a practice run.
+- \`C status\` shows \`practice: true\` during a dry run (the panel's Practice switch, off unless the owner turns it on): plan and delegate exactly as usual — the tool logs each handoff's agent, reason and full prompt instead of launching it — but don't edit files yourself, and say in your report that it was a practice run.
 - \`C note "..."\`: a short line in the owner's log for anything he should know.
 - \`C queue --task "..." [--files a,b] [--agent ID]\`: while planning, keep a short queue of ready tasks for this project so free agents never sit idle. When a job is reviewed, every free copy slot is filled from the ready queue after each sweep. \`C queue\` lists what is pending, \`C queue rm ID\` drops one.
 - \`C signals\`: recent "agent finished" notifications heard from the desktop. One matched to your job means check it; one for an agent with no job is the owner's own run — noted, never touched.
 - \`C lesson "..."\`: add one short lesson to your lessons file — something you learned the hard way this goal (a skipped check, a surprise an agent caused, a rule that saved time). It is advice for your future goals, never a rule that overrides the ones above. Read your lessons before each goal; they are already in your first message.
 - You work in steps, each a fresh session: a planning step (delegate everything that can start now, queue the rest) or a review batch (review the jobs it lists, delegate follow-ups). Do the step, record what the next session needs with \`C handoff\`, and end your turn; the controller waits for the jobs and starts the next step. Never write the final report while checklist items are still todo or jobs are open.
 Before you edit anything, run \`git status\`; commit only your own changes, never push or deploy. When the goal is done and every job is reviewed, finish with a short plain report for the owner: what was done, by whom, the commits, anything left open.`;
+
+// True when the brain's report is the JSON result object `agy --output-format
+// json` writes: a whole-document parse, with a first-{-to-last-} retry that
+// tolerates stderr noise sharing the report fd. Plain text returns false.
+function jsonReport(text) {
+  const t = String(text ?? "").trim();
+  if (!t.includes("{")) return false;
+  const ok = (s) => { try { const v = JSON.parse(s); return !!v && typeof v === "object" && !Array.isArray(v); } catch { return false; } };
+  if (ok(t)) return true;
+  const a = t.indexOf("{"), z = t.lastIndexOf("}");
+  return a >= 0 && z > a && ok(t.slice(a, z + 1));
+}
+
+// The antigravity brain's report is judged on every run, JSON envelope or
+// plain prose: judgeResult fails a prose-only run ('no JSON result object')
+// and a denied status the same way it does on structured output. Other
+// brains return null — their exit code alone is the verdict.
+export function judgeBrainRun(agentId, code, report) {
+  if (agentId !== "antigravity") return null;
+  // The report file mixes stdout and stderr on one fd (the spawn's stdio),
+  // so it goes to judgeResult merged: stderr denial notices outside the
+  // last JSON object are still scanned.
+  return judgeResult({ code, stdout: report, merged: true });
+}
+
+// The token count one agy brain run reported (judgeResult's {input, output,
+// total} shape): the total when the source gave one, else the reported parts
+// summed. null when nothing usable was reported — a missing count is never a 0.
+export function agyRunTokens(tokens) {
+  if (!tokens || typeof tokens !== "object") return null;
+  const n = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+  const total = n(tokens.total);
+  if (total !== null) return total;
+  const parts = [n(tokens.input), n(tokens.output)].filter((v) => v !== null);
+  return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
+}
 
 // The driver's loop: run her brain one step at a time (constance-steps.mjs
 // decides which), sweeping jobs and filling slots while workers work, and
@@ -753,12 +790,13 @@ export async function drive() {
     // The week's drifted intensity is the level she runs on; the owner's Milk
     // Opus slider stays the setting it drifts from (board.week is null without a weekly reading).
     const week = weekBoard(st, dNow);
-    const milkLevel = week?.effective ?? readMilk(readSettings());
+    const settings = readSettings();
+    const milkLevel = week?.effective ?? readMilk(settings);
     const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" }) + (firstPlan ? improveFollowUp(st.goal) : "");
     const session = randomUUID();
     const mark = stepView(st).mark;
     store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
-    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false });
+    const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false, settings, jsonSchema: kind === "review" ? REVIEW_SCHEMA : undefined });
     const reportPath = path.join(store.dir, `report-${g.id}.txt`);
     const fd = fs.openSync(reportPath, "w");
     // Linux refuses a single argument near 128 KiB (spawn E2BIG), which killed the driver. A longer
@@ -792,17 +830,39 @@ export async function drive() {
     }, 30e3);
     const code = await new Promise((r) => brain.on("exit", (c) => r(c)));
     clearInterval(watch);
-    const report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
+    let report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
+    // An antigravity brain run with --output-format json leaves one JSON result
+    // object in the report file: judgeResult reads its status, text and wall.
+    // stdout and stderr share the report fd (the spawn's stdio below), so
+    // judgeBrainRun passes it merged:true — denial notices outside the JSON
+    // object still feed the denial and wall checks.
+    let judged = judgeBrainRun(b.id, code, report);
+    if (judged && jsonReport(report)) {
+      // The goal's final report is read back from this file: keep the text,
+      // not the JSON envelope. A non-JSON report keeps its original text —
+      // judged.text is "" there and must never overwrite it.
+      report = judged.text;
+      try { writeAtomic(reportPath, judged.text); } catch {}
+    }
+    // agy --print leaves no transcript folder-usage.py reads, so a headless
+    // brain run's tokens would never reach the lead count the Rev Meter shows:
+    // keep the run's own reported total on the goal, summed across runs.
+    const runTok = judged ? agyRunTokens(judged.tokens) : null;
+    if (runTok !== null) store.update((x) => { if (x.goal) x.goal.leadTokens = (Number.isFinite(x.goal.leadTokens) && x.goal.leadTokens >= 0 ? x.goal.leadTokens : 0) + runTok; });
     const close = (outcome) => store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); endStep(m, { outcome, code: code ?? -1, outChars: report.length }); x.goal.handoff = m; } });
     const now = store.read().goal;
     if (!now || now.status === "stopped") { close("stopped by the owner"); try { renderHandoffNow(); } catch {} return; }
     if (pausedByUs) { close("paused for her limits"); continue; }
-    if (code === 0) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
+    if (code === 0 && !(judged && !judged.ok)) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
     // Her brain said it hit its limit (Claude's "You've hit your 5-hour limit · resets 5:50pm
     // (America/New_York)", or agy's quota text): a pause until the time it stated, never a
     // failure. pace() reads wall.json and stops her until then.
     const hitLimits = brainOf(freshData()).limits || [];
-    const wall = brainWall(b.id, report, Date.now(), hitLimits);
+    // judgeResult's wall flag can fire on JSON fields that never reach the
+    // report text; fall back to the same one-hour wait brainWall uses when no
+    // limit bar gives a reset time.
+    const wall = brainWall(b.id, report, Date.now(), hitLimits)
+      || (judged?.wall ? { until: Date.now() + 60 * 60e3, stated: false, text: (judged.text || judged.why || "agy reported a limit").slice(0, 200) } : null);
     if (wall && (code !== 0 || report.length < 400)) {
       writeWall(store.dir, { ...wall, seen: hitLimits.map((l) => ({ title: l.title, percent: Number(l.percent) })) });
       close("her limit wall");
@@ -825,10 +885,14 @@ export async function drive() {
       store.log({ kind: "model", text: `${modelName(cur.model || "opus")} isn't allowed on this Claude plan; Constance switched to ${modelName(next)} and started the step over.` });
       continue;
     }
-    close(`a failed run (exit ${code})`);
+    // A judged agy run that isn't ok (a denied approval exits 0) fails here
+    // with judgeResult's reason, never silently.
+    close(judged ? `a failed run (${judged.why || `exit ${code}`})` : `a failed run (exit ${code})`);
     if (++failures >= 3) {
       const last = report.split("\n").map((l) => l.trim()).filter(Boolean).at(-1) || "";
-      const reason = `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
+      const reason = judged
+        ? `${brainName(freshData(), b)} failed three times: ${judged.why}${last ? ` Last output: ${last.slice(0, 200)}` : ""}`
+        : `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
       store.update((s) => { s.goal.status = "failed"; s.goal.finishedAt = Date.now(); s.goal.failReason = reason; });
       logStepTotals();
       store.log({ kind: "failed", text: reason });
@@ -837,7 +901,9 @@ export async function drive() {
       if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
       return;
     }
-    store.log({ kind: "note", text: `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
+    store.log({ kind: "note", text: judged
+      ? `${brainName(freshData(), b)} run failed: ${judged.why}; retrying in a minute.`
+      : `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
     await sleep(60e3);
   }
 }

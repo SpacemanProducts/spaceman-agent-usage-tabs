@@ -1,7 +1,18 @@
 // constance-brain: which CLI runs her planning brain, which agy model, the pool-filtered
 // limits pace() reads, both command shapes, both wall paths, and the milk label.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { BRAINS, pickBrain, AGY_RANK, topModel, poolOf, brainLimits, brainCommand, brainWall, milkLabel } from "./constance-brain.mjs";
+
+// brainCommand's agy branch reads live-models.json under the state dir; point HOME and
+// XDG_STATE_HOME at a scratch dir so the real home's cache is never touched (no file ->
+// --model passes through unchecked).
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "constance-brain-"));
+process.env.XDG_STATE_HOME = scratch;
+process.env.HOME = scratch;
+process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
 
 // BRAINS
 assert.deepEqual(BRAINS.claude, { id: "claude", name: "Claude Code", cli: "claude" });
@@ -34,17 +45,17 @@ const agent = {
     { name: "Orchestrator Carbon", id: "orchestrator-carbon", state: "zero" },
   ],
 };
-assert.deepEqual(topModel(agent), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
-  "rank skips the unavailable Opus 5.5 and lands on Gemini 4 Carbon");
+assert.deepEqual(topModel(agent), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+  "catalog rank skips the unavailable Opus 5.5; the hard-tier Sonnet 5.5 beats the routine Carbons for the lead");
 const noCarbon = { models: agent.models.filter((m) => !/carbon/i.test(m.name)) };
 assert.deepEqual(topModel(noCarbon), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
   "with both Carbons gone the next ranked usable model wins");
-assert.equal(AGY_RANK[0], "Claude Opus 5.5");
+assert.equal(AGY_RANK[0], "Claude Opus 5.5 (thinking)", "AGY_RANK comes from the catalog preference lists");
 assert.deepEqual(topModel(agent, { constanceBrainModel: "claude-sonnet-5-5" }), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }, "override by id");
 assert.deepEqual(topModel(agent, { constanceBrainModel: "gemini 4 carbon" }), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" }, "override by name, case-insensitive");
-assert.deepEqual(topModel(agent, { constanceBrainModel: "Claude Opus 5.5" }), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+assert.deepEqual(topModel(agent, { constanceBrainModel: "Claude Opus 5.5" }), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
   "override naming an unavailable model is ignored, rank decides");
-assert.deepEqual(topModel(agent, { constanceBrainModel: "no-such-model" }), { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+assert.deepEqual(topModel(agent, { constanceBrainModel: "no-such-model" }), { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
   "unknown override falls through to rank");
 const unranked = { models: [{ name: "Mystery 9", id: "mystery-9", state: "zero" }, { name: "Gone", id: "gone", state: "unavailable" }] };
 assert.deepEqual(topModel(unranked), { id: "mystery-9", name: "Mystery 9" }, "fallback: first usable when nothing ranks");
@@ -117,10 +128,10 @@ assert.deepEqual(ccResume.args.slice(-3), ["--resume", "s9", "P"]);
 const agy = brainCommand({ brain: "antigravity", model: "claude-sonnet-5-5", role: "ROLE", prompt: "do it", session: "ignored", resume: true });
 assert.deepEqual(agy, {
   cmd: "agy",
-  args: ["--dangerously-skip-permissions", "--output-format", "text", "--model", "claude-sonnet-5-5", "-p", "ROLE\n\ndo it"],
+  args: ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--effort", "high", "--model", "claude-sonnet-5-5", "-p", "ROLE\n\ndo it"],
 });
 const agyNoModel = brainCommand({ brain: BRAINS.antigravity, role: "R", prompt: "P" });
-assert.deepEqual(agyNoModel.args, ["--dangerously-skip-permissions", "--output-format", "text", "-p", "R\n\nP"]);
+assert.deepEqual(agyNoModel.args, ["--dangerously-skip-permissions", "--output-format", "json", "--print-timeout", "1800s", "--effort", "high", "-p", "R\n\nP"]);
 
 // brainWall claude: delegates to limitWall.
 const now = Date.parse("2030-06-01T12:00:00Z");
@@ -268,10 +279,10 @@ assert.deepEqual(cxResume.args, ["exec", "resume", "s2", "R\n\nP"]);
 const cp = brainCommand({ brain: "copilot", model: "gpt-5", role: "ROLE", prompt: "do it", session: "s3", resume: true });
 assert.deepEqual(cp, {
   cmd: "copilot",
-  args: ["--allow-all", "--no-ask-user", "-s", "--model", "gpt-5", "-r", "s3", "-p", "ROLE\n\ndo it"],
+  args: ["--allow-tool=shell(node:*)", "--allow-tool=shell(git:*)", "--allow-tool=write", "--deny-tool=shell(git push)", "--deny-tool=shell(rm:*)", "--no-ask-user", "-s", "--model", "gpt-5", "-r", "s3", "-p", "ROLE\n\ndo it"],
 });
 const cpFresh = brainCommand({ brain: BRAINS.copilot, role: "R", prompt: "P" });
-assert.deepEqual(cpFresh.args, ["--allow-all", "--no-ask-user", "-s", "-p", "R\n\nP"]);
+assert.deepEqual(cpFresh.args, ["--allow-tool=shell(node:*)", "--allow-tool=shell(git:*)", "--allow-tool=write", "--deny-tool=shell(git push)", "--deny-tool=shell(rm:*)", "--no-ask-user", "-s", "-p", "R\n\nP"]);
 
 // brainWall for the new brains: copilot's own limit lines, and a generic
 // limit/quota line for grok and codex — same hot-reset wait logic as agy.

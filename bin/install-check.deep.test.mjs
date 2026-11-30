@@ -248,14 +248,11 @@ try {
     assert.match(r.out, /info.*pw-play \/ paplay \/ ffplay/, "missing sound is one info line");
   }
   {
-    // Claude Squad trio: partial presence lists what was found.
+    // Claude Squad was removed (1.59.0): no python3/tmux/cs lines, present or not.
     const dir = path.join(tmp, "bin-squad");
-    stub(dir, ["git", "omarchy", "python3", "tmux"]);
-    let r = run({ PATH: dir });
-    assert.match(r.out, /info.*found: python3, tmux/, "partial squad trio listed");
-    stub(dir, ["cs"]);
-    r = run({ PATH: dir });
-    assert.match(r.out, /\[ ok \] python3 \+ tmux \+ cs — Claude Squad/, "full trio ok");
+    stub(dir, ["git", "omarchy", "python3", "tmux", "cs"]);
+    const r = run({ PATH: dir });
+    assert.doesNotMatch(r.out, /Claude Squad|python3|tmux|\bcs\b/, "no squad checks left");
   }
   // bwrap and xdg-dbus-proxy are sandbox dependencies and must be reported
   // like every other optional tool, present or not.

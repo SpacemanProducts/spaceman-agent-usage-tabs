@@ -38,13 +38,13 @@ export function sessionSpent(samples) {
 // The meter itself. perPct is null while too little of her session is spent
 // to measure (or when worker tokens aren't known); perSession extrapolates
 // perPct to a whole window and vsTarget is perPct / TARGET_PER_PCT.
-export function leverage({ tokens, spentPct, name = "Opus" } = {}) {
+export function leverage({ tokens, spentPct, name = "Lead Chef" } = {}) {
   const pct = Number.isFinite(spentPct) ? spentPct : 0;
   const perPct = pct >= MIN_SPENT_PCT && Number.isFinite(tokens) ? tokens / pct : null;
   const perSession = perPct === null ? null : perPct * 100;
   const vsTarget = perPct === null ? null : perPct / TARGET_PER_PCT;
   const label = perPct === null
-    ? (pct < MIN_SPENT_PCT ? `not enough ${name} spent to measure yet` : "no worker tokens to measure yet")
+    ? (pct < MIN_SPENT_PCT ? `not enough ${name} usage to measure yet` : "no worker tokens to measure yet")
     : `${fmtTokens(perPct)} per 1% (target ${fmtTokens(TARGET_PER_PCT)})`;
   return { tokens, spentPct: pct, perPct, perSession, vsTarget, label };
 }
