@@ -54,18 +54,28 @@ try {
   assert.match(unknown.reason, /unknown keyring-login agent/);
 
   // ---------- deliver:null returns a clear reason, never a fake ----------
-  const noDeliver = prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp, deps: { run: fakeRun() } });
-  assert.equal(noDeliver.ok, false);
-  assert.match(noDeliver.reason, /cannot take a antigravity login this way/);
-  assert.ok(!noDeliver.env || Object.keys(noDeliver.env).length === 0, "no fake env for a null-delivery agent");
-  assert.equal(noDeliver.files.length, 0, "no fake file for a null-delivery agent");
+  // No current agent has deliver:null; simulate one by overriding the table
+  // entry for the duration of the check, then restore it.
+  {
+    const saved = AGENTS.antigravity.deliver;
+    AGENTS.antigravity.deliver = null;
+    try {
+      const noDeliver = prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp, deps: { run: fakeRun() } });
+      assert.equal(noDeliver.ok, false);
+      assert.match(noDeliver.reason, /cannot take a antigravity login this way/);
+      assert.ok(!noDeliver.env || Object.keys(noDeliver.env).length === 0, "no fake env for a null-delivery agent");
+      assert.equal(noDeliver.files.length, 0, "no fake file for a null-delivery agent");
+    } finally {
+      AGENTS.antigravity.deliver = saved;
+    }
+  }
 
   // ---------- env delivery ----------
   {
     const run = fakeRun();
     const r = prepareLogin({ agent: "copilot", settings: on("copilot"), jobTmp, deps: { run } });
     assert.equal(r.ok, true);
-    assert.equal(r.env.COPILOT_KEYRING_LOGIN, secret);
+    assert.equal(r.env.COPILOT_GITHUB_TOKEN, secret);
     assert.equal(r.files.length, 0);
     assert.equal(typeof r.cleanup, "function");
     r.cleanup(); r.cleanup(); // safe twice
@@ -73,13 +83,24 @@ try {
     assert.deepEqual(run.lastAttrs, AGENTS.copilot.lookup.flatMap(([k, v]) => [k, v]));
   }
 
-  // ---------- file delivery ----------
+  // ---------- env delivery (cursor) ----------
   {
-    const r = prepareLogin({ agent: "cursor", settings: on("cursor"), jobTmp, deps: { run: fakeRun() } });
+    const run = fakeRun();
+    const r = prepareLogin({ agent: "cursor", settings: on("cursor"), jobTmp, deps: { run } });
+    assert.equal(r.ok, true);
+    assert.equal(r.env.CURSOR_AUTH_TOKEN, secret);
+    assert.equal(r.files.length, 0);
+    assert.deepEqual(run.lastAttrs, AGENTS.cursor.lookup.flatMap(([k, v]) => [k, v]));
+  }
+
+  // ---------- file delivery (antigravity) ----------
+  {
+    const r = prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp, deps: { run: fakeRun() } });
     assert.equal(r.ok, true);
     assert.equal(r.files.length, 1);
     const p = r.files[0];
     assert.equal(path.dirname(p), jobTmp);
+    assert.equal(path.basename(p), AGENTS.antigravity.fileName);
     assert.equal(fs.readFileSync(p, "utf8"), secret, "file holds the secret");
     assert.equal(fs.statSync(p).mode & 0o777, 0o600, "file is 0600");
     r.cleanup();
@@ -89,9 +110,9 @@ try {
 
   // ---------- 'wx' refuses an existing file ----------
   {
-    const existing = path.join(jobTmp, AGENTS.cursor.fileName);
+    const existing = path.join(jobTmp, AGENTS.antigravity.fileName);
     fs.writeFileSync(existing, "old");
-    const r = prepareLogin({ agent: "cursor", settings: on("cursor"), jobTmp, deps: { run: fakeRun() } });
+    const r = prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp, deps: { run: fakeRun() } });
     assert.equal(r.ok, false, "refuses to clobber an existing login file");
     assert.equal(fs.readFileSync(existing, "utf8"), "old", "existing file untouched");
     fs.unlinkSync(existing);
@@ -100,10 +121,10 @@ try {
   // ---------- bad jobTmp for file delivery ----------
   {
     const missing = path.join(root, "nope");
-    assert.equal(prepareLogin({ agent: "cursor", settings: on("cursor"), jobTmp: missing, deps: { run: fakeRun() } }).ok, false);
+    assert.equal(prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp: missing, deps: { run: fakeRun() } }).ok, false);
     const file = path.join(root, "afile");
     fs.writeFileSync(file, "x");
-    const r = prepareLogin({ agent: "cursor", settings: on("cursor"), jobTmp: file, deps: { run: fakeRun() } });
+    const r = prepareLogin({ agent: "antigravity", settings: on("antigravity"), jobTmp: file, deps: { run: fakeRun() } });
     assert.equal(r.ok, false, "jobTmp that is not a directory is refused");
     assert.match(r.reason, /not a directory/);
   }
