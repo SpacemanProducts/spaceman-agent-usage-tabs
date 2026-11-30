@@ -553,6 +553,15 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   paths. Host (opt-in) drops the sandbox for one agent in one folder for at most 24
   hours, never for copies, and shows a red banner on the job card. Anything malformed
   or expired falls back to Strict.
+- Every worker launches its CLI with its permission-bypass flag
+  (`--dangerously-skip-permissions`, `bypassPermissions`,
+  `--dangerously-bypass-approvals-and-sandbox`, `--allow-all`): the sandbox, not the
+  flag, is the barrier.
+- The environment inside the sandbox is an allowlist. Secret-looking names
+  (`TOKEN`, `SECRET`, `PASSW`, `API_KEY`, `CREDENTIAL`, `COOKIE`, `PRIVATE`) and the
+  bus, ssh-agent, Wayland and display variables never cross in.
+- **Claude as a worker** is off by default: it needs Settings `constanceClaudeWorker`,
+  and then runs sandboxed like the rest, its own `~/.claude` login folder writable.
 - **Keyring and login-file agents:**
 
   | Agent | Where its login lives | What a sandboxed worker gets | Short-lived login file? |
@@ -564,18 +573,24 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   | Antigravity | keyring (service gemini) | needs `constanceKeyringAgents`; a file fallback exists under `~/.gemini/antigravity-cli` but the keyring login has no file or env handoff, so not built | no |
 
   The keyring opt-in stays the only way for Copilot, Cursor and Antigravity, and it is off
-  by default.
+  by default. No per-agent short-lived login file is built.
 - **The lead** (her brain) runs on the host, not sandboxed, because it writes her state
-  and launches the workers' sandboxes. How each lead runs:
+  and launches the workers' sandboxes. A non-Claude lead needs your opt-ins first —
+  `constanceBrainUnsandboxed` for grok, codex and copilot, `constanceKeyringAgents`
+  for antigravity and copilot (copilot needs both). Without them the lead stays
+  Claude Code. How each lead runs:
 
   | Lead | How it runs |
   | --- | --- |
   | Claude | Claude Code with permission prompts off (her own CLI) |
-  | Copilot | narrow allow rules (node, git, file writes; git push and rm denied) |
-  | Codex | approvals and sandbox bypassed (`codex exec` has no allow rules, and its OS sandbox would be inherited by the workers she launches) |
+  | Copilot | narrow `--allow-tool`/`--deny-tool` rules for the lead only (node, git, file writes; git push and rm denied); as a worker Copilot runs `--allow-all --no-ask-user` inside the sandbox |
+  | Codex | fresh runs use `--dangerously-bypass-approvals-and-sandbox`; resume runs (`codex exec resume`) carry no bypass flag |
   | Grok | `bypassPermissions` (its `--allow`, `--deny`, `--permission-mode` and `--sandbox` flags are documented in `grok --help`, but the lead still runs on the host with permissions bypassed) |
   | Antigravity | `--dangerously-skip-permissions` |
 
+- A **Host** run is logged (kind `host`), and the no-push / no-spend / no-home-writes
+  promises can no longer be enforced: the agent has your full session. Its done file
+  goes in the job's temp folder on the real `/tmp`, never in the project.
 - **Done files** are written in the job's own sandbox `/tmp`, never inside the project.
 
 ## Report a problem
