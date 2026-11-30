@@ -15,6 +15,10 @@ const base = (() => {
   catch { return os.tmpdir(); }
 })();
 const root = fs.mkdtempSync(path.join(base, "constance-git-"));
+const home = path.join(root, "home");
+const xdgConfig = path.join(home, "xdg-config");
+fs.mkdirSync(xdgConfig, { recursive: true });
+Object.assign(process.env, { HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: xdgConfig });
 const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" });
 const mark = (n) => path.join(root, n);
 const noMarker = (n) => assert.equal(fs.existsSync(mark(n)), false, `${n} was created — repo config ran a command`);
@@ -75,7 +79,7 @@ function makeRepo(name) {
 // Env hardening: hostile GIT_* vars are stripped, GIT_DIR/GIT_WORK_TREE pinned.
 {
   const repo = makeRepo("env");
-  const env = { ...process.env, GIT_DIR: "/nonexistent", GIT_WORK_TREE: "/nonexistent", GIT_INDEX_FILE: "/nonexistent", GIT_COMMON_DIR: "/nonexistent", GIT_OBJECT_DIRECTORY: "/nonexistent", GIT_SSH_COMMAND: "false", GIT_EXTERNAL_DIFF: "false", GIT_EXEC_PATH: "/nonexistent", GIT_CEILING_DIRECTORIES: "/", GIT_ALTERNATE_OBJECT_DIRECTORIES: "/nonexistent" };
+  const env = { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", XDG_CONFIG_HOME: xdgConfig, GIT_DIR: "/nonexistent", GIT_WORK_TREE: "/nonexistent", GIT_INDEX_FILE: "/nonexistent", GIT_COMMON_DIR: "/nonexistent", GIT_OBJECT_DIRECTORY: "/nonexistent", GIT_SSH_COMMAND: "false", GIT_EXTERNAL_DIFF: "false", GIT_EXEC_PATH: "/nonexistent", GIT_CEILING_DIRECTORIES: "/", GIT_ALTERNATE_OBJECT_DIRECTORIES: "/nonexistent" };
   const e = safeEnv(repo, env);
   assert.equal(e.GIT_DIR, path.join(repo, ".git"));
   assert.equal(e.GIT_WORK_TREE, repo);
