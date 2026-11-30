@@ -19,6 +19,9 @@ import { kiloArgs, costCheck } from "./kilo-free.mjs";
 import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
+import { sandboxProblem } from "./constance-sandbox.mjs";
+import { AGENTS as KEYRING_LOGINS } from "./constance-keyring-login.mjs";
+import { stateDir as constanceStateDir } from "./constance-jobs.mjs";
 
 export const RED = 0.85;                               // the panel's red line: a meter above it is near the wall
 export const FRESH_MS = 15 * 60 * 1000;
@@ -93,10 +96,29 @@ function statsOf(limits) {
   return { ls, hit, fullest, worst: pctOf(fullest) };
 }
 
+// settings.json's keyring opt-ins, read once per judgeAll (the IO boundary —
+// judge() itself stays pure and never reads a file or a secret). The file sits
+// next to the constance state dir, the same one constance-ctx.readSettings()
+// reads; unreadable or absent settings leave every opt-in off.
+function keyringSettings() {
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(path.dirname(constanceStateDir()), "settings.json"), "utf8"));
+    if (!s || typeof s !== "object" || Array.isArray(s)) return { agents: [], login: {} };
+    const login = s.constanceKeyringLogin;
+    return {
+      agents: Array.isArray(s.constanceKeyringAgents) ? s.constanceKeyringAgents.map(String) : [],
+      login: login && typeof login === "object" && !Array.isArray(login) ? login : {},
+    };
+  } catch { return { agents: [], login: {} }; }
+}
+
 // { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
 // `account`/`accountId` name the login she would use ("" / null for a
-// single-account agent, so those look exactly as before).
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false } = {}) {
+// single-account agent, so those look exactly as before). `keyringAgents` is
+// settings.json constanceKeyringAgents and `keyringLogin` its
+// constanceKeyringLogin map; judgeAll fills both from settings.json unless the
+// caller passes them.
+export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
   // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present
@@ -104,7 +126,10 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // model-catalog.json takes effect without a code change.
   const dp = a.id === "devin" && devinPick && typeof devinPick === "object" ? devinPick : null;
   if (dp && dp.on === true) { base.devinModel = dp.model ?? null; base.devinModelWhy = dp.why ?? null; }
-  const no = (reason) => ({ ...base, reason });
+  // Set when a keyring agent's per-job login (below) clears the sandbox's
+  // keyring refusal; appended to whatever reason judge() ends with.
+  let keyringNote = "";
+  const no = (reason) => ({ ...base, reason: reason + keyringNote });
   if (a.id === "claude" && claudeWorker !== true) return no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
   if (a.installed === false) return no("not installed");
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
@@ -113,7 +138,24 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // Every worker runs with its prompts off, so only inside the sandbox: one
   // that can't be sandboxed is never available (bin/constance-sandbox.mjs).
   const boxed = sandbox ? sandbox(a.id) : "";
-  if (boxed) return no(`can't run sandboxed: ${boxed}`);
+  // A keyring-login agent (copilot/cursor/antigravity) whose login is handed to
+  // each job instead — settings.json constanceKeyringLogin[agent] === true and
+  // constance-keyring-login.mjs has a real delivery for it — needs no desktop
+  // keyring inside the sandbox. Re-check with a prepared-login placeholder
+  // ({env, files}; judge never reads a secret): it counts only when the
+  // injected check reports exactly sandboxProblem's own verdict — so a missing
+  // bwrap or a foreign sandbox answer still refuses — and the placeholder
+  // clears it.
+  if (boxed && keyringLogin && keyringLogin[a.id] === true) {
+    const kr = KEYRING_LOGINS[a.id];
+    if (kr && kr.deliver != null) {
+      try {
+        if (sandboxProblem(a.id, keyringAgents) === boxed && sandboxProblem(a.id, keyringAgents, { env: {}, files: [] }) === "")
+          keyringNote = "; login handed per job, no keyring";
+      } catch {}
+    }
+  }
+  if (boxed && !keyringNote) return no(`can't run sandboxed: ${boxed}`);
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
   if (a.id === "devin") {
     if (dp) { if (dp.on !== true) return no(dp.why || "Devin is off"); }
@@ -129,7 +171,7 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // empty limits list make it a fallback, not a refusal. `worst` stays null:
   // there is no reading to rank it by, and preferOrder puts fallbacks last.
   const freeOnly = LAUNCH[a.id].freeOnly === true;
-  const fallback = () => ({ ...base, available: true, fallback: true, reason: FALLBACK_NOTE });
+  const fallback = () => ({ ...base, available: true, fallback: true, reason: FALLBACK_NOTE + keyringNote });
   // A freeOnly agent has no meters to go stale (kilo reports none at all),
   // so cantRead falls back even on an old snapshot; paid-capable agents still
   // need a fresh reading to prove they stay under their limits.
@@ -146,15 +188,23 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // The limit that blocks her (the hit one, or the fullest one) brings its reset time along, so the
   // panel can say "at 99%, resets in 3h" instead of just "at 99%".
   const blocker = (l) => ({ resetsAt: l?.resetsAt || null, blockTitle: l?.title || null });
-  if (pick.st.hit) return { ...r, ...blocker(pick.st.hit), reason: "hit its limit" };
-  if (pick.st.worst >= RED) return { ...r, ...blocker(pick.st.fullest), reason: `at ${Math.round(pick.st.worst * 100)}% of a limit` };
-  return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` };
+  if (pick.st.hit) return { ...r, ...blocker(pick.st.hit), reason: "hit its limit" + keyringNote };
+  if (pick.st.worst >= RED) return { ...r, ...blocker(pick.st.fullest), reason: `at ${Math.round(pick.st.worst * 100)}% of a limit` + keyringNote };
+  return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` + keyringNote };
 }
 
-export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false } = {}) {
+export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false, keyringAgents, keyringLogin } = {}) {
   const generatedAt = Number(data?.generatedAt) || 0;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
-  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker }));
+  // The keyring opt-ins live in settings.json; read them once here so judge()
+  // stays pure. A caller may pass either option explicitly; absent settings
+  // leave every opt-in off and nothing changes.
+  if (keyringAgents === undefined || keyringLogin === undefined) {
+    const s = keyringSettings();
+    if (keyringAgents === undefined) keyringAgents = s.agents;
+    if (keyringLogin === undefined) keyringLogin = s.login;
+  }
+  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker, keyringAgents, keyringLogin }));
 }
 
 // The env that pins a CLI to a registered account's home, or {} when the job
