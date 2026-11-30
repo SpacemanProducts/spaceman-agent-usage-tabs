@@ -553,9 +553,18 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   paths. Host (opt-in) drops the sandbox for one agent in one folder for at most 24
   hours, never for copies, and shows a red banner on the job card. Anything malformed
   or expired falls back to Strict.
-- **Keyring logins** (Copilot, Cursor, Antigravity) need `constanceKeyringAgents`; the
-  bus proxy then exposes the whole keyring, because the Linux keyring has no per-app
-  rules. A per-agent short-lived login file is not built yet.
+- **Keyring and login-file agents:**
+
+  | Agent | Where its login lives | What a sandboxed worker gets | Short-lived login file? |
+  | --- | --- | --- | --- |
+  | Codex | `~/.codex` (`auth.json`) | only its own folder is bound; `config.toml` read-only | no keyring |
+  | Grok | `~/.grok` | only its own folder is bound | no keyring |
+  | Copilot | desktop keyring | needs `constanceKeyringAgents` (the bus proxy exposes the whole keyring); its CLI accepts `COPILOT_GITHUB_TOKEN`/`GH_TOKEN` env, but the only host-readable token is either gh's (broad repo scope, can push) or a direct keyring read, so a per-agent handoff is not built | no |
+  | Cursor | keyring + `~/.cursor` | needs `constanceKeyringAgents`; its only non-keyring route is `CURSOR_API_KEY`, a separate API key rather than the login, so not used | no |
+  | Antigravity | keyring (service gemini) | needs `constanceKeyringAgents`; a file fallback exists under `~/.gemini/antigravity-cli` but the keyring login has no file or env handoff, so not built | no |
+
+  The keyring opt-in stays the only way for Copilot, Cursor and Antigravity, and it is off
+  by default.
 - **The lead** (her brain) runs on the host, not sandboxed, because it writes her state
   and launches the workers' sandboxes. How each lead runs:
 
