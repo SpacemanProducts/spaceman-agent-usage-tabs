@@ -6,12 +6,19 @@ import { jobTokens, fmtTokens } from "./constance-tokens.mjs";
 import { stageProgress, revMeter } from "./constance-meters.mjs";
 import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
 import { freeWarnings } from "./constance-freewarn.mjs";
+import { pauseLine } from "./constance-pauses.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
 
 // The owner's words for a job's state.
 export function jobStatus(j) {
   if (isPractice(j)) return "practice";
+  // A refused job (the agent hit a wall, bin/constance-refusal.mjs) says why on
+  // its label; with no recorded reason it is just "refused".
+  if (j.status === "refused") {
+    const why = j.refusal && typeof j.refusal === "object" ? String(j.refusal.reason || "").trim() : "";
+    return why ? `refused: ${clip(why, 80)}` : "refused";
+  }
   return ({ waiting: "queued", held: "held", running: "running", finished: "in review", accepted: "merged",
     "sent back": "sent back", conflict: "conflict", stopped: "stopped" })[j.status] || String(j.status || "queued");
 }
@@ -97,6 +104,13 @@ export function freeWarnNote(catalog, { now = Date.now(), preferOrder = ["devin"
   try {
     return freeWarnings(catalog, now, preferOrder).map((w) => w.text).join(" ");
   } catch { return ""; }
+}
+
+// The Now line's agent-pause sentence (bin/constance-pauses.mjs pauseLine), or
+// "" when nothing is paused — and "" on any failure too: a missing state dir or
+// a broken pauses file is silence, never an error.
+export function pauseNote(dir, now = Date.now()) {
+  try { return pauseLine(dir, now) || ""; } catch { return ""; }
 }
 
 // "Devin 2 is fixing the guard; 2 jobs waiting for review."
