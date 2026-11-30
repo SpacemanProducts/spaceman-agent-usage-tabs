@@ -56,12 +56,17 @@ export const HOME_RO = [".local/bin", ".local/share/mise", ".config/mise", ".con
 const profile = (agent) => (Object.hasOwn(PROFILES, agent) ? PROFILES[agent] : undefined);
 
 // Why an agent can't be sandboxed, or "" when it can. `keyringAgents` is the
-// owner's list of agents allowed keyring access (settings.json).
-export function sandboxProblem(agent, keyringAgents = []) {
+// owner's list of agents allowed keyring access (settings.json). `login` is an
+// optional prepared keyring login ({ env, files } — constance-keyring-login.mjs
+// prepareLogin's result): with one, the keyring opt-in and the D-Bus proxy
+// don't apply, because the secret arrives as env vars and read-only files and
+// no bus is opened at all.
+export function sandboxProblem(agent, keyringAgents = [], login = null) {
   const p = profile(agent);
   if (!p) return "no sandbox profile";
-  if (p.keyring && !keyringAgents.includes(agent)) return "its login is in the desktop keyring, which the sandbox keeps closed (allow it in settings: constanceKeyringAgents)";
-  if (p.keyring && !hasProxy()) return "xdg-dbus-proxy is missing, so its keyring login can't be reached sandboxed";
+  const keyring = p.keyring && !login;
+  if (keyring && !keyringAgents.includes(agent)) return "its login is in the desktop keyring, which the sandbox keeps closed (allow it in settings: constanceKeyringAgents)";
+  if (keyring && !hasProxy()) return "xdg-dbus-proxy is missing, so its keyring login can't be reached sandboxed";
   return "";
 }
 
@@ -172,16 +177,49 @@ export function protectedBinds(proj, exists = (p) => fs.existsSync(p)) {
   return a;
 }
 
+// The optional per-job keyring login (constance-keyring-login.mjs
+// prepareLogin's { env, files }): env names must be plain variable names —
+// they are interpolated into the launch wrapper's script — and files must be
+// absolute paths inside the job tmp (checked in sandboxArgs). Values are never
+// written into argv, logs or errors: only names. Returns { env, files, names }.
+function loginParts(login) {
+  const out = { env: {}, files: [], names: [] };
+  if (login == null) return out;
+  if (typeof login !== "object" || Array.isArray(login)) throw new Error("login must be { env: {...}, files: [...] }");
+  const le = login.env ?? {};
+  if (typeof le !== "object" || le === null || Array.isArray(le)) throw new Error("login.env must be an object of NAME -> value");
+  for (const [k, v] of Object.entries(le)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new Error(`login env name ${JSON.stringify(k)} is not a valid variable name`);
+    if (typeof v !== "string") throw new Error(`login env ${k} is not a string`);
+    out.env[k] = v;
+    out.names.push(k);
+  }
+  const lf = login.files ?? [];
+  if (!Array.isArray(lf)) throw new Error("login.files must be an array of absolute paths");
+  for (const f of lf) {
+    if (typeof f !== "string" || f === "" || !path.isAbsolute(f)) throw new Error(`login file ${JSON.stringify(f)} is not an absolute path`);
+    out.files.push(f);
+  }
+  return out;
+}
+
 // The bwrap argv (without the command) for one job. `extraRw` takes absolute
 // folders that also belong to the agent (a non-seated account's login home);
 // `extraRead` takes absolute paths bound read-only on top of the home binds —
 // after the empty-home tmpfs and the toolchain binds, before the project and
 // its protected read-only binds, so it can never shadow them.
+// `login` ({ env, files }) is a prepared keyring login: it replaces the bus
+// proxy entirely (never pass busSock with it), each file must be a plain file
+// inside the job tmp and is bound read-only at the path the tmp already gives
+// it inside (/tmp/…), and env vars are set by sandboxLaunch's wrapper with
+// --setenv — never as literal argv here, so values stay out of any log.
 // Order matters: bwrap applies mounts in order, so the empty home comes first
 // and every bind on top of it after.
-export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], extraRead = [], keyringAgents = [], busSock = "", readOnly = [] }) {
-  const problem = sandboxProblem(agent, keyringAgents);
+export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], extraRead = [], keyringAgents = [], busSock = "", readOnly = [], login = null }) {
+  const lg = loginParts(login);
+  const problem = sandboxProblem(agent, keyringAgents, login);
   if (problem) throw new Error(`${agent} can't run sandboxed: ${problem}`);
+  if (login && busSock) throw new Error("a prepared keyring login replaces the bus proxy: pass login or busSock, not both");
   assertProjectDir(dir, env);
   const home = path.resolve(env.HOME || os.homedir());
   const proj = fs.realpathSync(dir);
@@ -290,6 +328,22 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     const p = fs.realpathSync(raw);
     if (p !== proj && under(p, proj)) a.push("--ro-bind", p, p);
   }
+  // A prepared keyring login's files: each must be a plain file inside the job
+  // tmp (realpath both sides, so a symlink can't point the bind outside), and
+  // each is bound read-only at the path the tmp already gives it inside —
+  // /tmp is the job tmp, so the file sits at /tmp/<name> and the ro-bind makes
+  // just that file unwritable without moving it.
+  if (lg.files.length) {
+    let tmpReal;
+    try { tmpReal = fs.realpathSync(tmp); } catch { throw new Error(`login files need the job tmp to exist: ${tmp}`); }
+    for (const f of lg.files) {
+      let real;
+      try { real = fs.realpathSync(f); } catch { throw new Error(`login file ${f} does not exist`); }
+      if (!fs.statSync(real).isFile()) throw new Error(`login file ${f} is not a plain file`);
+      if (!under(real, tmpReal)) throw new Error(`login file ${f} is outside the job tmp`);
+      a.push("--ro-bind", real, path.join("/tmp", path.relative(tmpReal, real)));
+    }
+  }
   // Keyring agents get the filtered proxy's socket as their only bus.
   if (busSock) a.push("--bind", busSock, `/run/user/${uid}/bus`);
   a.push("--chdir", proj);
@@ -342,14 +396,23 @@ const PROXY_SH = 'sock="$1"; bus="$2"; shift 2; xdg-dbus-proxy "$bus" "$sock" --
 // the short-lived `delegate` call and --die-with-parent ties the sandbox to the job.
 const PLAIN_SH = '"$@"; exit $?';
 
+// The wrapper for a launch carrying login env vars: bwrap is invoked with
+// --setenv NAME "$NAME" for each, so the values come from this shell's
+// environment (the spawn env sandboxLaunch returns) and never appear in the
+// argv, the job log or any error — only the names do.
+const loginSh = (names) => `b="$1"; shift; exec "$b" ${names.map((n) => `--setenv ${n} "$${n}"`).join(" ")} "$@"`;
+
 // { cmd: [cmd, ...args], env } for one sandboxed job, or a thrown reason when
 // it can't be sandboxed (then nothing is launched with prompts off).
 export function sandboxLaunch(argv, opts, bin = "bwrap") {
   if (!bwrapWorks(bin)) throw new Error("bubblewrap (bwrap) is missing or can't run here, so no agent is launched with its prompts off");
   const env = opts.env || process.env;
-  const problem = sandboxProblem(opts.agent, opts.keyringAgents || []);
+  const lg = loginParts(opts.login);
+  const problem = sandboxProblem(opts.agent, opts.keyringAgents || [], opts.login);
   if (problem) throw new Error(`${opts.agent} can't run sandboxed: ${problem}`);
-  const keyring = !!profile(opts.agent)?.keyring;
+  // A prepared keyring login replaces the bus proxy: no xdg-dbus-proxy, no
+  // --talk=org.freedesktop.secrets, no DBUS_SESSION_BUS_ADDRESS inside.
+  const keyring = !!profile(opts.agent)?.keyring && !opts.login;
   // The proxy (started first by PROXY_SH) creates this socket before bwrap
   // runs, so bwrap binds the socket itself as the agent's only bus.
   // It lives in a private folder in the runtime dir: socket paths are capped at
@@ -361,8 +424,14 @@ export function sandboxLaunch(argv, opts, bin = "bwrap") {
     busSock = path.join(fs.mkdtempSync(path.join(run, "constance-bus-")), "bus");
   }
   const box = [bin, ...sandboxArgs({ ...opts, busSock }), "--", ...argv];
-  const cmd = keyring ? ["sh", "-c", PROXY_SH, "sh", busSock, env.DBUS_SESSION_BUS_ADDRESS, ...box] : ["sh", "-c", PLAIN_SH, "sh", ...box];
-  return { cmd, env: sandboxEnv(env, opts.agent, keyring, opts.keepEnv) };
+  const cmd = keyring
+    ? ["sh", "-c", PROXY_SH, "sh", busSock, env.DBUS_SESSION_BUS_ADDRESS, ...box]
+    : lg.names.length
+      ? ["sh", "-c", loginSh(lg.names), "sh", ...box]
+      : ["sh", "-c", PLAIN_SH, "sh", ...box];
+  // The login env vars ride the spawn env (never argv): the wrapper expands
+  // them into bwrap's --setenv, and they pass through to the agent inside.
+  return { cmd, env: { ...sandboxEnv(env, opts.agent, keyring, opts.keepEnv), ...lg.env } };
 }
 
 // ---------------------------------------------------------------- the self-merge suite
