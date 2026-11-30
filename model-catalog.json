@@ -452,11 +452,6 @@
           "model": "SWE-2 Flash",
           "until": "2026-12-04T18:00:00Z",
           "note": "Free until this time per docs.devin.ai."
-        },
-        {
-          "model": "SWE-2.1",
-          "until": "2026-12-08T23:59:59-08:00",
-          "note": "Free through 2026-12-08 Pacific per docs.devin.ai."
         }
       ]
     }
