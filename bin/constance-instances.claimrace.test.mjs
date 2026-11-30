@@ -13,7 +13,26 @@ import { createHash } from "node:crypto";
 import { repoKey, claimRepo, releaseRepo } from "./constance-instances.mjs";
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "constance-claimrace-"));
-const GIT_ENV = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+
+// A scratch "home" for every git this test can spawn — its own `git` calls and
+// the module's safeGit calls inside claimRepo/repoKey (they default to
+// process.env) — so nothing reads the real home folder's git config.
+const ENV_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "constance-claimrace-env-"));
+process.on("exit", () => fs.rmSync(ENV_DIR, { recursive: true, force: true }));
+process.env.HOME = path.join(ENV_DIR, "home");
+process.env.XDG_CONFIG_HOME = path.join(ENV_DIR, "xdg-config");
+process.env.GIT_CONFIG_NOSYSTEM = "1";
+fs.mkdirSync(process.env.HOME, { recursive: true });
+fs.mkdirSync(process.env.XDG_CONFIG_HOME, { recursive: true });
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "test",
+  GIT_AUTHOR_EMAIL: "test@example.invalid",
+  GIT_COMMITTER_NAME: "test",
+  GIT_COMMITTER_EMAIL: "test@example.invalid",
+};
 
 function gitRepo() {
   const dir = tmp();
