@@ -28,35 +28,54 @@ const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 const HERE = new URL(".", import.meta.url).pathname;
 
 // ---- scratch world (same shape as constance.test.mjs) ---------------------
-// Every scratch folder lives under one fs.mkdtempSync dir named
-// constance-panel-e2e-* in os.tmpdir(), never in the project root: parallel
-// runs and killed runs must not leave untracked folders in the checkout.
+// Every scratch folder lives under one fs.mkdtempSync dir, never in the
+// project root unless it is the last resort below: parallel runs and killed
+// runs must not leave untracked folders in the checkout.
 // The scratch root must stay visible inside the workers' sandboxes: each
 // worker gets a fresh /tmp, so anything under /tmp (incl. the fake HOME the
 // self-merge suite box provides) is hidden from it — the fake agents on PATH
 // and the go/reads-ok gate files would never be seen and the REAL CLIs would
 // run instead. When the platform tmpdir IS /tmp, point TMPDIR at the first
 // writable sandbox-visible base first (/var/tmp, then the caches), so
-// os.tmpdir() itself resolves somewhere the workers can see. The project
-// folder is never a scratch base.
+// os.tmpdir() itself resolves somewhere the workers can see.
+// Inside Constance's own sandboxes /var/tmp is read-only, and ~/.cache only
+// helps in a worker sandbox — the self-merge suite box fakes HOME under /tmp,
+// so the cache base lands under /tmp and is hidden from the nested sandboxes
+// anyway (any candidate under /tmp is skipped). The last resort is therefore
+// an ignored .cthome.* folder in the project checkout: the one writable place
+// every sandbox layer binds, and .gitignore's `.cthome.*/` keeps even a killed
+// run's leftover out of git status.
 const tmpIsTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
 const cacheBase = path.join(os.homedir(), ".cache");
+const checkout = path.dirname(HERE);
 const bases = tmpIsTmp(os.tmpdir())
   ? ["/var/tmp", cacheBase, os.tmpdir()]
   : [os.tmpdir(), "/var/tmp", cacheBase];
+bases.push({ dir: checkout, prefix: ".cthome.panel-e2e-" });
 let root = "";
-for (const base of bases) {
+for (const b of bases) {
+  const base = typeof b === "string" ? b : b.dir;
   if (!path.isAbsolute(base)) continue;
   try { fs.mkdirSync(base, { recursive: true }); } catch { continue; }
   process.env.TMPDIR = base;   // os.tmpdir() re-reads TMPDIR on every call
-  try { root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-panel-e2e-")); break; } catch {}
+  const prefix = typeof b === "string" ? "constance-panel-e2e-" : b.prefix;
+  try {
+    const cand = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+    if (tmpIsTmp(cand)) { fs.rmSync(cand, { recursive: true, force: true }); continue; }
+    root = cand; break;
+  } catch {}
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-panel-e2e-"));
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
+// Job tmp dirs (constance-job-*) and anything else the children mkdtemp then
+// land inside the scratch root too, so cleanupScratch removes the whole world
+// — and in the project-checkout case it all stays under the ignored .cthome.*
+// name instead of scattering constance-job-* folders in the checkout root.
+process.env.TMPDIR = root;
 // The scratch root is removed on every exit path — pass or fail, finished or
 // killed mid-run — but only ever the mkdtemp dir this test created.
 const cleanupScratch = () => {
-  if (root && path.basename(root).startsWith("constance-panel-e2e-")) {
+  if (root && path.basename(root).includes("panel-e2e-")) {
     try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
   }
 };
@@ -64,10 +83,10 @@ process.on("exit", cleanupScratch);
 // Fail fast when the scratch world or the checkout sits under /tmp: every
 // worker gets a fresh /tmp from bubblewrap, so the fake bin dir on PATH, the
 // fake HOME and the go/reads-ok gates would be hidden and the REAL agent CLIs
-// would run instead (the job-489 failure). /var/tmp is the one scratch base
-// that survives the sandbox, so it is tried first above.
+// would run instead (the job-489 failure). /var/tmp is tried first above; the
+// project checkout is the fallback that survives Constance's own sandboxes.
 const underTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
-for (const [what, p] of [["scratch root", root], ["repo", path.join(root, "repo")], ["checkout", path.dirname(HERE)]]) {
+for (const [what, p] of [["scratch root", root], ["repo", path.join(root, "repo")], ["checkout", checkout]]) {
   assert.ok(!underTmp(p), `${what} is under /tmp (${p}): worker sandboxes hide /tmp, so this test cannot run there — use a checkout and scratch under /var/tmp`);
 }
 const state = path.join(root, "state"), bin = path.join(root, "bin"), repo = path.join(root, "repo");
