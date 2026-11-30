@@ -237,7 +237,9 @@ export function decideStep(s) {
     } catch {}
   }
   const planning = !!(g?.brainPid && alive(g.brainPid, brainCli(g.brainId)));
+  const pct = sessionPct();
   const step = nextStep({ openItems: v.openItems, inFlight: v.inFlight, reviewable: v.reviewable, practice: practiceMode(), needsOwner: !!s.goal.needsOwner,
+    pace: Number.isFinite(pct) ? { used: pct / 100 } : null,
     stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
     lastMark: last && last.endedAt && last.outcome === "ok" && last.mark !== undefined ? last.mark : null, mark: v.mark,
     lastUnclean: !!last && (!last.endedAt || last.outcome !== "ok"),
