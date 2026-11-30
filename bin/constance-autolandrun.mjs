@@ -169,7 +169,9 @@ export async function runLanding(job = {}, deps = {}) {
     };
 
     // Lock hold #1: rebase; merge in the same hold only when it did not move
-    // the branch. A moved branch retests outside the lock, then merges once.
+    // the branch. A moved branch retests outside the lock, then each later
+    // hold rebases again before merging — another landing may have landed
+    // while the tests ran, and the merge must combine only what they saw.
     const held = await deps.withMergeLock(() => {
       const rb = rebase();
       if (rb.conflict || rb.failed) return rb;
@@ -191,7 +193,32 @@ export async function runLanding(job = {}, deps = {}) {
       if (!again.land) {
         return { landed: false, status: "refused", reason: again.reason, log: again.log, retried: true };
       }
-      merge = await deps.withMergeLock(() => deps.selfMergeBranch(repo, branch));
+      // One extra round at most: a hold whose rebase moved again releases the
+      // lock so the affected tests can rerun outside it (the lock's fn must
+      // stay synchronous), then the next hold rebases once more. A branch
+      // that still moves on that last rebase fails like a red test run.
+      for (let round = 0; ; round++) {
+        const res = await deps.withMergeLock(() => {
+          const rb = rebase();
+          if (rb.conflict) return { ok: false, conflict: true, output: rb.reason };
+          if (rb.failed) return { ok: false, output: rb.reason };
+          if (rb.moved) return { moved: true };
+          return deps.selfMergeBranch(repo, branch);
+        });
+        if (res && res.moved) {
+          if (round >= 1) {
+            return { landed: false, status: "refused", reason: "branch kept moving during landing", retried: true };
+          }
+          retried = true;
+          const movedAgain = decideOn(await runAffected());
+          if (!movedAgain.land) {
+            return { landed: false, status: "refused", reason: movedAgain.reason, log: movedAgain.log, retried: true };
+          }
+          continue;
+        }
+        merge = res;
+        break;
+      }
     }
 
     const m = merge || {};
