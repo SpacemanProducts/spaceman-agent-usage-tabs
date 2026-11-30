@@ -152,8 +152,8 @@ node bin/constance-phone.mjs token
 
 It prints the token and keeps it in the state dir's `phone-token` file
 (`~/.local/state/omarchy/agent-usage-tabs/constance/phone-token` by default —
-the exact path is whatever `stateDir()` resolves to; *(unverified)* until
-`constance-phone.mjs` lands). The file is created `0600` (owner read/write
+the exact path is whatever `stateDir()` resolves to, so `$XDG_STATE_HOME`
+changes it). The file is created `0600` (owner read/write
 only). Enter the token in the phone page when it asks; it is sent as a bearer
 token on every request.
 
@@ -171,13 +171,101 @@ phone to someone.
 
 ---
 
-## 4. When the laptop is asleep
+## 4. Turn it on
 
-The server runs on the laptop, so when the laptop sleeps it is **not
-reachable**. The phone page shows that it cannot connect; nothing is queued or
-buffered on the phone, and no goal typed while it is down is lost silently —
-the page simply reports the connection failure and you retry when the laptop is
-awake.
+The server does not start with the plugin — you run it yourself. From the
+plugin folder (the repo checkout, or the installed copy under
+`~/.config/omarchy/plugins/`):
+
+**1. Enable the feature.** Set `"constancePhone": true` in the settings file
+the server actually reads —
+`~/.local/state/omarchy/agent-usage-tabs/settings.json`
+(`<XDG_STATE_HOME>/omarchy/agent-usage-tabs/settings.json` if you set
+`XDG_STATE_HOME`; `bin/constance-phone.mjs` reads
+`path.dirname(stateDir())/settings.json`, and `stateDir()` is
+`<state>/omarchy/agent-usage-tabs/constance`).
+
+**2. Start the server:**
+
+```sh
+node bin/constance-phone.mjs serve
+```
+
+It prints `phone control on 127.0.0.1:8765` and stays in the foreground —
+leave it running (a terminal tab, tmux, or the unit below). If
+`constancePhone` is not `true` it prints `phone control is off …` and exits.
+
+**3. Get the token** (any time, in another shell):
+
+```sh
+node bin/constance-phone.mjs token
+```
+
+**4. Point the phone at it** using one of the channels in §2 (Tailscale Serve
+or the SSH forward).
+
+### Optional: a systemd --user unit *(shown, not installed; unverified)*
+
+To have the server start at login and restart on crash, save this as
+`~/.config/systemd/user/constance-phone.service` — adjust `WorkingDirectory`
+if your plugin folder lives somewhere else:
+
+```ini
+[Unit]
+Description=Constance phone control (127.0.0.1:8765)
+After=default.target
+
+[Service]
+WorkingDirectory=%h/.config/omarchy/plugins/spaceman.agent-usage-tabs
+ExecStart=/usr/bin/node bin/constance-phone.mjs serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Then:
+
+```sh
+systemctl --user daemon-reload          # (unverified)
+systemctl --user enable --now constance-phone   # (unverified)
+systemctl --user status constance-phone        # (unverified)
+```
+
+---
+
+## 5. Turn it off
+
+Stop whatever is serving, then remove the switch and the channel:
+
+```sh
+# if you run it by hand: Ctrl-C the `serve` process (or kill it)
+
+# if you installed the unit:
+systemctl --user disable --now constance-phone   # (unverified)
+rm ~/.config/systemd/user/constance-phone.service
+systemctl --user daemon-reload                   # (unverified)
+
+# turn the feature off: set "constancePhone": false (or delete the key) in
+# ~/.local/state/omarchy/agent-usage-tabs/settings.json
+
+# if you used Tailscale Serve, stop publishing (leaves Tailscale itself up):
+tailscale serve --https=443 off                  # (unverified)
+```
+
+After this the server is gone, the setting is off, and nothing is published
+to the tailnet. The `phone-token` file can stay — it is inert without the
+server — or delete it to be thorough.
+
+---
+
+## 6. When the laptop is asleep
+
+The server runs on the laptop, so when the laptop sleeps the whole chain —
+the `serve` process, the Tailscale daemon and the SSH daemon — **stops
+answering**. The phone page times out; nothing is queued or buffered on the
+phone side, and no goal typed while it is down is lost silently — the page
+simply reports the connection failure and you retry when the laptop is awake.
 
 - **Goals added before sleep** stay in the goal queue on the laptop and run
   when the machine wakes and the driver resumes — they are ordinary queued
@@ -193,7 +281,7 @@ In short: sleep is a network outage, not a data loss. The queue is durable.
 
 ---
 
-## 5. What it can never do
+## 7. What it can never do
 
 The phone surface is deliberately tiny. It **cannot**:
 
@@ -206,7 +294,7 @@ The phone surface is deliberately tiny. It **cannot**:
   queued goal a keyboard goal is, and practice mode / limits / `needsOwner()`
   still apply;
 - reach anything but `127.0.0.1:8765`, and only with the bearer token;
-- work while the laptop is asleep (see §4).
+- work while the laptop is asleep (see §6).
 
 If a task ever needs more than "view status, add goal, pause, resume", it does
 not belong on the phone — do it at the keyboard.
