@@ -92,6 +92,9 @@ assert.equal(DEFAULT_ORDER.indexOf("claude"), 0); assert.ok(DEFAULT_ORDER.indexO
 console.log("settings-set: catalog ids ok");
 assert.deepEqual(applySetting({}, "angryRobot", "false"), { angryRobot: false }, "angry robot switch");
 assert.deepEqual(applySetting({}, "constancePractice", "false"), { constancePractice: false }, "Constance practice switch");
+assert.deepEqual(applySetting({}, "constancePhone", "false"), { constancePhone: false }, "constancePhone off");
+assert.deepEqual(applySetting({}, "constancePhone", "true"), { constancePhone: true }, "constancePhone on");
+assert.throws(() => applySetting({}, "constancePhone", "maybe"), /true or false/, "constancePhone rejects non-boolean");
 
 // Constance's brain backend: any brain id constance-brain.mjs knows.
 assert.deepEqual(applyBrain({}, "claude"), { constanceBrain: "claude" });
