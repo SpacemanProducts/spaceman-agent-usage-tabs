@@ -666,8 +666,8 @@ Column {
         + " · " + (r.timeMs === null || r.timeMs === undefined ? "n/a" : root.constanceTook(r.timeMs))
         + " · " + (r.tokens === null || r.tokens === undefined ? "n/a" : root.fmtTokens(r.tokens)) + " tokens"
     }
-    function rowTip(r) {
-      var notes = Array.isArray(r.notes) ? r.notes.join("; ") : ""
+    function rowTip(r, sep) {
+      var notes = Array.isArray(r.notes) ? r.notes.join(sep === undefined ? "; " : sep) : ""
       var missing = r.timeMs === null || r.timeMs === undefined || r.tokens === null || r.tokens === undefined
       return missing ? "not recorded for this job" + (notes ? ": " + notes : "") : notes
     }
@@ -733,7 +733,7 @@ Column {
     Item {
       id: sbTotals
       visible: !!scoreboardBlock.range && !!scoreboardBlock.range.totals && (scoreboardBlock.range.rows || []).length > 0
-      readonly property string tipText: scoreboardBlock.range && scoreboardBlock.range.totals ? scoreboardBlock.rowTip(scoreboardBlock.range.totals) : ""
+      readonly property string tipText: scoreboardBlock.range && scoreboardBlock.range.totals ? scoreboardBlock.rowTip(scoreboardBlock.range.totals, "\n") : ""
       width: parent.width
       height: sbTotalsText.implicitHeight
       Text {
