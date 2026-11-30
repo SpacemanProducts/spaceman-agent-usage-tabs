@@ -37,6 +37,7 @@ import { canResume, keptGoing, readKeepGoing, keepGoingFile, STOP_AT } from "./c
 import { resumePlan } from "./constance-resume.mjs";
 import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
+import { brainEnv } from "./constance-takeover.mjs";
 import { judgeResult, REVIEW_SCHEMA } from "./agy-headless.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
@@ -826,7 +827,7 @@ export async function drive() {
         input = fs.openSync(file, "r");
       } else args[long] = `Your instructions for this step are in the file ${file}. Read all of it, then follow it.`;
     }
-    const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: [input, fd, fd] });
+    const brain = spawn(cmd, args, { cwd: g.dir, env: brainEnv(cmd, ENV), detached: true, stdio: [input, fd, fd] });
     if (input !== "ignore") fs.closeSync(input);
     store.update((s) => { s.goal.started = true; s.goal.brainPid = brain.pid; s.goal.brainId = b.id; s.goal.brainModel = model; s.goal.session = session; });
     store.log({ kind: "step", step: kind, model, text: `Step ${memoryOf(store.read().goal).steps.at(-1)?.n}: ${kind === "review" ? `review of job${batch.length === 1 ? "" : "s"} ${batch.map((j) => j.id).join(", ")}` : "planning"} in a fresh session (${prompt.length} prompt chars)${resumed ? `, after ${resumed}` : ""}.` });
