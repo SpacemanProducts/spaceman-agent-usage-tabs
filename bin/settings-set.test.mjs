@@ -17,7 +17,7 @@ assert.deepEqual(applySetting({}, "resetSound", "false"), { resetSound: false })
 assert.deepEqual(applySetting({}, "autoOpenOnReset", "false"), { autoOpenOnReset: false });
 assert.deepEqual(applyVolume({}, "60"), { resetVolume: 60 }); assert.deepEqual(applyVolume({ resetSound: true }, 0), { resetSound: true, resetVolume: 0 });
 assert.deepEqual(applyVolume({}, "100"), { resetVolume: 100 });
-// Constance's copy limit: 1-10, kept beside the other settings.
+// Constance's copy limit: 1-20, kept beside the other settings.
 assert.deepEqual(applyMaxCopies({ resetSound: true }, "4"), { resetSound: true, constanceMaxCopies: 4 });
 assert.deepEqual(applyMaxCopies({}, "10"), { constanceMaxCopies: 10 });
 assert.deepEqual(applyMaxCopies({}, "20"), { constanceMaxCopies: 20 });
