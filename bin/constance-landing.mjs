@@ -207,7 +207,32 @@ async function landCopy(j, id) {
     // reach falls back to the project's own checks (testCommands on the repo,
     // as runSelfMerge uses); no checks at all still means no landing.
     runSuite: async (dir, tests) => {
-      if ((tests || []).length) return runSuite(dir, { commands: tests.map((t) => ({ kind: "test", cmd: `node ${t}` })), env: ENV });
+      const list = Array.isArray(tests) ? tests.map(String) : [];
+      if (list.length) {
+        // Each test runs as `node <path>` through sh -c in the suite box, so
+        // only a plain repo-relative .test.mjs name is safe: anything else
+        // (shell metacharacters, a leading '-', '..') is skipped and named in
+        // the returned log instead of running.
+        const safe = (t) => /^[A-Za-z0-9_./-]+\.test\.mjs$/.test(t) && !t.startsWith("-") && !t.includes("..");
+        const skipped = list.filter((t) => !safe(t));
+        const safeTests = list.filter(safe);
+        const note = skipped.length ? `skipped unsafe test path(s): ${skipped.join(", ")}\n` : "";
+        if (!safeTests.length) return { ran: 0, passed: 0, failed: [], output: note.trim() };
+        const commands = safeTests.map((t) => ({ kind: "test", cmd: `node ${t}` }));
+        const r = await runSuite(dir, { commands, env: ENV });
+        // runSuite stops at the first failing command (failed = cmd strings),
+        // so only the commands up to it ran; count over the safe list only —
+        // skipped paths never ran and are never counted as passed.
+        const failedCmds = (r.failed || []).map(String);
+        const stop = failedCmds.length ? commands.findIndex((c) => c.cmd === failedCmds[0]) : -1;
+        const ran = stop >= 0 ? stop + 1 : safeTests.length;
+        return {
+          ran,
+          passed: ran - failedCmds.length,
+          failed: failedCmds.map((c) => ({ test: c, tail: String(r.output || "").slice(-2000) })),
+          output: note + String(r.output || ""),
+        };
+      }
       const commands = testCommands(j.dir);
       if (!commands.length) return { ran: 0, passed: 0, failed: [] };
       const r = await runSuite(dir, { commands, env: ENV });
@@ -233,7 +258,8 @@ async function landCopy(j, id) {
     },
     // Same rebase selfMerge() does under the lock: onto the repo's current
     // branch, only when the worktree is clean, aborting a started rebase on
-    // conflict. runLanding retests once when the branch moved.
+    // conflict. runLanding retests after each move — at most twice — then
+    // refuses when the branch keeps moving.
     rebase: ({ worktree, repo }) => {
       const base = repoBranch(repo);
       if (!base) return { ok: true, moved: false };
