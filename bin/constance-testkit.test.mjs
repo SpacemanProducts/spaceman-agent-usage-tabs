@@ -9,14 +9,25 @@ import { makeWorld } from "./constance-testkit.mjs";
 
 const PREFIX = "constance-testkit-test-";
 const realHome = os.homedir();
+// Captured before makeWorld: it sets process.env.TMPDIR to the world root,
+// which would otherwise make os.tmpdir() report the world itself.
+const scratchBases = ["/var/tmp", "/run", path.join(realHome, ".cache"), os.tmpdir()];
+const checkout = path.resolve(new URL("..", import.meta.url).pathname);
 const isUnder = (p, base) => { const rel = path.relative(base, p); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
+const tmpIsTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
 
 const w = makeWorld(PREFIX);
 try {
   assert.ok(path.isAbsolute(w.root), "root is absolute");
-  assert.ok(path.basename(w.root).startsWith(PREFIX), `root keeps the prefix: ${w.root}`);
-  const bases = ["/var/tmp", "/run", path.join(realHome, ".cache"), os.tmpdir()];
-  assert.ok(bases.some((b) => isUnder(w.root, b)), `root sits under a scratch base: ${w.root}`);
+  // Two acceptable shapes: the classic scratch bases with the caller's
+  // prefix, or — when every base is unusable (e.g. HOME under /tmp inside a
+  // worker sandbox) — a dir directly in the project checkout whose basename
+  // carries the kit's own `.cthome.testkit-` prefix (gitignored).
+  const inOldBase = scratchBases.some((b) => isUnder(w.root, b)) && path.basename(w.root).startsWith(PREFIX);
+  const inCheckout = path.dirname(w.root) === checkout && path.basename(w.root).startsWith(".cthome.testkit-");
+  assert.ok(inOldBase || inCheckout, `root keeps a known prefix under a scratch base or the checkout: ${w.root}`);
+  assert.ok(!tmpIsTmp(w.root), `root is never under /tmp: ${w.root}`);
+  assert.equal(process.env.TMPDIR, w.root, "TMPDIR points at the world root");
 
   // Every promised dir exists, all inside root. `worktrees` is a path the kit
   // hands out (CONSTANCE_WORKTREES); constance-worktree.mjs mkdirs it lazily.
@@ -86,6 +97,7 @@ const w2 = makeWorld(PREFIX);
 try {
   assert.notEqual(w2.root, w.root, "each call makes a fresh root");
   assert.notEqual(w2.fakeHome, w.fakeHome);
+  assert.equal(process.env.TMPDIR, w2.root, "TMPDIR follows the newest world");
 } finally {
   fs.rmSync(w2.root, { recursive: true, force: true });
 }
