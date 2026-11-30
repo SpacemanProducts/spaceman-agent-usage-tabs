@@ -115,7 +115,7 @@ const checkWorld = (sessionPct, label) => {
     assert.equal(step.action, want,
       `${label}: instance ${id} should ${want} (got ${step.action}${step.why ? ` — ${step.why}` : ""})`);
     if (step.action === "wait")
-      assert.match(step.why, /pool slot|Session limit/, `${label}: ${id}'s wait names the pool gate`);
+      assert.match(step.why, /pool slot|Session limit|usage pause/, `${label}: ${id}'s wait names the pool gate`);
   }
   return out;
 };
