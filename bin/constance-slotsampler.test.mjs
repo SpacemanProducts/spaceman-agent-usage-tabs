@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { sample, append, read, intervals, slotsFile, MAX_LINES, MAX_GAP_MS, CAUSES } from "./constance-slotsampler.mjs";
+import { copiesFor } from "./constance-ramp.mjs";
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "slotsampler-"));
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "slotsampler-home-"));
@@ -24,7 +25,7 @@ try {
   const d = sample();
   assert.ok(Number.isFinite(d.t), "t defaults to now");
   assert.deepEqual([d.running, d.ready, d.review], [0, 0, 0]);
-  assert.equal(d.max, 10, "poolMax defaults to 10");
+  assert.equal(d.max, copiesFor("devin"), "poolMax defaults to Devin's copy ceiling");
   assert.equal(d.idle, undefined, "empty idle map is omitted");
   assert.equal(d.constance, undefined); assert.equal(d.paused, undefined);
   assert.deepEqual(CAUSES, ["planning", "review", "fileClash", "emptyQueue", "ending", "memory", "limits"]);

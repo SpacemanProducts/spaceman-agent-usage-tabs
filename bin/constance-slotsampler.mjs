@@ -8,7 +8,7 @@
 //   running          Devin copies actually running
 //   readyQueued      ready tasks waiting for a slot
 //   inReview         finished jobs waiting on review
-//   poolMax          slot count (default 10)
+//   poolMax          slot count (default: Devin's copy ceiling, copiesFor("devin"))
 //   constanceRunning bool — she is still working the goal
 //   limitPaused      bool — a limit wall paused the goal
 //   idleCauses       { planning, review, fileClash, emptyQueue, ending,
@@ -26,6 +26,7 @@
 // unknown, never filled with the stale state.
 import fs from "node:fs";
 import path from "node:path";
+import { copiesFor } from "./constance-ramp.mjs";
 
 export const MAX_LINES = 20000;
 export const MAX_GAP_MS = 5 * 60e3;
@@ -50,7 +51,7 @@ export function sample(state = {}) {
     running: count(s.running),
     ready: count(s.readyQueued),
     review: count(s.inReview),
-    max: Number.isFinite(s.poolMax) && s.poolMax > 0 ? s.poolMax : 10,
+    max: Number.isFinite(s.poolMax) && s.poolMax > 0 ? s.poolMax : copiesFor("devin"),
   };
   if (s.constanceRunning === true) rec.constance = true;
   if (s.limitPaused === true) rec.paused = true;

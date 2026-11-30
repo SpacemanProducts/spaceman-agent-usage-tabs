@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { copiesFor } from "./constance-ramp.mjs";
 
 process.env.HOME = fs.mkdtempSync(path.join(os.tmpdir(), "constance-overview-home-"));
 
@@ -76,7 +77,7 @@ assert.equal(overview({ instances: [], metricToday: { pct: 67 } }).metric, 67);
 assert.equal(overview({ instances: [], metricToday: { used: 3, limit: 4 } }).metric, 75);
 assert.equal(overview({ instances: [], metricToday: null }).metric, "not available");
 assert.equal(overview({ instances: [], metricToday: "junk" }).metric, "not available");
-assert.equal(overview({}).poolMax, 10);
+assert.equal(overview({}).poolMax, copiesFor("devin"));
 assert.equal(overview({ instances: [], poolMax: 4 }).poolMax, 4);
 
 // A goal given as plain text still parses items.
@@ -135,7 +136,7 @@ const bad = overview({ instances: [null, { id: "Z", jobs: "bad" }] });
 assert.equal(bad.rows.length, 2);
 assert.equal(bad.rows[1].state, "idle");
 assert.equal(bad.rows[1].devinsRunning, 0);
-assert.equal(bad.poolMax, 10, "a bad poolMax falls back to 10");
+assert.equal(bad.poolMax, copiesFor("devin"), "a bad poolMax falls back to Devin's copy ceiling");
 assert.doesNotThrow(() => read("not-an-array"));
 assert.doesNotThrow(() => read([null, 42, "x"]));
 assert.equal(read([null, 42, "x"]).rows.length, 3, "every entry yields a row");
