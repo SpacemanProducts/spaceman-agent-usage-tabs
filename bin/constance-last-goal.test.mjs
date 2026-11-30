@@ -85,7 +85,8 @@ function qmlAll() {
   assert.match(qml, /readonly property bool constanceFinished: LastGoal\.finished\(constance\.goal\)/);
   assert.match(qml, /property bool constanceLastOpen: false/, "folded by default");
   assert.match(qml, /constanceError = ""\n\s*constanceLastOpen = false/, "folded again every time her panel opens");
-  assert.match(qml, /readonly property bool goalFirst: !root\.constanceActive/, "idle puts the goal box first");
+  const order = ["id: constanceGoalBox", 'text: root.constanceError\n', "id: lastGoalRow", "id: constanceRunControls", "id: lastReport\n", "id: constanceTune", "id: constanceReports"].map((m) => qml.indexOf(m));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), "goal box first, then errors and goal status, then tuning, then meters: " + order.join(" < "));
   assert.match(qml, /id: constanceHead\n\s*visible: root\.constanceActive/, "the stat tiles only while a goal is on");
   assert.match(qml, /label: root\.constanceLastOpen \? "Hide" : "Show report"/);
   assert.match(qml, /onClicked: root\.toggleLastGoal\(\)/);

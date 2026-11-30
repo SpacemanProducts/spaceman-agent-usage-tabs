@@ -29,7 +29,7 @@ Column {
     property bool bold: false
     property bool lit: false     // something is running behind it (Constance on a goal): the glyph shows in the accent
     property bool wide: false    // a word-length label ("Week") instead of a one/two-letter glyph
-    property color glyphColor: "transparent"
+    property var glyphColor: null // a colour of its own for the resting glyph; null keeps the dim default
     signal clicked()
     implicitWidth: wide ? Style.space(58) : Style.space(34)
     implicitHeight: Style.space(34)
@@ -41,7 +41,7 @@ Column {
       anchors.centerIn: parent
       textFormat: Text.PlainText
       text: hb.glyph
-      color: hbArea.containsMouse || hb.lit ? Color.accent : (hb.glyphColor !== "transparent" ? hb.glyphColor : root.dim)
+      color: hbArea.containsMouse || hb.lit ? Color.accent : (hb.glyphColor !== null ? hb.glyphColor : root.dim)
       font.family: root.fontFamily
       font.pixelSize: Style.font.heading
       font.bold: hb.bold
@@ -68,32 +68,13 @@ Column {
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(10)
       HeaderButton { glyph: "\u2190"; tip: "Back"; onClicked: root.leaveSubView() }
-      Row {
+      GradientTitle {
         visible: root.constanceOpen
         anchors.verticalCenter: parent.verticalCenter
-        spacing: 0
-        Repeater {
-          model: [
-            { ch: "C", t: 0/8 },
-            { ch: "o", t: 1/8 },
-            { ch: "n", t: 2/8 },
-            { ch: "s", t: 3/8 },
-            { ch: "t", t: 4/8 },
-            { ch: "a", t: 5/8 },
-            { ch: "n", t: 6/8 },
-            { ch: "c", t: 7/8 },
-            { ch: "e", t: 8/8 }
-          ]
-          Text {
-            required property var modelData
-            textFormat: Text.PlainText
-            text: modelData.ch
-            color: root.meterColor(modelData.t)
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.title
-            font.bold: true
-          }
-        }
+        text: "Constance"
+        colorAt: function(p) { return root.meterColor(p) }
+        fontFamily: root.fontFamily
+        pixelSize: Style.font.title
       }
       Text {
         visible: !root.constanceOpen
@@ -110,32 +91,12 @@ Column {
       visible: !root.subView
       anchors.verticalCenter: parent.verticalCenter
       spacing: 0
-      Row {
+      GradientTitle {
         id: cookMeterTitle
-        spacing: 0
-        Repeater {
-          model: [
-            { ch: "C", t: 0/8 },
-            { ch: "o", t: 1/8 },
-            { ch: "o", t: 2/8 },
-            { ch: "k", t: 3/8 },
-            { ch: " ", t: 0 },
-            { ch: "M", t: 4/8 },
-            { ch: "e", t: 5/8 },
-            { ch: "t", t: 6/8 },
-            { ch: "e", t: 7/8 },
-            { ch: "r", t: 8/8 }
-          ]
-          Text {
-            required property var modelData
-            textFormat: Text.PlainText
-            text: modelData.ch
-            color: modelData.ch === " " ? "transparent" : root.meterColor(modelData.t)
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.title
-            font.bold: true
-          }
-        }
+        text: "Cook Meter"
+        colorAt: function(p) { return root.meterColor(p) }
+        fontFamily: root.fontFamily
+        pixelSize: Style.font.title
       }
       Text {
         textFormat: Text.PlainText

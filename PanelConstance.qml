@@ -139,11 +139,7 @@ Column {
     width: parent.width
     spacing: Style.space(4)
     // The switcher doubles as her screen title ("‹ Constance A · folder ›"):
-    // the label gets the C button's six-stripe gradient (PanelSubViews
-    // HeaderButton `stripes`) behind white outlined text. The stripes and the
-    // covering text are measured from the same label()/font the switcher draws,
-    // via the hidden Texts below; the opaque stripes hide the switcher's own
-    // label and the Text on top redraws it.
+    // "Constance" is lettered along the usage gradient, like the header titles.
     Item {
       id: constanceTitle
       width: parent.width
@@ -178,105 +174,12 @@ Column {
     }
   }
 
-  // Goal box, run controls and tuning. Goal and run controls sit near the top;
-  // tuning and reports sit lower down.
+  // Top to bottom: the goal box, what she is doing (errors, last or current goal,
+  // report, now, progress), then her tuning. The meters follow in their own column.
   Column {
     id: constanceSetup
     width: parent.width
     spacing: Style.space(14)
-    readonly property real gap: Style.space(14)
-    readonly property bool goalFirst: !root.constanceActive
-    readonly property real goalH: constanceGoalBox.visible ? constanceGoalBox.height : 0
-
-    // The current (or last) goal: what she is on, her pace, and run controls (Keep going, Stop).
-    Column {
-      id: constanceRunControls
-      visible: !!root.constance.goal && (!root.constanceFinished || root.constanceLastOpen)
-      width: parent.width
-      spacing: Style.space(6)
-      Item {
-        width: parent.width
-        height: Math.max(goalLine.implicitHeight, Math.max(keepTile.visible ? keepTile.height : 0, stopTile.visible ? stopTile.height : 0))
-        Text {
-          id: goalLine
-          anchors.left: parent.left
-          anchors.right: actRow.left
-          anchors.rightMargin: Style.space(10)
-          anchors.verticalCenter: parent.verticalCenter
-          textFormat: Text.PlainText
-          wrapMode: Text.WordWrap
-          maximumLineCount: 3
-          elide: Text.ElideRight
-          text: root.constanceGoalLine()
-          color: root.foreground
-          font.family: root.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          font.bold: true
-        }
-        Row {
-          id: actRow
-          anchors.right: parent.right
-          anchors.verticalCenter: parent.verticalCenter
-          spacing: Style.space(8)
-          Rectangle {
-            id: keepTile
-            visible: !!root.constance.goal && root.constance.goal.status === "paused" && !!root.constance.pace && root.constance.pace.mode === "stop" && !!root.constance.pace.title && !root.constance.pace.hard
-            width: keepLabel.implicitWidth + Style.space(24)
-            height: keepLabel.implicitHeight + Style.space(14)
-            radius: Style.cornerRadius
-            color: root.soft(root.green, keepArea.containsMouse ? 0.3 : 0.15)
-            border.width: 1
-            border.color: root.soft(root.green, 0.5)
-            Text {
-              id: keepLabel
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: "Keep going"
-              color: root.green
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              font.bold: true
-            }
-            MouseArea { id: keepArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.keepConstanceGoing() }
-            PanelToolTip { visible: keepArea.containsMouse; text: "Resume her now even though a limit paused her; she keeps delegating and only stops at the last few percent before the reset, until that window resets"; fontFamily: root.fontFamily }
-          }
-          Rectangle {
-            id: stopTile
-            visible: root.constanceActive
-            width: stopLabel.implicitWidth + Style.space(24)
-            height: stopLabel.implicitHeight + Style.space(14)
-            radius: Style.cornerRadius
-            color: root.soft(root.red, stopArea.containsMouse ? 0.3 : 0.15)
-            border.width: 1
-            border.color: root.soft(root.red, 0.5)
-            Text {
-              id: stopLabel
-              anchors.centerIn: parent
-              textFormat: Text.PlainText
-              text: constanceStopper.running ? "Stopping..." : "Stop"
-              color: root.red
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
-              font.bold: true
-            }
-            MouseArea { id: stopArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.stopConstance() }
-            PanelToolTip { visible: stopArea.containsMouse; text: "Halts Constance and every job she handed out, at once"; fontFamily: root.fontFamily }
-          }
-        }
-      }
-      Text {
-        visible: text !== ""
-        width: parent.width
-        textFormat: Text.PlainText
-        wrapMode: Text.WordWrap
-        text: root.constance.goal ? (root.constance.goal.status === "paused" ? String(root.constance.goal.pauseReason || "")
-          : (root.constanceActive && root.constance.pace ? "Her pace: " + root.constance.pace.reason : "")) + "  " + root.shortPath(root.constance.goal.dir) : ""
-        color: root.dim
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-      }
-    }
-
     // Goal box and input controls
     Column {
       id: constanceGoalBox
@@ -401,6 +304,218 @@ Column {
         font.pixelSize: Style.font.caption
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.cancelGoalEdit() }
       }
+    }
+
+    Text {
+      visible: root.constanceError !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: root.constanceError
+      color: root.red
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    Text {
+      visible: String(root.constanceReadError || '') !== ''
+      width: parent.width
+      textFormat: Text.PlainText
+      elide: Text.ElideRight
+      maximumLineCount: 1
+      text: root.constanceReadError
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
+    // Last goal: a finished goal folded into one line (dot, status · checklist · when,
+    // its first line). Show report unfolds everything below, report included.
+    Item {
+      id: lastGoalRow
+      visible: root.constanceFinished
+      width: parent.width
+      height: Math.max(lastGoalText.implicitHeight, lastGoalChip.height)
+      readonly property string tone: LastGoal.tone(root.constance.goal)
+      readonly property color dot: tone === "green" ? root.green : tone === "red" ? root.red : root.amber
+      Rectangle {
+        id: lastGoalDot
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        width: Style.space(8); height: width; radius: width / 2
+        color: lastGoalRow.dot
+      }
+      Text {
+        id: lastGoalText
+        anchors.left: lastGoalDot.right
+        anchors.leftMargin: Style.space(8)
+        anchors.right: lastGoalChip.left
+        anchors.rightMargin: Style.space(10)
+        anchors.verticalCenter: parent.verticalCenter
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        maximumLineCount: 1
+        text: "Last goal · " + LastGoal.summary(root.constance.goal, root.constanceChecklistDone, root.constanceChecklistTotal, root.constanceNow) + " — " + LastGoal.title(root.constance.goal)
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+      }
+      MiniChip {
+        id: lastGoalChip
+        root: panelRoot
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        label: root.constanceLastOpen ? "Hide" : "Show report"
+        tip: root.constanceLastOpen ? "Fold the last goal back into one line" : "The full goal, her report, the checklist and the jobs"
+        onClicked: root.toggleLastGoal()
+      }
+    }
+
+    // The current (or last) goal: what she is on, her pace, and run controls (Keep going, Stop).
+    Column {
+      id: constanceRunControls
+      visible: !!root.constance.goal && (!root.constanceFinished || root.constanceLastOpen)
+      width: parent.width
+      spacing: Style.space(6)
+      Item {
+        width: parent.width
+        height: Math.max(goalLine.implicitHeight, Math.max(keepTile.visible ? keepTile.height : 0, stopTile.visible ? stopTile.height : 0))
+        Text {
+          id: goalLine
+          anchors.left: parent.left
+          anchors.right: actRow.left
+          anchors.rightMargin: Style.space(10)
+          anchors.verticalCenter: parent.verticalCenter
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          maximumLineCount: 3
+          elide: Text.ElideRight
+          text: root.constanceGoalLine()
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          font.bold: true
+        }
+        Row {
+          id: actRow
+          anchors.right: parent.right
+          anchors.verticalCenter: parent.verticalCenter
+          spacing: Style.space(8)
+          Rectangle {
+            id: keepTile
+            visible: !!root.constance.goal && root.constance.goal.status === "paused" && !!root.constance.pace && root.constance.pace.mode === "stop" && !!root.constance.pace.title && !root.constance.pace.hard
+            width: keepLabel.implicitWidth + Style.space(24)
+            height: keepLabel.implicitHeight + Style.space(14)
+            radius: Style.cornerRadius
+            color: root.soft(root.green, keepArea.containsMouse ? 0.3 : 0.15)
+            border.width: 1
+            border.color: root.soft(root.green, 0.5)
+            Text {
+              id: keepLabel
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "Keep going"
+              color: root.green
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+            MouseArea { id: keepArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.keepConstanceGoing() }
+            PanelToolTip { visible: keepArea.containsMouse; text: "Resume her now even though a limit paused her; she keeps delegating and only stops at the last few percent before the reset, until that window resets"; fontFamily: root.fontFamily }
+          }
+          Rectangle {
+            id: stopTile
+            visible: root.constanceActive
+            width: stopLabel.implicitWidth + Style.space(24)
+            height: stopLabel.implicitHeight + Style.space(14)
+            radius: Style.cornerRadius
+            color: root.soft(root.red, stopArea.containsMouse ? 0.3 : 0.15)
+            border.width: 1
+            border.color: root.soft(root.red, 0.5)
+            Text {
+              id: stopLabel
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: constanceStopper.running ? "Stopping..." : "Stop"
+              color: root.red
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+            MouseArea { id: stopArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.stopConstance() }
+            PanelToolTip { visible: stopArea.containsMouse; text: "Halts Constance and every job she handed out, at once"; fontFamily: root.fontFamily }
+          }
+        }
+      }
+      Text {
+        visible: text !== ""
+        width: parent.width
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: root.constance.goal ? (root.constance.goal.status === "paused" ? String(root.constance.goal.pauseReason || "")
+          : (root.constanceActive && root.constance.pace ? "Her pace: " + root.constance.pace.reason : "")) + "  " + root.shortPath(root.constance.goal.dir) : ""
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+    }
+
+    // The finished goal's full report (her own words), selectable, with Copy.
+    Item {
+      visible: root.constanceFinished && root.constanceLastOpen && lastReport.text !== ""
+      width: parent.width
+      height: visible ? lastReport.contentHeight + Style.space(4) : 0
+      TextEdit {
+        id: lastReport
+        anchors.left: parent.left
+        anchors.right: lastReportCopy.left
+        anchors.rightMargin: Style.space(8)
+        anchors.top: parent.top
+        readOnly: true
+        selectByMouse: true
+        textFormat: TextEdit.PlainText
+        wrapMode: TextEdit.Wrap
+        text: root.constance.goal && root.constanceLastReportId === String(root.constance.goal.id) && root.constanceLastReport !== "" ? root.constanceLastReport : LastGoal.report(root.constance.goal)
+        color: root.foreground
+        selectionColor: root.soft(Color.accent, 0.35)
+        selectedTextColor: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        onActiveFocusChanged: root.constanceTyping = activeFocus
+        Keys.onEscapePressed: { lastReport.deselect(); lastReport.focus = false; keyCatcher.forceActiveFocus() }
+      }
+      CopyChip {
+        id: lastReportCopy
+        root: panelRoot
+        anchors.right: parent.right
+        anchors.top: parent.top
+        tip: "Copy her report"
+        onCopy: root.copyText(lastReport.text)
+      }
+    }
+
+    // Now: one plain sentence of what is happening ("Devin 2 is on fixing the guard; 2 jobs waiting for review.").
+    Text {
+      visible: text !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: root.constanceFinished && !root.constanceLastOpen && !(root.constance.goal && root.constance.goal.needsOwner) ? "" : (root.constanceBoard.now || "")
+      color: root.constance.goal && root.constance.goal.needsOwner && !root.constanceActive ? root.amber : root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.bodySmall
+    }
+
+    // Her progress ping (status.progress.line): one calm secondary line
+    // under Now; the row is hidden when the payload carries none.
+    Text {
+      visible: text !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: root.constanceFinished && !root.constanceLastOpen ? "" : ((root.constance.progress && root.constance.progress.line) ? String(root.constance.progress.line) : "")
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
     }
 
     // Tuning section: Host banner, Brain, Lead Chef model, Milk slider
@@ -677,135 +792,13 @@ Column {
     }
   }
 
-  // Reports section: Errors, Last goal, Report, Now line, progress, Leverage, Rev
+  // The meters: Leverage and the Rev Meter, under their own heading, which hides
+  // with them when neither tile can show.
   Column {
     id: constanceReports
     width: parent.width
     spacing: Style.space(10)
-    PanelSectionHeader { width: parent.width; text: "REPORTS" }
-
-    Text {
-      visible: root.constanceError !== ""
-      width: parent.width
-      textFormat: Text.PlainText
-      wrapMode: Text.WordWrap
-      text: root.constanceError
-      color: root.red
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
-    Text {
-      visible: String(root.constanceReadError || '') !== ''
-      width: parent.width
-      textFormat: Text.PlainText
-      elide: Text.ElideRight
-      maximumLineCount: 1
-      text: root.constanceReadError
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
-
-    // Last goal: a finished goal folded into one line (dot, status · checklist · when,
-    // its first line). Show report unfolds everything below, report included.
-    Item {
-      id: lastGoalRow
-      visible: root.constanceFinished
-      width: parent.width
-      height: Math.max(lastGoalText.implicitHeight, lastGoalChip.height)
-      readonly property string tone: LastGoal.tone(root.constance.goal)
-      readonly property color dot: tone === "green" ? root.green : tone === "red" ? root.red : root.amber
-      Rectangle {
-        id: lastGoalDot
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(8); height: width; radius: width / 2
-        color: lastGoalRow.dot
-      }
-      Text {
-        id: lastGoalText
-        anchors.left: lastGoalDot.right
-        anchors.leftMargin: Style.space(8)
-        anchors.right: lastGoalChip.left
-        anchors.rightMargin: Style.space(10)
-        anchors.verticalCenter: parent.verticalCenter
-        textFormat: Text.PlainText
-        elide: Text.ElideRight
-        maximumLineCount: 1
-        text: "Last goal · " + LastGoal.summary(root.constance.goal, root.constanceChecklistDone, root.constanceChecklistTotal, root.constanceNow) + " — " + LastGoal.title(root.constance.goal)
-        color: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
-      MiniChip {
-        id: lastGoalChip
-        root: panelRoot
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        label: root.constanceLastOpen ? "Hide" : "Show report"
-        tip: root.constanceLastOpen ? "Fold the last goal back into one line" : "The full goal, her report, the checklist and the jobs"
-        onClicked: root.toggleLastGoal()
-      }
-    }
-
-    // The finished goal's full report (her own words), selectable, with Copy.
-    Item {
-      visible: root.constanceFinished && root.constanceLastOpen && lastReport.text !== ""
-      width: parent.width
-      height: visible ? lastReport.contentHeight + Style.space(4) : 0
-      TextEdit {
-        id: lastReport
-        anchors.left: parent.left
-        anchors.right: lastReportCopy.left
-        anchors.rightMargin: Style.space(8)
-        anchors.top: parent.top
-        readOnly: true
-        selectByMouse: true
-        textFormat: TextEdit.PlainText
-        wrapMode: TextEdit.Wrap
-        text: root.constance.goal && root.constanceLastReportId === String(root.constance.goal.id) && root.constanceLastReport !== "" ? root.constanceLastReport : LastGoal.report(root.constance.goal)
-        color: root.foreground
-        selectionColor: root.soft(Color.accent, 0.35)
-        selectedTextColor: root.foreground
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.caption
-        onActiveFocusChanged: root.constanceTyping = activeFocus
-        Keys.onEscapePressed: { lastReport.deselect(); lastReport.focus = false; keyCatcher.forceActiveFocus() }
-      }
-      CopyChip {
-        id: lastReportCopy
-        root: panelRoot
-        anchors.right: parent.right
-        anchors.top: parent.top
-        tip: "Copy her report"
-        onCopy: root.copyText(lastReport.text)
-      }
-    }
-
-    // Now: one plain sentence of what is happening ("Devin 2 is on fixing the guard; 2 jobs waiting for review.").
-    Text {
-      visible: text !== ""
-      width: parent.width
-      textFormat: Text.PlainText
-      wrapMode: Text.WordWrap
-      text: root.constanceFinished && !root.constanceLastOpen && !(root.constance.goal && root.constance.goal.needsOwner) ? "" : (root.constanceBoard.now || "")
-      color: root.constance.goal && root.constance.goal.needsOwner && !root.constanceActive ? root.amber : root.foreground
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.bodySmall
-    }
-
-    // Her progress ping (status.progress.line): one calm secondary line
-    // under Now; the row is hidden when the payload carries none.
-    Text {
-      visible: text !== ""
-      width: parent.width
-      textFormat: Text.PlainText
-      wrapMode: Text.WordWrap
-      text: root.constanceFinished && !root.constanceLastOpen ? "" : ((root.constance.progress && root.constance.progress.line) ? String(root.constance.progress.line) : "")
-      color: root.dim
-      font.family: root.fontFamily
-      font.pixelSize: Style.font.caption
-    }
+    PanelSectionHeader { width: parent.width; visible: root.constanceActive || root.constanceLastOpen; text: "REPORTS" }
 
     // The big leverage tile: free-worker tokens per 1% of her session,
     // colored against the 5M target; "—" until the meter can measure.

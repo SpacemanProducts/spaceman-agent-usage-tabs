@@ -3,6 +3,7 @@ import QtQuick.Controls
 import Quickshell
 import qs.Commons
 import qs.Ui
+import "../widgets"
 
 // Constance instance switcher: ‹ Constance A · folder › (+ B). One click (or the
 // left/right keys, which call prev()/next()) moves between her instances;
@@ -88,27 +89,12 @@ Item {
     Row {
       spacing: 0
       anchors.verticalCenter: parent.verticalCenter
-      Repeater {
-        model: [
-          { ch: "C", t: 0/8 },
-          { ch: "o", t: 1/8 },
-          { ch: "n", t: 2/8 },
-          { ch: "s", t: 3/8 },
-          { ch: "t", t: 4/8 },
-          { ch: "a", t: 5/8 },
-          { ch: "n", t: 6/8 },
-          { ch: "c", t: 7/8 },
-          { ch: "e", t: 8/8 }
-        ]
-        Text {
-          required property var modelData
-          textFormat: Text.PlainText
-          text: modelData.ch
-          color: switcher.meterColor ? switcher.meterColor(modelData.t) : switcher.foreground
-          font.family: switcher.fontFamily
-          font.pixelSize: Style.font.bodySmall
-          font.bold: true
-        }
+      GradientTitle {
+        text: "Constance"
+        colorAt: switcher.meterColor
+        fallback: switcher.foreground
+        fontFamily: switcher.fontFamily
+        pixelSize: Style.font.bodySmall
       }
       Text {
         textFormat: Text.PlainText

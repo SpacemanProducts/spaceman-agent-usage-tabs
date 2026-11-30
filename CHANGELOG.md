@@ -5,6 +5,7 @@ they belong to. The full history, patch by patch, is in git (`git log`).
 
 ## 1.60.0 - 2026-11-30
 
+- **Panel cleanup**: "Cook Meter", "Constance" and the C button are colored letters on a plain background (`panel/widgets/GradientTitle.qml`) in place of white text on stripes. Constance's screen reads goal box, goal status, TUNING, then REPORTS, and the slider's right end says just "more quality".
 - Fixed before release: the new "wait before the usage pause" hold no longer overrides Keep going or the ride to a close reset. The three per-agent keyring login switches are removed from Settings until that login works safely.
 - **Devin copies go up to 20, and read-only jobs wait for memory too** (`bin/constance-ramp.mjs` `CAPS`, `constanceMaxCopies` in settings 1–20 with steppers in `PanelSettings.qml` and `PanelConstanceBoard.qml`): the ceiling is Constance's own configured number, not one Devin has confirmed. A read-only job now gets the same free-memory check and is held when memory is low (`memoryAllows` in `bin/constance-handouts.mjs`).
 - **The panel card hides while the folder chooser or name box is open** (`Panel.qml` `yielding`, `bin/panel-yield.test.mjs`): the card steps aside so zenity's confirm button is never covered, and comes back with goal text, view and folder kept — including after Cancel.
