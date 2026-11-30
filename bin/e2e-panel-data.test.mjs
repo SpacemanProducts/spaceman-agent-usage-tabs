@@ -28,20 +28,39 @@ const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 const HERE = new URL(".", import.meta.url).pathname;
 
 // ---- scratch world (same shape as constance.test.mjs) ---------------------
+// Every scratch folder lives under one fs.mkdtempSync dir named
+// constance-panel-e2e-* in os.tmpdir(), never in the project root: parallel
+// runs and killed runs must not leave untracked folders in the checkout.
 // The scratch root must stay visible inside the workers' sandboxes: each
 // worker gets a fresh /tmp, so anything under /tmp (incl. the fake HOME the
 // self-merge suite box provides) is hidden from it — the fake agents on PATH
 // and the go/reads-ok gate files would never be seen and the REAL CLIs would
-// run instead. The project folder itself is bound at its real path, so it is
-// the one writable place that survives: try /var/tmp first (plain runs), then
-// the project root (boxed runs, where /var/tmp is read-only), then the caches.
+// run instead. When the platform tmpdir IS /tmp, point TMPDIR at the first
+// writable sandbox-visible base first (/var/tmp, then the caches), so
+// os.tmpdir() itself resolves somewhere the workers can see. The project
+// folder is never a scratch base.
+const tmpIsTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
+const cacheBase = path.join(os.homedir(), ".cache");
+const bases = tmpIsTmp(os.tmpdir())
+  ? ["/var/tmp", cacheBase, os.tmpdir()]
+  : [os.tmpdir(), "/var/tmp", cacheBase];
 let root = "";
-for (const base of ["/var/tmp", path.dirname(HERE), path.join(os.homedir(), ".cache")]) {
+for (const base of bases) {
   if (!path.isAbsolute(base)) continue;
-  try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-panel-e2e-")); break; } catch {}
+  try { fs.mkdirSync(base, { recursive: true }); } catch { continue; }
+  process.env.TMPDIR = base;   // os.tmpdir() re-reads TMPDIR on every call
+  try { root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-panel-e2e-")); break; } catch {}
 }
 if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-panel-e2e-"));
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
+// The scratch root is removed on every exit path — pass or fail, finished or
+// killed mid-run — but only ever the mkdtemp dir this test created.
+const cleanupScratch = () => {
+  if (root && path.basename(root).startsWith("constance-panel-e2e-")) {
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+  }
+};
+process.on("exit", cleanupScratch);
 // Fail fast when the scratch world or the checkout sits under /tmp: every
 // worker gets a fresh /tmp from bubblewrap, so the fake bin dir on PATH, the
 // fake HOME and the go/reads-ok gates would be hidden and the REAL agent CLIs
@@ -410,5 +429,5 @@ for (const f of ATOMIC_WRITERS) {
 // short run and the tiny files parse in one write), but they are the places a
 // future panel-read file would tear first.
 
-fs.rmSync(root, { recursive: true, force: true });
+cleanupScratch();
 console.log("e2e-panel-data: all assertions passed");
