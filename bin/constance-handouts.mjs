@@ -425,6 +425,13 @@ function agyModelsText() {
 // open free window pins its confirmed id; on: true with no model means the
 // owner allowed plan quota and Devin runs its own default (model null drops
 // --model). Anything else (window ended, no opt-in) refuses the launch with why.
+// The job log's model: the job's own (routed/explicit) model, else the one
+// jobLaunchOpts picked (Devin's free-window pin), else null = unknown.
+export function recordModel(job, lopts) {
+  const pick = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  return pick(job?.model) ?? pick(lopts?.model);
+}
+
 export function jobLaunchOpts(job, pick = devinPickNow) {
   if (job?.agent === "devin") {
     const p = pick();
@@ -599,7 +606,7 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
   // the prompt masked, the sandbox level and the model (null = unknown, never
   // guessed). A failed write is a log line, never a launch failure.
   try {
-    appendRecord(store.dir || stateDir(), jobRecord({ ...job, status: "running" }, { cmd: box.cmd, sandboxLevel: lvl.level, cwd: rd, model: typeof job.model === "string" && job.model.trim() ? job.model.trim() : null }));
+    appendRecord(store.dir || stateDir(), jobRecord({ ...job, status: "running" }, { cmd: box.cmd, sandboxLevel: lvl.level, cwd: rd, model: recordModel(job, lopts) }));
   } catch (e) {
     store.log({ kind: "note", job: job.id, text: `job log not written: ${e.message}` });
   }
