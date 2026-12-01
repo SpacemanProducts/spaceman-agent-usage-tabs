@@ -2,17 +2,19 @@
 // and collect.test.mjs (which only smoke-tests that a codex slot exists).
 //
 // Codex is an Omarchy "builtin" agent: collect.mjs reads
-// $XDG_STATE_HOME/omarchy/agents/usage/codex.json via fromBuiltin() and shapes it
+// $HOME/.local/state/omarchy/agents/usage/codex.json via fromBuiltin() and shapes it
 // into the agent record (limits clamped/filtered, days from recentDays, models
 // from modelUsage, resets via codexResets, accounts via omarchy-agent-account-list).
 //
 // Every scenario runs the real bin/collect.mjs via spawnSync inside a scratch
-// HOME/XDG_STATE_HOME. PATH holds a stub dir first (fake `codex`,
-// `omarchy-agent-usage-update`, `omarchy-agent-account-list`, `notify-send`),
-// then /usr/bin:/bin so `node` resolves; DBUS/XDG_RUNTIME_DIR are dead so no
+// HOME with XDG_STATE_HOME unset. PATH holds only a stub dir (fake `codex`,
+// `omarchy-agent-usage-update`, `omarchy-agent-account-list`, `notify-send`,
+// plus a node symlink); a NODE_OPTIONS preload hides /usr/bin and
+// /usr/local/bin executables from collect.mjs's install check because
+// collect.mjs appends those dirs itself. DBUS/XDG_RUNTIME_DIR are dead so no
 // real keyring, CLI login or notification can ever be reached. The only agent
-// that installs besides codex is Antigravity (agy ships in /usr/bin); its
-// live-models cache is pre-seeded so `agy models` never spawns.
+// that installs besides codex would be Antigravity (agy ships in /usr/bin), but
+// the preload hides it; its live-models cache is pre-seeded anyway.
 //
 // Regression coverage: fromBuiltin() used to assume r.limits and
 // r.recentDays were well-formed and crashed the whole collector on
@@ -24,7 +26,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { codexResets } from "./codex-resets.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,12 +40,11 @@ const YEST = localDate(Date.now() - DAY);
 const DAYS_AGO_3 = localDate(Date.now() - 3 * DAY);
 const DAYS_AGO_5 = localDate(Date.now() - 5 * DAY);
 
-// A scratch environment: fake HOME/XDG, stub PATH dir, seeded live-models cache.
+// A scratch environment: fake HOME, stub PATH dir, seeded live-models cache.
 function setup() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "codex-deep-"));
   const home = path.join(tmp, "home");
-  const xdg = path.join(tmp, "xdg");
-  const state = path.join(xdg, "omarchy");
+  const state = path.join(home, ".local", "state", "omarchy");
   const outDir = path.join(state, "agent-usage-tabs");
   const builtinDir = path.join(state, "agents", "usage");
   const bin = path.join(tmp, "bin");
@@ -64,18 +65,36 @@ exit 0`);
   stub("omarchy-agent-usage-update", `printf '%s\\n' "$*" >> "${updateLog}"\nexit 0`);
   stub("omarchy-agent-account-list", `cat "${accountsFile}" 2>/dev/null || echo null`);
   stub("notify-send", `printf '%s\\n' "$*" >> "${notifyLog}"\nexit 0`);
+  fs.symlinkSync(process.execPath, path.join(bin, "node"));
+
+  // collect.mjs always appends /usr/local/bin and /usr/bin to its own PATH, so
+  // this preload hides executables there from its install check; only stubs count.
+  const fsGuard = path.join(tmp, "hide-system-executables.mjs");
+  fs.writeFileSync(fsGuard, `import fs from "node:fs";
+const realAccessSync = fs.accessSync;
+fs.accessSync = function accessSync(p, mode) {
+  const file = String(p);
+  if (typeof mode === "number" && (mode & fs.constants.X_OK) && (file.startsWith("/usr/bin/") || file.startsWith("/usr/local/bin/"))) {
+    const e = new Error(\`ENOENT: no such file or directory, access '\${file}'\`);
+    e.code = "ENOENT";
+    throw e;
+  }
+  return realAccessSync.apply(this, arguments);
+};
+`);
 
   const env = {
     ...process.env,
     HOME: home,
-    XDG_STATE_HOME: xdg,
     XDG_RUNTIME_DIR: path.join(tmp, "xdr"),
     DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent",
     CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(tmp, "agy"),
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: bin,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import ${pathToFileURL(fsGuard).href}`].filter(Boolean).join(" "),
   };
+  delete env.XDG_STATE_HOME;
   const recordFile = path.join(builtinDir, "codex.json");
   return {
     tmp, outDir, builtinDir, recordFile, accountsFile, notifyLog, updateLog, env,
