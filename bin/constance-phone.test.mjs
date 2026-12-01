@@ -140,7 +140,7 @@ assert.equal((await req(bad.port, { method: "GET", path: "/" })).status, 200, "t
 bad.close();
 
 // --- redact: paths collapse to their last name, emails to [email] ---
-assert.equal(redact("fix /home/spaceman/proj/x.mjs now"), "fix x.mjs now", "absolute path -> last name");
+assert.equal(redact("fix /home/example-user/proj/x.mjs now"), "fix x.mjs now", "absolute path -> last name");
 assert.equal(redact("see ~/code/app and /tmp/scratch/f.txt"), "see app and f.txt", "~ and /tmp paths");
 assert.equal(redact("under /var/tmp/deep/nested/dir/"), "under dir", "trailing slash keeps the last folder");
 assert.equal(redact("mail bob@example.com or root@host.org.uk"), "mail [email] or [email]", "emails");
@@ -157,7 +157,7 @@ const dirty = startPhone({
     home,
     status: () => ({
       goal: {
-        text: "work in /home/spaceman/secret-proj, mail owner@example.com",
+        text: "work in /home/example-user/secret-proj, mail owner@example.com",
         items: [
           { n: 1, text: "edit ~/code/app/main.mjs", state: "todo", note: "see /tmp/scratch-out" },
           { n: 2, text: "plain item", state: "done" },
