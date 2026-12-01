@@ -12,10 +12,19 @@
 //     compared with crypto.timingSafeEqual. The token lives in
 //     <state dir>/phone-token, created 0600 from crypto.randomBytes(24) base64url
 //     when missing, and is never logged or printed except by the `token` command.
+//     The file is re-read on every request, so deleting or editing it revokes
+//     the old token at once; a file that is not exactly 0600 is refused.
+//   - The Host header must be 127.0.0.1 or localhost on this port, so a DNS
+//     rebinding page can't reach the API. Requests with no Authorization header
+//     (favicon, probes) get 401 but never count toward the lockout.
 //   - After 5 bad tokens in 60 s from any client, every protected request gets
 //     429 for 60 s.
 //   - Bodies are capped at 16 KB, JSON only; no CORS; Cache-Control no-store;
-//     X-Content-Type-Options nosniff on every response.
+//     X-Content-Type-Options nosniff, X-Frame-Options DENY and
+//     Content-Security-Policy frame-ancestors 'none' on every response.
+//   - Goal folders must be real directories under home: hidden or secret
+//     segments (any "."-prefixed name, secrets/, credentials/, .ssh/, .gnupg/)
+//     and symlinks resolving outside home or into such a folder are refused.
 //
 // The status object the page renders (from deps.status()) is:
 //   { goal: { text, items: [{ n, text, state }], done, total, line } | null,
@@ -60,6 +69,23 @@ export function readToken(stateDir) {
   return t;
 }
 
+// The token as it is right now. The file is re-read on every request so
+// deleting or changing it revokes the old token immediately; a file whose mode
+// is not exactly 0600 is refused (returns null, so every request is
+// unauthorized). A missing file is (re)created by readToken, which also
+// revokes whatever token it used to hold.
+export function currentToken(stateDir) {
+  const file = tokenFile(stateDir);
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || (st.mode & 0o777) !== 0o600) return null;
+    const t = fs.readFileSync(file, "utf8").trim();
+    return t || null;
+  } catch {
+    try { return readToken(stateDir) || null; } catch { return null; }
+  }
+}
+
 function safeEqual(a, b) {
   const ba = Buffer.from(String(a ?? ""), "utf8");
   const bb = Buffer.from(String(b ?? ""), "utf8");
@@ -67,7 +93,12 @@ function safeEqual(a, b) {
   return timingSafeEqual(ba, bb);
 }
 
-const baseHeaders = () => ({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+const baseHeaders = () => ({
+  "Cache-Control": "no-store",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+});
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(code, { ...baseHeaders(), "Content-Type": "application/json; charset=utf-8", "Content-Length": Buffer.byteLength(body) });
@@ -107,7 +138,13 @@ const bad = (msg, code = 400) => Object.assign(new Error(msg), { code });
 // emails become "[email]". Plain text is untouched. The path lookbehind keeps
 // "a/b", "1/2" and "and/or" from matching.
 const EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/g;
-const PATH_RE = /(?<![\w/.-])(?:~(?:\/[^\s]*)?|\/[^\s]+)(?![\w])/g;
+// A path segment may contain spaces ("My Documents/x"); whether such a match
+// is trusted is decided per match in trustedPrefix — see redact().
+const SEG = String.raw`[^\s/]+(?: +[^\s/]+)*`;
+const PATH_RE = new RegExp(String.raw`(?<![\w/.-])(?:~(?:\/${SEG})*\/?|\/${SEG}(?:\/${SEG})*\/?)(?![\w])`, "g");
+// The pre-spaces pattern, used as the fallback when a space-containing match
+// can't be verified against the filesystem.
+const STRICT_PATH_RE = /(?<![\w/.-])(?:~(?:\/[^\s]*)?|\/[^\s]+)(?![\w])/g;
 const TRAILING_PUNCT = /[.,;:!?)\]}'"`]+$/;
 
 function lastPathName(p) {
@@ -116,31 +153,105 @@ function lastPathName(p) {
   return base === "" || base === "~" ? "…" : base;
 }
 
-export function redact(text) {
+const redactOne = (m) => {
+  const trail = m.match(TRAILING_PUNCT);
+  const core = trail ? m.slice(0, -trail[0].length) : m;
+  return lastPathName(core) + (trail ? trail[0] : "");
+};
+
+// A path containing spaces is only redacted whole when its space-carrying
+// segments exist on disk — otherwise "see /the store and buy /milk" would
+// collapse to "milk". trustedPrefix returns the longest verifiable prefix of
+// the match plus the unverified remainder; the last segment may be trimmed
+// word by word ("report final.txt now" -> "report final.txt" + " now"). What
+// can't be verified falls back to the strict no-space pattern, which is
+// exactly the old behaviour.
+function trustedPrefix(core, home) {
+  if (!core.includes(" ")) return { core, rest: "" };
+  const segs = core.split("/");
+  let out = segs[0];        // prefix of core that is trusted so far
+  let check = null;         // matching filesystem path (null = filesystem root)
+  let verified = false;     // at least one space segment proved to exist
+  if (segs[0] === "~") check = home || os.homedir();
+  for (let i = 1; i < segs.length; i++) {
+    const seg = segs[i];
+    const corePrefix = out + "/" + seg;
+    const checkPrefix = check === null ? "/" + seg : check + "/" + seg;
+    if (!seg.includes(" ")) {
+      out = corePrefix;
+      check = checkPrefix;
+      continue;
+    }
+    if (fs.existsSync(checkPrefix)) {
+      out = corePrefix;
+      check = checkPrefix;
+      verified = true;
+      continue;
+    }
+    // Last segment: try dropping trailing words until something exists.
+    if (i === segs.length - 1) {
+      const words = seg.split(/ +/);
+      for (let k = words.length - 1; k >= 1; k--) {
+        const candSeg = words.slice(0, k).join(" ");
+        const candCheck = checkPrefix.slice(0, checkPrefix.length - seg.length) + candSeg;
+        if (fs.existsSync(candCheck)) {
+          const candCore = out + "/" + candSeg;
+          return { core: candCore, rest: core.slice(candCore.length) };
+        }
+      }
+    }
+    // Unverifiable: without a single proven segment the strict no-space pass
+    // does a better job (it collapses to the basename); with one, the proven
+    // prefix is still worth keeping and the rest is treated as prose.
+    return verified ? { core: out, rest: core.slice(out.length) } : { core: "", rest: core };
+  }
+  return { core, rest: "" };
+}
+
+export function redact(text, home) {
   return String(text ?? "")
     .replace(EMAIL_RE, "[email]")
     .replace(PATH_RE, (m) => {
       const trail = m.match(TRAILING_PUNCT);
       const core = trail ? m.slice(0, -trail[0].length) : m;
-      return lastPathName(core) + (trail ? trail[0] : "");
+      const { core: tCore, rest } = trustedPrefix(core, home);
+      if (tCore === core) return redactOne(m);
+      if (tCore === "" || tCore === "~") return core.replace(STRICT_PATH_RE, redactOne) + (trail ? trail[0] : "");
+      // The remainder is prose (or path fragments the strict pass still
+      // scrubs); a "/" boundary becomes a space so words don't jam together.
+      const r = rest.replace(STRICT_PATH_RE, redactOne);
+      return lastPathName(tCore) + (rest.startsWith("/") ? " " : "") + r + (trail ? trail[0] : "");
     });
 }
 
 // Every string in the status payload is scrubbed — goal text, checklist items
 // and notes, pause reasons, pace titles — so no path or email can leak.
-function scrubStatus(v) {
-  if (typeof v === "string") return redact(v);
-  if (Array.isArray(v)) return v.map(scrubStatus);
+function scrubStatus(v, home) {
+  if (typeof v === "string") return redact(v, home);
+  if (Array.isArray(v)) return v.map((x) => scrubStatus(x, home));
   if (v && typeof v === "object") {
     const out = {};
-    for (const [k, x] of Object.entries(v)) out[k] = scrubStatus(x);
+    for (const [k, x] of Object.entries(v)) out[k] = scrubStatus(x, home);
     return out;
   }
   return v;
 }
 
+// Folder names a phone goal must never point at: anything starting with "."
+// plus a short list of secret-sounding names that don't start with one.
+const SECRET_DIR_NAMES = new Set(["secrets", "credentials", ".ssh", ".gnupg"]);
+
+// True when the part of `p` strictly under `root` holds a hidden or secret
+// segment. Checking only below root keeps a dot in the home folder's own name
+// from refusing everything.
+function hasHiddenSegment(p, root) {
+  const rel = p.startsWith(root) ? p.slice(root.length) : p;
+  return rel.split("/").some((s) => s.startsWith(".") || SECRET_DIR_NAMES.has(s.toLowerCase()));
+}
+
 // A goal's folder: omitted means the last used one; otherwise it must be an
-// existing absolute directory under the home folder.
+// existing absolute directory under the home folder, with no hidden or secret
+// segment, and no symlink resolving outside home or into such a folder.
 function resolveGoalDir(dir, { home, lastDir }) {
   let target = dir;
   if (target === undefined || target === null || target === "") target = lastDir;
@@ -152,8 +263,17 @@ function resolveGoalDir(dir, { home, lastDir }) {
   // Strictly under home: the home folder itself is never a project folder
   // (constance.mjs resolveDir refuses it too, with a plainer reason).
   if (!abs.startsWith(homeAbs + path.sep)) throw bad("the folder must be under the home folder");
+  if (hasHiddenSegment(abs, homeAbs)) throw bad("the folder is not allowed");
+  // realpath resolves every symlink in the path: the target must still be a
+  // real directory under the real home, with no hidden or secret segment.
+  let real;
+  try { real = fs.realpathSync(abs); } catch { throw bad("the folder does not exist"); }
+  let homeReal;
+  try { homeReal = fs.realpathSync(homeAbs); } catch { homeReal = homeAbs; }
+  if (!real.startsWith(homeReal + path.sep)) throw bad("the folder must be under the home folder");
+  if (hasHiddenSegment(real, homeReal)) throw bad("the folder is not allowed");
   let st;
-  try { st = fs.statSync(abs); } catch { throw bad("the folder does not exist"); }
+  try { st = fs.statSync(real); } catch { throw bad("the folder does not exist"); }
   if (!st.isDirectory()) throw bad("the folder is not a directory");
   return abs;
 }
@@ -230,14 +350,28 @@ const PAGE = `<!doctype html>
 </script>
 </body></html>`;
 
+// The Host header must name loopback on this server's port — anything else
+// (a DNS-rebinding domain, another port, no Host at all) is refused before
+// any route runs. A missing port in the header is accepted: the name is what
+// matters, and HTTP/1.0 clients may omit it.
+function hostAllowed(hostHeader, port) {
+  const m = /^([^:\s]+)(?::(\d+))?$/.exec(String(hostHeader || "").trim());
+  if (!m) return false;
+  const name = m[1].toLowerCase();
+  if (name !== "127.0.0.1" && name !== "localhost") return false;
+  return port === undefined || m[2] === undefined || Number(m[2]) === port;
+}
+
 // The request listener, over a mutable ctx (blockedUntil, badTimes, lastDir) so a
 // test can drive it with injected deps and no real socket.
 export function createHandler(ctx) {
-  const { deps, token } = ctx;
+  const { deps } = ctx;
   return async function handler(req, res) {
     const now = Date.now();
     let pathname = "/";
     try { pathname = new URL(req.url, `http://${LOOPBACK}`).pathname; } catch { pathname = "/"; }
+
+    if (!hostAllowed(req.headers.host, ctx.port)) return sendJson(res, 403, { error: "forbidden host" });
 
     // The bootstrap page is the only open route: it carries no data, and the
     // phone can't send a token it hasn't been given yet.
@@ -245,20 +379,28 @@ export function createHandler(ctx) {
 
     if (now < ctx.blockedUntil) return sendJson(res, 429, { error: "too many bad tokens, try again later" });
 
-    const m = /^Bearer\s+(.+)$/i.exec(String(req.headers["authorization"] || ""));
+    const auth = req.headers["authorization"];
+    const m = /^Bearer\s+(.+)$/i.exec(String(auth || ""));
     const provided = m ? m[1] : null;
-    if (!provided || !safeEqual(provided, token)) {
-      ctx.badTimes.push(now);
-      while (ctx.badTimes.length && now - ctx.badTimes[0] > BAD_WINDOW_MS) ctx.badTimes.shift();
-      if (ctx.badTimes.length >= BAD_LIMIT) {
-        ctx.blockedUntil = now + BLOCK_MS;
-        return sendJson(res, 429, { error: "too many bad tokens" });
+    // The token file is re-read on every request (ctx.token, when injected,
+    // wins for tests): editing or deleting it revokes the old token at once.
+    const expected = ctx.token !== undefined ? ctx.token : currentToken(ctx.stateDir);
+    if (!provided || !expected || !safeEqual(provided, expected)) {
+      // Only a request that actually carried an Authorization header counts
+      // toward the lockout — bare probes like /favicon.ico never do.
+      if (auth !== undefined) {
+        ctx.badTimes.push(now);
+        while (ctx.badTimes.length && now - ctx.badTimes[0] > BAD_WINDOW_MS) ctx.badTimes.shift();
+        if (ctx.badTimes.length >= BAD_LIMIT) {
+          ctx.blockedUntil = now + BLOCK_MS;
+          return sendJson(res, 429, { error: "too many bad tokens" });
+        }
       }
       return sendJson(res, 401, { error: "unauthorized" });
     }
 
     try {
-      if (req.method === "GET" && pathname === "/api/status") return sendJson(res, 200, scrubStatus(await deps.status()));
+      if (req.method === "GET" && pathname === "/api/status") return sendJson(res, 200, scrubStatus(await deps.status(), deps.home));
 
       if (req.method === "POST" && pathname === "/api/goal") {
         const ct = String(req.headers["content-type"] || "");
@@ -281,8 +423,11 @@ export function createHandler(ctx) {
 
       return sendJson(res, 404, { error: "not found" });
     } catch (e) {
+      // Fixed plain messages only — an internal error's text (paths, stacks)
+      // must never reach the phone.
       const code = e && e.code === 413 ? 413 : e && e.code === 415 ? 415 : 400;
-      return sendJson(res, code, { error: (e && e.message) || "bad request" });
+      const msg = code === 413 ? "body too large" : code === 415 ? "JSON only" : "bad request";
+      return sendJson(res, code, { error: msg });
     }
   };
 }
@@ -297,7 +442,13 @@ function makeCtx({ stateDir, settings, deps = {}, token }) {
     ...deps,
   };
   const lastDir = typeof d.lastDir === "function" ? d.lastDir() : d.lastDir ?? null;
-  return { deps: d, token: token ?? readToken(stateDir), blockedUntil: 0, badTimes: [], lastDir };
+  // Create the token file once at startup if it's missing; after that the
+  // handler re-reads it per request via currentToken (an injected ctx.token
+  // still wins, for tests that drive createHandler directly).
+  readToken(stateDir);
+  const ctx = { deps: d, stateDir, blockedUntil: 0, badTimes: [], lastDir };
+  if (token !== undefined) ctx.token = token;
+  return ctx;
 }
 
 // Start the server. Returns { close, port, off }. When the feature is off it
@@ -315,6 +466,7 @@ export function startPhone({ stateDir, settings, port = 8765, host = LOOPBACK, d
     server.listen(port, LOOPBACK, () => {
       const addr = server.address();
       if (addr && typeof addr === "object") boundPort = addr.port;
+      ctx.port = boundPort;
       resolve();
     });
   });
