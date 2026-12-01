@@ -27,7 +27,12 @@
 // synchronous pickDevinModel() are untouched.
 
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { probeModel, chooseModel } from "./constance-modelprobe.mjs";
+import { launchCommand } from "./constance-agents.mjs";
+import { sandboxLaunch } from "./constance-sandbox.mjs";
 
 // Parse `devin models` text (the default human-readable listing) into
 // [{ id, name, family, note }]. Family headers look like `SWE-2 Flash
@@ -180,14 +185,29 @@ export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings
 }
 
 // The real Devin run behind the default probe: one headless `-p` turn pinned
-// to `model`, same flags Constance launches Devin with. Returns the
-// spawnSync-shaped { code, stdout, stderr } probeModel expects. Never throws.
+// to `model`, launched exactly the way a Devin job is — launchCommand's argv
+// (the same skip-permissions flags, nothing more) inside sandboxLaunch's
+// bubblewrap box. The probe has no repo, so its project folder and job tmp
+// are fresh empty mktemp dirs, removed afterwards. Returns the spawnSync-shaped
+// { code, stdout, stderr } probeModel expects. Never throws.
 function devinProbeRun(agent, model, prompt) {
-  const r = spawnSync("devin", [
-    "--permission-mode", "dangerous", "--respect-workspace-trust", "false",
-    "--model", model, "-p", prompt,
-  ], { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "pipe"] });
-  return { code: r.status, stdout: String(r.stdout || ""), stderr: String(r.stderr || "") };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "constance-devin-probe-"));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "constance-devin-probe-tmp-"));
+  try {
+    const argv = launchCommand(agent, prompt, { model });
+    if (!argv) return { code: 1, stdout: "", stderr: `${agent} has no launch command` };
+    const box = sandboxLaunch(argv, { agent, dir, tmp, env: process.env, keyringAgents: [] });
+    const r = spawnSync(box.cmd[0], box.cmd.slice(1), {
+      cwd: dir, env: box.env, encoding: "utf8", timeout: 60000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    return { code: r.status, stdout: String(r.stdout || ""), stderr: String(r.stderr || "") };
+  } catch (e) {
+    return { code: 1, stdout: "", stderr: String(e && e.message ? e.message : e) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }
 
 // Default probe: probeModel with a real `devin` run. Injected in tests.
