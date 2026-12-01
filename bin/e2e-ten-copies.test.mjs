@@ -159,6 +159,16 @@ try {
     await sleep(300);
   }
 
+  // Ten copies finishing together used to race their landings: each merge
+  // moved the branch under the others' retests until one was refused "branch
+  // kept moving during landing" and re-armed. The landing queue means zero
+  // occurrences — no such log line and no job ever re-armed.
+  const logFile = path.join(storeDir, "log.jsonl");
+  const logText = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
+  const collisions = logText.split("\n").filter((l) => l.includes("kept moving"));
+  assert.equal(collisions.length, 0, `landings collided: ${collisions.join(" | ").slice(0, 400)}`);
+  for (const j of devinJobs()) assert.ok(!j.landRearms, `job ${j.id} was re-armed ${j.landRearms}x after a kept-moving landing`);
+
   const merges = git("log", "--merges", "--format=%H").split("\n").filter(Boolean);
   assert.equal(merges.length, 10, `expected 10 merge commits, got ${merges.length}`);
   for (const c of merges) {
