@@ -97,3 +97,21 @@ Runner-up, for the record: each review step injects up to 10 job packets
 message, re-read every turn. And every step is a fresh session whose startup
 the code itself prices at "~70K tokens" (`constance-steps.mjs:87`), paid once
 per step per turn-zero.
+
+## `C status --brief` (job 1534)
+
+Implemented the cut above as `statusBrief()` in
+`bin/constance-statusview.mjs`, reached via `node bin/constance.mjs status
+--brief` (intercepted in `bin/constance.mjs` next to `doctor`/`joblog`, since
+the command table lives in `constance-commands.mjs`). It runs the same
+`statusPayload()` — same sweep and side effects — then prints only `{goal
+(handoff memory dropped), checklist, practice, jobs, closed}`: in-flight jobs
+(waiting/running/held) as `{id, agent, item, title, status}`, every ended
+status as a count. Logs, signals, agents, pace, tokens, board, queue and
+overview stay panel-only.
+
+Measured on the test fixture (`bin/constance-status.brief.test.mjs`: a running
+goal, 150 finished jobs with ~400-char task+summary each, 3 in-flight jobs):
+**313,719 → 3,617 bytes** (~87× smaller; a second run measured 314,606 →
+3,469). Repointing the lead's prompts at `--brief` is a separate job — the
+`C status` suggestions live in `constance-driverloop.mjs`/`constance-handoff.mjs`.
