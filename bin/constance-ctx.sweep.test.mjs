@@ -16,6 +16,7 @@ assert.ok(root, "scratch root");
 const fakeHome = path.join(root, "home"), state = path.join(root, "state");
 fs.mkdirSync(fakeHome, { recursive: true }); fs.mkdirSync(state, { recursive: true });
 process.env.HOME = fakeHome; process.env.XDG_STATE_HOME = state;
+delete process.env.CONSTANCE_INSTANCE;
 
 const { store, sweepOrphanJobTmps } = await import("./constance-ctx.mjs");
 
