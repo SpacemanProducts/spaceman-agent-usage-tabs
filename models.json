@@ -4,7 +4,7 @@
   "Live data always comes first: models an agent reports using, and (where the CLI has a list command) models its own CLI lists, are added automatically.",
   "Each entry: name (shown), match (optional extra id prefixes; dots and dashes are equivalent), unavailableOn (plan labels, e.g. Free), removing (YYYY-MM-DD or YYYY-MM when a removal is announced), note (free text, not shown).",
   "State rules: used = recent tokens; zero = usable but unused (dimmed, 0); unavailable = the plan can't use it (dimmed, 'unavailable'). If an agent's CLI lists its models, any known model missing from that list is unavailable.",
-  "Updated 2026-11-21.",
+  "Updated 2026-11-30 (Antigravity entries rechecked against antigravity.google/docs/models).",
   "The 'plans' section holds plan and free-tier notes (changeable; edit freely). A note is shown only when the agent's own tool reports a source (a login, a usage command, a models list); notes never invent numbers. freeNote shows when the tool reports a free plan (or, for OpenCode, lists free models);"
  ],
  "agents": {
@@ -40,58 +40,57 @@
    "models": [
     {
      "name": "Gemini 4 Carbon",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
+     "note": "On Google AI Pro and Ultra per antigravity.google/docs/models (checked 2026-11-30); not on Free/AI Plus."
     },
     {
      "name": "Gemini 4 Argon",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only. Google removes it 2026-11-30 per the 1.59 goal spec, checked 2026-11-27; agy's live list decides.",
-     "removing": "2026-11-30"
+     "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
     },
     {
      "name": "Gemini 4 Hydrogen",
-     "note": "Reported to stay on Free/AI Plus, but not in agy's live list for a Free account on Nov 21 2026, so it shows unavailable."
+     "note": "The only model on Free and Google AI Plus (the default there); also on Pro and Ultra. Thinking levels Low/Medium/High plus Extra (CLI 'xhigh') per antigravity.google/docs/models, checked 2026-11-30."
     },
     {
-     "name": "Gemini 4 Neon"
+     "name": "Gemini 4 Neon",
+     "note": "On Google AI Pro and Ultra per antigravity.google/docs/models (checked 2026-11-30); not on Free/AI Plus. Thinking levels Low/Medium/High plus Extra (CLI 'xhigh')."
     },
     {
      "name": "Orchestrator Carbon",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
+     "note": "Not named on antigravity.google/docs/models as of 2026-11-30 (the page lists 'Orchestrator' for Pro and Ultra); paid-tier."
     },
     {
      "name": "Orchestrator Argon",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
+     "note": "Not named on antigravity.google/docs/models as of 2026-11-30 (the page lists 'Orchestrator' for Pro and Ultra); paid-tier."
     },
     {
      "name": "Gemini 3.8 Flash",
-     "note": "Google removes it 2026-11-30 per the 1.59 goal spec, checked 2026-11-27; agy's live list decides.",
-     "removing": "2026-11-30"
+     "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
     },
     {
      "name": "Gemini 3.7 Flash",
-     "note": "Reported Gemini Enterprise only in Antigravity; Gemini API retirement is 2027-01-28."
+     "note": "Enterprise-only in Antigravity per antigravity.google/docs/models (checked 2026-11-30); Gemini API retirement is 2027-01-28."
     },
     {
      "name": "Gemini 3.1 Pro",
-     "note": "Unverified: one user-forum post says it was removed from Antigravity's selector Oct 12 2026; another source says Enterprise-only. Not in agy's live list, so it shows unavailable."
+     "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
     },
     {
      "name": "Claude Sonnet 5.5",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
+     "note": "On Google AI Pro and Ultra as a thinking model per antigravity.google/docs/models (checked 2026-11-30)."
     },
     {
      "name": "Claude Opus 5.5",
-     "note": "Reported paid-tier (Pro/Ultra/Enterprise) only."
+     "note": "On Google AI Pro and Ultra as a thinking model per antigravity.google/docs/models (checked 2026-11-30)."
     },
     {
      "name": "Claude Sonnet 4.6",
      "removing": "2026-11-30",
-     "note": "Removal date announced as Nov 2, then Nov 18, now Nov 30 2026. The Nov 30 date comes from a community post on the Google AI Developers Forum, not an official Google page, so it may move again: agy's live list is the truth (still listed on Nov 22 2026). Claude Sonnet 4.6."
+     "note": "No longer listed on antigravity.google/docs/models as of 2026-11-30; agy's live list decides."
     },
     {
      "name": "Claude Opus 4.6",
      "removing": "2026-11-30",
-     "note": "Removal date announced as Nov 2, then Nov 18, now Nov 30 2026. The Nov 30 date comes from a community post on the Google AI Developers Forum, not an official Google page, so it may move again: agy's live list is the truth (still listed on Nov 22 2026). Claude Opus 4.6."
+     "note": "No longer listed on antigravity.google/docs/models as of 2026-11-30; agy's live list decides."
     },
     {
      "name": "GPT-OSS-120b",
@@ -99,11 +98,12 @@
       "gpt-oss-120b"
      ],
      "removing": "2026-11-30",
-     "note": "Removal date announced as Nov 2, then Nov 18, now Nov 30 2026. The Nov 30 date comes from a community post on the Google AI Developers Forum, not an official Google page, so it may move again: agy's live list is the truth (still listed on Nov 22 2026). GPT-OSS-120b (every plan)."
+     "note": "No longer listed on antigravity.google/docs/models as of 2026-11-30; agy's live list decides."
     }
    ],
    "removed": [
-    "Gemini 3.6 Flash: Gemini API retirement 2026-11-19, replacement Gemini 3.8 Flash (third-party lifecycle calendar); absent from agy's live list. Dropped 2026-11-21."
+    "Gemini 3.6 Flash: Gemini API retirement 2026-11-19, replacement Gemini 3.8 Flash (third-party lifecycle calendar); absent from agy's live list. Dropped 2026-11-21.",
+    "Claude Sonnet 4.6, Claude Opus 4.6, GPT-OSS-120b: no longer on antigravity.google/docs/models as of 2026-11-30 (kept above with removing dates until agy's live list confirms)."
    ]
   },
   "grok": {

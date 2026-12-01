@@ -287,6 +287,10 @@ async function landCopy(j, id) {
       };
     },
     withMergeLock: (fn) => withMergeLock(fn, { waitMs: 60 * 60 * 1000, pollMs: 200 }),
+    // Whole landings queue on a state-dir lock (constance-autolandrun.mjs
+    // withLandingQueue): copies finishing together take turns, so one
+    // landing's merges can't keep moving the branch under the next's retests.
+    landingLock: path.join(store.dir, "landing.lock"),
     // runLanding's "Already up to date" guard: the repo's HEAD read inside the
     // merge lock, right before the merge — same check selfMerge() does.
     repoHead: (repo) => safeGit(repo, ["rev-parse", "HEAD"]).stdout.trim(),

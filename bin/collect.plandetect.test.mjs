@@ -35,10 +35,13 @@ const PLAN_IDS = ["claude", "codex", "grok", "antigravity", "copilot"];
 const PLANDETECT_KEYS = ["plan", "name", "known", "candidates", "why", "pickedByYou", "source", "missing", "checkedAt"];
 
 // Same scratch-env recipe as collect.deep.test.mjs: fake bins on PATH make
-// isInstalled() see them, the omarchy helpers are shadowed so builtin records
-// stay exactly as written and no account list leaks in, DBUS/XDG_RUNTIME are
-// dead so keyring/secret-tool can never answer, and live-models.json is
-// pre-seeded fresh so `agy models` is never spawned.
+// isInstalled() see them, PATH is ONLY the stub dir (collect.mjs falls back
+// to /usr/local/bin and /usr/bin only when PATH is unset or empty, so real
+// CLIs like opencode — which can hang — never resolve), `node` is symlinked
+// in for the collector's own `node` spawns, the omarchy helpers are shadowed
+// so builtin records stay exactly as written and no account list leaks in,
+// DBUS/XDG_RUNTIME are dead so keyring/secret-tool can never answer, and
+// live-models.json is pre-seeded fresh so `agy models` is never spawned.
 function makeEnv(tag, { fakes = [] } = {}) {
   const dir = mkTmp(tag);
   const home = path.join(dir, "home");
@@ -57,6 +60,7 @@ function makeEnv(tag, { fakes = [] } = {}) {
     ...Object.fromEntries(fakes.map((b) => [b, "#!/bin/sh\nexit 0\n"])),
   };
   for (const [b, src] of Object.entries(scripts)) fs.writeFileSync(path.join(fakeBin, b), src, { mode: 0o755 });
+  fs.symlinkSync(process.execPath, path.join(fakeBin, "node"));
   fs.writeFileSync(path.join(outDir, "live-models.json"),
     JSON.stringify({ antigravity: { at: Date.now(), models: [{ id: "m", name: "M" }] } }));
   const env = {
@@ -72,7 +76,7 @@ function makeEnv(tag, { fakes = [] } = {}) {
     CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(dir, "agy-home"),
-    PATH: `${fakeBin}:/usr/bin:/bin`,
+    PATH: fakeBin,
   };
   return { dir, home, xdg, fakeBin, outDir, builtinDir, env };
 }

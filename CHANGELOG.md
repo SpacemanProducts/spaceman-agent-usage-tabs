@@ -3,6 +3,17 @@
 One short entry per feature release, newest first; small fix versions are folded into the release
 they belong to. The full history, patch by patch, is in git (`git log`).
 
+## 1.62.0 - 2026-12-01
+
+- **Phone-added goals wait for laptop approval** (`bin/constance-phone.mjs`, `PanelConstanceBoard.qml`): a goal sent from the phone lands in the queue but does not run until approved on the laptop (`goals add --source phone`); the phone status still strips paths and emails before anything leaves the machine, and the phone server now rejects a Host header that isn't localhost.
+- **Keyring login delivery, proven against a fake secret service** (`bin/constance-keyring-login.mjs`, `bin/constance-handouts.keyringdest.test.mjs`): each agent's keyring secret reaches its sandbox as an env var or a 0600 file — read on the host only, redacted anywhere it could be printed, wiped when the job ends — and the delivery paths are tested end to end against a fake `secretservice`.
+- **The Devin model switch is proven inside the sandbox** (`bin/devin-model.mjs`, the probe in `jobLaunchOpts`): before Devin moves to a different launch model, a one-word probe runs through its own CLI in the same sandbox; on failure the last working model stays and the reason is logged.
+- **Agents held back by a setting are visible** (`bin/constance-agents.mjs` `judge()`): an installed, signed-in agent missing only an opt-in (like a keyring setting) shows on her board with the exact setting it needs, instead of looking absent.
+- **The scoreboard keeps its history across goals** (`bin/constance-outcomes.mjs`): an append-only `outcomes.jsonl` records every finished job's result so the Today/This week ranges still count past goals; practice runs are never recorded.
+- **Antigravity's catalog is past the 2026-11-30 removal date** (`model-catalog.json`): the announced date has passed, and per the live-list rule the entries stay exactly as long as `agy models` still lists them.
+- **Auto-landings queue instead of colliding** (`bin/constance-landing.mjs`): concurrent copies' landings line up so they can't merge over each other, and a landing that loses the rebase race retries on a short back-off instead of giving up.
+- **Flaky-test fixes and lead cost measurement**: the landing re-arm path, collector PATH stubs, keyring proofs, quota-pool probes and live-model-list refresh triggers all got real coverage; `docs/leverage-1.62.md` measures Lead Chef tokens per 1% of Session use.
+
 ## 1.61.0 - 2026-11-30
 
 - **1.61.1: tests and benchmarks never write inside the plugin folder** (`bin/scratch-root.mjs`): the shell reloads every plugin on any write under `~/.config/omarchy/plugins/`, and test worlds that fell back to the checkout (`.cthome.testkit-*`, `.opus-bench-home`, `constance-hodrive-*`) reloaded the bar thousands of times a minute until it froze. Every scratch fallback now goes through `makeScratchDir`/`insidePluginsDir` (/var/tmp, ~/.cache, or a checkout that is not the live plugin folder); `bin/scratch-root.test.mjs` guards it.

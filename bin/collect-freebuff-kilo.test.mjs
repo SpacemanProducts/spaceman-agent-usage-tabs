@@ -6,14 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 
 // collect.mjs runs its whole collection at import time, so this test sets up a
 // scratch HOME/XDG first, then imports it once: the run doubles as the
-// end-to-end check (fake `kilo`/`freebuff` binaries on PATH, a fake kilo.db
-// and fake manicode run state) and `localUsageFields` is then exercised
-// directly with fake reader results.
+// end-to-end check (fake `kilo`/`freebuff` binaries plus helper stubs on a
+// stub-only PATH, a fake kilo.db and fake manicode run state) and
+// `localUsageFields` is then exercised directly with fake reader results.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "collect-fb-kilo-"));
 const home = path.join(tmp, "home");
-const xdg = path.join(tmp, "xdg");
 const fakeBin = path.join(tmp, "bin");
-const outDir = path.join(xdg, "omarchy", "agent-usage-tabs");
+const outDir = path.join(home, ".local", "state", "omarchy", "agent-usage-tabs");
 fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
 fs.mkdirSync(outDir, { recursive: true });
 fs.mkdirSync(fakeBin, { recursive: true });
@@ -23,6 +22,15 @@ fs.writeFileSync(path.join(outDir, "live-models.json"),
 for (const b of ["kilo", "freebuff"]) {
   const f = path.join(fakeBin, b);
   fs.writeFileSync(f, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+}
+fs.symlinkSync(process.execPath, path.join(fakeBin, "node"));
+for (const [name, body] of [
+  ["omarchy-agent-account-list", "echo '[]'"],
+  ["omarchy-agent-usage-update", "exit 0"],
+  ["notify-send", "exit 0"],
+]) {
+  const f = path.join(fakeBin, name);
+  fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
 }
 
 // Kilo: a real (tiny) kilo.db with two assistant messages today. XDG_DATA_HOME
@@ -52,14 +60,27 @@ fs.writeFileSync(path.join(chatDir, "run-state.json"), JSON.stringify({
 }));
 
 process.env.HOME = home;
-process.env.XDG_STATE_HOME = xdg;
+delete process.env.XDG_STATE_HOME;
 process.env.XDG_DATA_HOME = xdgData;
 process.env.XDG_RUNTIME_DIR = path.join(tmp, "xdg-runtime");
 process.env.DBUS_SESSION_BUS_ADDRESS = "unix:path=/nonexistent";
 process.env.CLAUDE_CONFIG_DIR = path.join(home, ".claude");
 process.env.GROK_HOME = path.join(home, ".grok");
 process.env.AGY_DIR = path.join(tmp, "agy-home");
-process.env.PATH = `${fakeBin}:/usr/bin:/bin`;
+process.env.PATH = fakeBin;
+
+// collect.mjs always appends /usr/local/bin and /usr/bin to its own PATH, so
+// hide executables there from its install check; only this test's stubs count.
+const realAccessSync = fs.accessSync;
+fs.accessSync = function accessSync(p, mode) {
+  const file = String(p);
+  if (typeof mode === "number" && (mode & fs.constants.X_OK) && (file.startsWith("/usr/bin/") || file.startsWith("/usr/local/bin/"))) {
+    const e = new Error(`ENOENT: no such file or directory, access '${file}'`);
+    e.code = "ENOENT";
+    throw e;
+  }
+  return realAccessSync.apply(this, arguments);
+};
 
 const { localUsageFields } = await import("./collect.mjs");
 

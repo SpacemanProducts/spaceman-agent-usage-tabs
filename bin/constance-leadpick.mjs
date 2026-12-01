@@ -57,7 +57,9 @@ export function defaultBrain(settings = {}, detected = []) {
 // --- name matching: canon ignores case, dashes/underscores, "(Thinking)"-style effort
 // suffixes and dots inside numbers, mirroring bin/model-catalog.mjs so a catalog name and
 // a live id/name line up ("Claude Opus 5.5 (thinking)" == "claude-opus-5-5-thinking").
-const EFFORT = "(?:low|medium|high|xhigh|max|thinking)";
+// "extra" is agy's display name for the xhigh level on Neon and Hydrogen
+// (antigravity.google/docs/models, checked 2026-11-30), same as model-catalog.mjs.
+const EFFORT = "(?:low|medium|high|xhigh|max|thinking|extra)";
 const canon = (s) => String(s ?? "")
   .toLowerCase()
   .replace(new RegExp(`\\((?:${EFFORT})\\)`, "g"), " ")

@@ -13,6 +13,19 @@ Column {
   readonly property var panelRoot: root
   property var keyCatcher
   property var goalArea
+  // judge() flags an installed, signed-in agent whose only blocker is a settings
+  // switch with needsSetting {why, setting}: those stay visible under NEEDS A
+  // SETTING instead of the collapsed CAN'T USE list (constanceGroups.cant minus them).
+  readonly property var constanceSettingRows: {
+    var out = [], cant = root.constanceGroups ? root.constanceGroups.cant : []
+    for (var i = 0; i < cant.length; i++) if (cant[i] && cant[i].needsSetting) out.push(cant[i])
+    return out
+  }
+  readonly property var constanceCantRows: {
+    var out = [], cant = root.constanceGroups ? root.constanceGroups.cant : []
+    for (var i = 0; i < cant.length; i++) if (!cant[i] || !cant[i].needsSetting) out.push(cant[i])
+    return out
+  }
   width: parent.width
   spacing: Style.space(14)
 
@@ -140,6 +153,7 @@ Column {
         : (modelData.available ? "free: " : "")
           + (modelData.resetsAt ? (modelData.blockTitle ? modelData.blockTitle + ": " : "") + modelData.reason + " · " + root.countdown(modelData.resetsAt)
                                 : modelData.reason)
+          + (modelData.needsSetting && !modelData.needsSetting.label ? " · turn it on in Settings" : "")
       color: job ? root.foreground : root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
@@ -303,7 +317,7 @@ Column {
         required property var modelData
         required property int index
         width: parent.width
-        height: Math.max(qText.implicitHeight + qDir.implicitHeight + Style.space(2), qBtns.height)
+        height: Math.max(qText.implicitHeight + qDir.implicitHeight + (qWait.visible ? qWait.implicitHeight + Style.space(2) : 0) + Style.space(2), qBtns.height)
         Text {
           id: qNum
           anchors.left: parent.left
@@ -343,11 +357,26 @@ Column {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
+        Text {
+          id: qWait
+          anchors.left: qText.left
+          anchors.right: qText.right
+          anchors.top: qDir.bottom
+          anchors.topMargin: Style.space(2)
+          visible: modelData.needsApproval === true
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          text: "waiting for your approval"
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
         Row {
           id: qBtns
           anchors.right: parent.right
           anchors.top: parent.top
           spacing: Style.space(4)
+          MiniChip { visible: qRow.modelData.needsApproval === true; root: panelRoot; label: "Approve"; tip: "Let Constance start this goal"; onClicked: root.constanceGoals(["approve", qRow.modelData.id]) }
           MiniChip { root: panelRoot; label: "↑"; tip: "Move up"; opacity: qRow.index > 0 ? 1 : 0.35; onClicked: if (qRow.index > 0) root.constanceGoals(["move", qRow.modelData.id, "up"]) }
           MiniChip { root: panelRoot; label: "↓"; tip: "Move down"; opacity: qRow.index < root.constanceGoalQueue.goals.length - 1 ? 1 : 0.35; onClicked: if (qRow.index < root.constanceGoalQueue.goals.length - 1) root.constanceGoals(["move", qRow.modelData.id, "down"]) }
           MiniChip { root: panelRoot; label: "Edit"; tip: "Change its text or folder in the goal box"; on: root.constanceEditId === qRow.modelData.id; onClicked: root.editQueuedGoal(qRow.modelData) }
@@ -1103,13 +1132,28 @@ Column {
       font.pixelSize: Style.font.caption
     }
 
+    PanelSectionHeader { width: parent.width; text: "NEEDS A SETTING" }
+    Repeater {
+      model: constanceSettingRows
+      ConstanceAgentRow { }
+    }
+    Text {
+      visible: constanceSettingRows.length === 0
+      width: parent.width
+      textFormat: Text.PlainText
+      text: "none"
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
     Item {
       width: parent.width
       height: cantHead.implicitHeight + Style.space(4)
       Text {
         id: cantHead
         textFormat: Text.PlainText
-        text: "CAN'T USE (" + root.constanceGroups.cant.length + ") " + (root.constanceCantOpen ? "▾" : "▸")
+        text: "CAN'T USE (" + constanceCantRows.length + ") " + (root.constanceCantOpen ? "▾" : "▸")
         color: Qt.darker(root.foreground, 1.4)
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -1124,11 +1168,11 @@ Column {
       }
     }
     Column {
-      visible: root.constanceCantOpen && root.constanceGroups.cant.length > 0
+      visible: root.constanceCantOpen && constanceCantRows.length > 0
       width: parent.width
       spacing: Style.space(4)
       Repeater {
-        model: root.constanceGroups.cant
+        model: constanceCantRows
         ConstanceAgentRow { }
       }
     }

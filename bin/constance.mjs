@@ -5,7 +5,9 @@
 // calls from her own shell:
 //
 //   start --dir D --goal TEXT   new goal (refused while one is active); starts the driver in the background
-//   status                      JSON for the panel: goal, jobs, agents, pace, log
+//   status [--brief]            JSON for the panel: goal, jobs, agents, pace, log;
+//                               --brief keeps only goal, checklist, practice and the
+//                               in-flight jobs (for the lead's prompts, not the panel)
 //   remote                      write the phone-safe status summary to remote-status.txt (prints the path)
 //   agents | pace | jobs        what she reads before every handoff
 //   delegate --agent ID --task TEXT [--files a,b]   hand one task to one free agent (re-checks it first;
@@ -24,8 +26,9 @@
 //                               her per-job launch log (already redacted, never tokens):
 //                               print it, or write the same text to FILE — never inside the
 //                               plugin folder, where a write would reload the shell
-//   goals [add --goal T --dir D | rm ID | edit ID [--goal T] [--dir D] | move ID up|down|top|N | next]
-//                               the owner's goal queue (the panel's GOAL QUEUE); no subcommand lists it
+//   goals [add --goal T --dir D [--source phone] | approve ID | rm ID | edit ID [--goal T] [--dir D] | move ID up|down|top|N | next]
+//                               the owner's goal queue (the panel's GOAL QUEUE); no subcommand lists it.
+//                               --source phone marks the goal needsApproval: it never starts until "goals approve ID"
 //   note TEXT                   a line in the owner's log
 //   takeover ID                 "Give it to Opus": stop job ID's worker and let Opus (claude) finish it in
 //                               the same folder, with the partial diff and the last 50 log lines
@@ -66,14 +69,16 @@ import { suiteLaunch } from "./constance-sandbox.mjs";
 import { tokenMeter, matchJobs } from "./constance-tokens.mjs";
 import { parseItems, parseItemArg, checklist } from "./constance-checklist.mjs";
 import { goalRecord } from "./constance-board.mjs";
-import { readGoalQueue, addGoal, removeGoal, editGoal, moveGoal, takeNext, resumeQueue, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
+import { readGoalQueue, addGoal, approveGoal, removeGoal, editGoal, moveGoal, takeNext, resumeQueue, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
 import { bestReturnLesson } from "./constance-leverage.mjs";
-import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
+import { recordOutcomes } from "./constance-outcomes.mjs";
+import { keepTokens, leverageView, bindStatusDeps, statusBrief } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
 import { pauseAgent } from "./constance-pauses.mjs";
 import { judgeResult } from "./agy-headless.mjs";
+import { refreshModels } from "./refresh-models.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, landingRearmDue, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
@@ -164,7 +169,14 @@ function sweep() {
       if (refusalFail(j)) { dropJobTmp(j); continue; }
       commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
-    finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
+    // A finished run's own log is the freshest evidence its agent's live model
+    // list went stale (the worker was handed a model the CLI rejected), so the
+    // last 64 KB goes to refreshModels(), which refetches only when the report
+    // says so or a catalog removal date passed. It sits in the finally so every
+    // finished job — including the early-continue failures above — gets it,
+    // and refreshFinishedModels swallows every error: it can never break the
+    // sweep or skip the guard, which already ran inside the try.
+    finally { refreshFinishedModels(j); store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
   }
   // Whoever's sweep sees the finish logs the return — status polls can beat `wait` to it.
   for (const j of changed) store.log({ kind: "returned", job: j.id, agent: j.agent, worker: j.worker, account: j.account?.label || "", text: j.summary + (j.commit ? ` (commit ${j.commit.slice(0, 9)})` : "") });
@@ -176,6 +188,16 @@ function sweep() {
   checkStuck();
   fillSlots();
   return changed;
+}
+
+// Hand one finished job's log tail to refresh-models.mjs: it forces a live
+// model-list refetch only when the report says the agent rejected the model it
+// was given, or a catalog removal date passed since the cached fetch. Agents
+// without a live list (and jobs with no log) return immediately. Every failure
+// is swallowed — a model refresh is a nicety, never a reason to break a sweep.
+function refreshFinishedModels(j) {
+  try { refreshModels(j.agent, { report: tailFile(j.log, 65536), env: ENV }); }
+  catch {}
 }
 
 // ---------------------------------------------------------------- full-suite watchdog
@@ -599,6 +621,16 @@ function handoffCmd() {
   process.stdout.write(`${r.file}\n\n${r.text}`);
 }
 
+// --goal's value is verbatim goal text: the argv element right after --goal,
+// even when it looks like a flag ("--new", "--dir"). Flag lookups skip that
+// one position so goal text is never read back as an option.
+const goalText = () => { const i = process.argv.indexOf("--goal"); return i >= 0 ? String(process.argv[i + 1] ?? "") : ""; };
+const flagArg = (name, fallback = "") => {
+  const gi = process.argv.indexOf("--goal");
+  for (let i = 0; i < process.argv.length - 1; i++) if (i !== gi && i !== gi + 1 && process.argv[i] === name) return process.argv[i + 1] ?? fallback;
+  return fallback;
+};
+
 // ---------------------------------------------------------------- the goal and the driver
 // The project folder for a goal: --dir, or a "+ New project" name made in ~/Projects. Throws with a
 // human reason when it can't be used (never the home folder itself).
@@ -634,6 +666,10 @@ const siblingsExist = () => INSTANCES.map((i) => instStateDir(i, stateDir())).fi
 
 // Make `text` in `dir` the current goal (refused while one is active). `from` is the queued goal's id.
 function beginGoal(text, dir, extra = {}) {
+  // The goal that just ended keeps its jobs only in the outcomes log once a
+  // fresh goal clears the job list below, so record them first (a still
+  // running/paused goal records nothing — its jobs aren't final yet).
+  try { const prev = store.read(); recordOutcomes(store.dir, prev.jobs, prev.goal); } catch {}
   const res = store.update((s) => {
     if (s.goal && ["running", "paused"].includes(s.goal.status)) return { busy: s.goal };
     s.goal = { id: randomUUID().slice(0, 8), text, dir, items: parseItems(text), status: "running", session: randomUUID(), startedAt: Date.now(), started: false, ...extra };
@@ -646,10 +682,10 @@ function beginGoal(text, dir, extra = {}) {
 }
 
 function startGoal() {
-  const text = arg("--goal").trim();
+  const text = goalText().trim();
   if (!text) fail("Tell Constance a goal first.");
   let dir;
-  try { dir = resolveDir(arg("--dir"), arg("--new")); } catch (e) { fail(e.message); }
+  try { dir = resolveDir(flagArg("--dir"), flagArg("--new")); } catch (e) { fail(e.message); }
   // With a sibling instance's state dir on disk the goal's repo is claimed for
   // this instance before it starts, so two Constances never work the same
   // repository at once. A lone instance skips this entirely.
@@ -704,20 +740,30 @@ function goalsCmd() {
   const sub = process.argv[3], id = process.argv[4];
   try {
     if (sub === "add") {
-      const text = arg("--goal").trim();
-      const g = addGoal(store.dir, { text, dir: resolveDir(arg("--dir"), arg("--new")) });
-      store.log({ kind: "queue", text: `Goal queued: ${g.text.split("\n")[0].slice(0, 100)} (in ${g.dir})` });
+      const text = goalText().trim();
+      // --source phone (the phone server's addGoal) queues the goal needing the
+      // owner's approval on the laptop: it is stored with needsApproval and
+      // never starts by itself — not here, not in the driver, not on resume.
+      const needsApproval = flagArg("--source") === "phone";
+      const g = addGoal(store.dir, { text, dir: resolveDir(flagArg("--dir"), flagArg("--new")), needsApproval });
+      store.log({ kind: "queue", text: `Goal queued${needsApproval ? " (waiting for approval on the laptop)" : ""}: ${g.text.split("\n")[0].slice(0, 100)} (in ${g.dir})` });
       // Nothing running: the owner adding a goal is the go-ahead, so start it now.
       const cur = store.read().goal, q = readGoalQueue(store.dir);
-      if (!cur || !["running", "paused"].includes(cur.status)) {
+      if (!needsApproval && (!cur || !["running", "paused"].includes(cur.status))) {
         if (!q.paused && !q.ownerPaused && q.goals.length === 1) return startNextNow();
       }
-      return out(`Queued: ${g.text.split("\n")[0].slice(0, 100)}${q.ownerPaused ? " (the queue is paused: it waits for Resume queue)" : ""}`);
+      const wait = needsApproval ? " (waiting for your approval on the laptop)" : q.ownerPaused ? " (the queue is paused: it waits for Resume queue)" : "";
+      return out(`Queued: ${g.text.split("\n")[0].slice(0, 100)}${wait}`);
+    }
+    if (sub === "approve") {
+      const g = approveGoal(store.dir, id);
+      store.log({ kind: "queue", text: `Goal approved: ${g.text.split("\n")[0].slice(0, 100)}` });
+      return out(`Approved: ${g.text.split("\n")[0].slice(0, 100)} — it starts when the goal before it ends well, or now with "goals next".`);
     }
     if (sub === "rm") { const g = removeGoal(store.dir, id); store.log({ kind: "queue", text: `Goal removed from the queue: ${g.text.split("\n")[0].slice(0, 100)}` }); return out("removed"); }
     if (sub === "edit") {
-      const text = process.argv.includes("--goal") ? arg("--goal") : undefined;
-      const dir = arg("--dir") || arg("--new") ? resolveDir(arg("--dir"), arg("--new")) : "";
+      const text = process.argv.includes("--goal") ? goalText() : undefined;
+      const dir = flagArg("--dir") || flagArg("--new") ? resolveDir(flagArg("--dir"), flagArg("--new")) : "";
       editGoal(store.dir, id, { text, dir }); return out("edited");
     }
     if (sub === "move") { moveGoal(store.dir, id, process.argv[5]); return out("moved"); }
@@ -730,14 +776,15 @@ function goalsCmd() {
     if (sub === "resume") {
       const q = releaseQueue(store.dir);
       store.log({ kind: "queue", text: "Queue resumed." });
-      // Nothing running and nothing stopping it: the next goal starts now, as it would have.
+      // Nothing running and nothing stopping it: the next goal starts now, as it would have —
+      // unless every queued goal still waits for the owner's approval.
       const cur = store.read().goal;
-      if ((!cur || !["running", "paused"].includes(cur.status)) && !q.paused && q.goals.length) return startNextNow();
+      if ((!cur || !["running", "paused"].includes(cur.status)) && !q.paused && q.goals.some((g) => g.needsApproval !== true)) return startNextNow();
       return out(`Queue resumed.${q.paused ? ` It is still stopped for you: ${q.paused} Press Start next when ready.` : ""}`);
     }
   } catch (e) { fail(e.message); }
   const q = readGoalQueue(store.dir);
-  out(q);
+  out({ ...q, goals: q.goals.map((g) => (g.needsApproval === true ? { ...g, waiting: "waiting for your approval on the laptop" } : g)) });
 }
 // The owner's "Start next": clears a stopped queue and starts the first goal.
 function startNextNow() {
@@ -745,7 +792,10 @@ function startNextNow() {
   if (cur && ["running", "paused"].includes(cur.status)) fail("She is already on a goal; the next one starts when it ends.");
   if (readGoalQueue(store.dir).ownerPaused) fail("The queue is paused: press Resume queue to start the next goal.");
   const next = takeNext(store.dir, { force: true });
-  if (!next) fail("The goal queue is empty.");
+  if (!next) {
+    if (readGoalQueue(store.dir).goals.some((g) => g.needsApproval === true)) fail("The next goal is waiting for your approval on the laptop — approve it with \"goals approve ID\" first.");
+    fail("The goal queue is empty.");
+  }
   let dir;
   try { dir = resolveDir(next.dir); } catch (e) { const back = addGoal(store.dir, next); moveGoal(store.dir, back.id, "top"); fail(e.message); }
   const res = beginGoal(next.text, dir, { fromQueue: next.id });
@@ -1059,6 +1109,10 @@ if (process.argv[1] === SELF) {
   else if (cmd === "doctor") doctorCmd();
   else if (cmd === "uninstall") uninstallCmd();
   else if (cmd === "joblog") joblogCmd();
+  // `status --brief` is the lead's slim read (constance-statusview.statusBrief);
+  // intercepted here like doctor/joblog because the command table lives in
+  // constance-commands.mjs. Plain `status` still goes through dispatch().
+  else if (cmd === "status" && process.argv.slice(3).includes("--brief")) statusBrief();
   else await dispatch(cmd, {
     start: startGoal, drive: driveCmd, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,

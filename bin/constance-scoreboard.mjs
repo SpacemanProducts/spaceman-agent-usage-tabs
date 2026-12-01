@@ -3,9 +3,20 @@
 // entries. Pure functions with injected inputs (jobs, now, tz); the board calls
 // it with the jobs the store already read. Practice jobs never count.
 //
+// Today and This week also count the outcomes log (constance-outcomes.mjs):
+// beginGoal deletes a finished goal's jobs from jobs.json when the next goal
+// starts, so without the log a new goal would erase the old one's scores. For
+// each clock range the tally is jobs.json entries plus outcome lines plus
+// jobs rebuilt from the state dir's proving files (job-log.jsonl finish lines,
+// log.jsonl review entries), deduped by job id — jobs.json wins, then the
+// outcomes log, then the rebuild. Fields the sources don't prove stay absent
+// so the honest "not available" notes apply instead of guesses.
+//
 // Honest numbers: a metric that can't be computed for even one job in a row
 // (tokens or time missing on some job, model unrecorded) is reported as null
 // with a "<field> not available for N jobs" note — never silently zeroed.
+import { readOutcomes, recoveredJobs, outcomeToJob, defaultStateDir } from "./constance-outcomes.mjs";
+
 export const RANGES = ["goal", "today", "week"];
 export const RANGE_LABELS = { goal: "This goal", today: "Today", week: "This week" };
 export const rangeLabel = (range) => RANGE_LABELS[range] || String(range || "");
@@ -83,6 +94,30 @@ export function scoreboardJobs(jobs, opts = {}) {
   return (Array.isArray(jobs) ? jobs : []).filter((j) => j && !isPractice(j) && inRange(j, { ...opts, range }));
 }
 
+// The jobs a clock range (today/week) counts beyond jobs.json: outcome lines
+// from constance-outcomes.mjs plus jobs rebuilt from the state dir's proving
+// files, deduped by id against `jobs` and each other (jobs.json first, then
+// outcomes, then the rebuild — earlier sources win). `opts.stateDir` picks the
+// state dir (default: this Constance instance's); `opts.extraJobs` injects the
+// combined list directly for tests. A missing state dir yields nothing.
+function clockExtras(jobs, opts, from) {
+  if (opts.extraJobs !== undefined) return Array.isArray(opts.extraJobs) ? opts.extraJobs : [];
+  const dir = opts.stateDir || defaultStateDir();
+  const seen = new Set();
+  for (const j of Array.isArray(jobs) ? jobs : []) if (j && j.id != null) seen.add(String(j.id));
+  const out = [];
+  const take = (list) => {
+    for (const j of list) {
+      if (!j || j.id == null || seen.has(String(j.id))) continue;
+      seen.add(String(j.id));
+      out.push(j);
+    }
+  };
+  take(readOutcomes(dir).map(outcomeToJob).filter(Boolean));
+  take(recoveredJobs(dir, from ?? 0, seen));
+  return out;
+}
+
 // One row's counts. `key(j)` picks the model label; agent rows pass null and
 // get model: null ("all models"), per-model rows get the model string or
 // "unknown" when the job never recorded one.
@@ -123,7 +158,11 @@ const byJobsThenName = (a, b) => b.jobs - a.jobs || (a.agent < b.agent ? -1 : a.
 export function scoreboard(jobs, opts = {}) {
   const range = opts.range || "goal";
   if (!RANGES.includes(range)) throw new Error(`unknown scoreboard range: ${range}`);
-  const list = scoreboardJobs(jobs, { ...opts, range });
+  let list = scoreboardJobs(jobs, { ...opts, range });
+  if (range !== "goal") {
+    const extras = clockExtras(jobs, opts, rangeStart(range, opts));
+    if (extras.length) list = list.concat(scoreboardJobs(extras, { ...opts, range }));
+  }
   const agents = new Map(); // agent -> { all: [], models: Map<key, jobs> }
   for (const j of list) {
     const agent = String(j.agent || "unknown");

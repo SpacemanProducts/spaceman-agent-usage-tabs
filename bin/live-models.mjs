@@ -60,13 +60,16 @@ const LOGIN_HINT = /not (logged|signed) in|not authenticated|authentication requ
 
 // Returns [{id,name}] or null when the agent has no list command or it failed
 // and nothing is cached. `env` is the collector's PATH-extended environment.
-export function liveModels(agentId, { env, stateDir, now = Date.now(), run = defaultRun, onUnexpected } = {}) {
+// `force` skips the 6-hour cache hit and re-runs the CLI (refresh-models.mjs
+// sets it when a run rejected the model or a removal date just passed); a
+// failed forced run still falls back to the last good list below.
+export function liveModels(agentId, { env, stateDir, now = Date.now(), run = defaultRun, onUnexpected, force = false } = {}) {
   const spec = COMMANDS[agentId];
   if (!spec) return null;
   const file = path.join(stateDir, "live-models.json");
   let cache = {}; try { const c = JSON.parse(fs.readFileSync(file, "utf8")); if (c && typeof c === "object") cache = c; } catch {}
   const hit = cache[agentId];
-  if (hit && now - hit.at < TTL_MS && Array.isArray(hit.models)) return hit.models;
+  if (hit && !force && now - hit.at < TTL_MS && Array.isArray(hit.models)) return hit.models;
   const raw = run(spec.cmd, env);
   const models = PARSERS[spec.parser](raw);
   // Output that isn't a sign-in message but also isn't the expected list means

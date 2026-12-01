@@ -45,13 +45,23 @@ assert.deepEqual(catalogIds(), ids);
 assert.deepEqual(loadCatalog("/nonexistent.json"), { types: {}, agents: [], dropped: {} }, "a missing catalog is empty, not a crash");
 
 // ---- catalog agents you don't have stay off the bar, through the same "hide uninstalled" switch as the rest.
-// Run the real collector with nothing installed: every catalog agent must come out `installed: false`, and the panel
+// Run the real collector with no catalog agent installed: every catalog agent must come out `installed: false`, and the panel
 // only shows an uninstalled tab when that switch is turned off.
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "catalog-hide-"));
-const emptyBin = path.join(tmp, "bin"); fs.mkdirSync(emptyBin);
+const stubBin = path.join(tmp, "bin"); fs.mkdirSync(stubBin);
+// collect.mjs appends ~/.local/bin, the mise shims dir, /usr/local/bin and
+// /usr/bin to PATH itself, so the stub dir must shadow every command a collect
+// run can spawn by name (agent CLIs, gh, secret-tool, notify-send, omarchy-*);
+// a `node` symlink covers ownScript()'s `node` calls. Nothing real in /usr/bin
+// can then launch.
+const stub = (name, body = "exit 0") => { const p = path.join(stubBin, name); fs.writeFileSync(p, `#!/bin/sh\n${body}\n`); fs.chmodSync(p, 0o755); };
+fs.symlinkSync(process.execPath, path.join(stubBin, "node"));
+stub("omarchy-agent-account-list", "echo '[]'");
+stub("secret-tool", "exit 1");
+for (const c of ["notify-send", "omarchy-agent-usage-update", "agy", "grok", "opencode", "devin", "kiro-cli", "kilo", "codex", "amp", "gh"]) stub(c);
 const r = spawnSync(process.execPath, [path.join(here, "collect.mjs"), "--volume", "0", "--notify", "100"], {
   encoding: "utf8", timeout: 60000,
-  env: { PATH: emptyBin, HOME: tmp, XDG_STATE_HOME: path.join(tmp, "state"), XDG_CONFIG_HOME: path.join(tmp, "config") },
+  env: { PATH: stubBin, HOME: tmp, XDG_STATE_HOME: path.join(tmp, "state"), XDG_CONFIG_HOME: path.join(tmp, "config") },
 });
 const dataFile = path.join(tmp, "state/omarchy/agent-usage-tabs/data.json");
 assert.ok(fs.existsSync(dataFile), "the collector wrote data.json: " + String(r.stderr || r.error).slice(0, 300));

@@ -436,3 +436,31 @@ export function statusPayload() {
 }
 
 export function status() { out(statusPayload()); }
+
+// `status --brief`: the lead's cheap mid-goal read; the panel keeps the full
+// statusPayload() (and `remote`/`summary` keep their own views). Same sweep
+// and side effects, but the printed payload keeps only what a glance needs —
+// the goal (its `handoff` memory stays in handoff.md), the checklist, the
+// practice flag, each in-flight job as {id, agent, item, title, status}, and
+// a per-status count of the ended ones. Logs, signals, agents, pace, tokens,
+// board, queue and overview stay panel-only; `C job ID` has any single job's
+// full body. On a goal with hundreds of finished jobs this is a few KB
+// instead of the ~1 MB the full payload prints.
+const BRIEF_IN_FLIGHT = new Set(["waiting", "running", "held"]);
+
+export function statusBrief() {
+  const p = statusPayload();
+  const jobs = [], closed = {};
+  for (const j of p.jobs || []) {
+    if (BRIEF_IN_FLIGHT.has(j.status)) {
+      jobs.push({ id: j.id, agent: j.agent ?? null, item: Array.isArray(j.items) && j.items.length ? j.items : null,
+        title: j.title || String(j.task || "").replace(/\s+/g, " ").trim().slice(0, 80), status: j.status });
+    } else {
+      const st = j.status || "?";
+      closed[st] = (closed[st] || 0) + 1;
+    }
+  }
+  const goal = p.goal && typeof p.goal === "object" ? { ...p.goal } : p.goal;
+  if (goal && typeof goal === "object") delete goal.handoff;
+  out({ goal, checklist: p.board?.checklist ?? null, practice: p.practice === true, jobs, closed });
+}

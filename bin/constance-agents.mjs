@@ -19,8 +19,8 @@ import { kiloArgs, costCheck, pickFreeModel, KILO_DEFAULT_MODEL } from "./kilo-f
 import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
-import { sandboxProblem } from "./constance-sandbox.mjs";
-import { AGENTS as KEYRING_LOGINS } from "./constance-keyring-login.mjs";
+import { sandboxProblem, PROFILES, KEYRING_SWITCHES } from "./constance-sandbox.mjs";
+import { AGENTS as KEYRING_LOGINS, loginReadable as keyringLoginReadable } from "./constance-keyring-login.mjs";
 import { stateDir as constanceStateDir } from "./constance-jobs.mjs";
 import { activePauses } from "./constance-pauses.mjs";
 import { INSTANCES, stateDir as instanceStateDir } from "./constance-instances.mjs";
@@ -149,13 +149,21 @@ function pausesNow(now) {
   try { return activePauses(pausesDir(), now); } catch { return {}; }
 }
 
-// { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
+// { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle, needsSetting } for one agent.
+// needsSetting ({ why, setting, label? }) is set only when a settings switch is the whole
+// fix for the skip reason — the panel shows those agents outside "can't use" with
+// the exact switch name instead of making the owner dig through a collapsed list.
 // `account`/`accountId` name the login she would use ("" / null for a
 // single-account agent, so those look exactly as before). `keyringAgents` is
 // settings.json constanceKeyringAgents and `keyringLogin` its
 // constanceKeyringLogin map; judgeAll fills both from settings.json unless the
-// caller passes them.
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null, pauses = null } = {}) {
+// caller passes them. `keyringLoginOk` is judgeAll's per-agent probe result
+// (loginReadable): the per-job-login note is added only for an agent whose
+// lookup actually returned a secret — config alone never proves the keyring
+// can be read (job 1506: copilot was judged available, then launch failed
+// "keyring lookup failed"). A caller may pass the map itself; absent or
+// false entries keep the ordinary sandboxed-keyring skip.
+export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null, keyringLoginOk = null, pauses = null } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
   // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present
@@ -167,7 +175,13 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // keyring refusal; appended to whatever reason judge() ends with.
   let keyringNote = "";
   const no = (reason) => ({ ...base, reason: reason + keyringNote });
-  if (a.id === "claude" && claudeWorker !== true) return no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
+  if (a.id === "claude" && claudeWorker !== true) {
+    const r = no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
+    // Same rule as the keyring flag below: only an installed, signed-in agent is
+    // "one setting away" (this check runs before those rules, so gate by hand).
+    if (a.installed !== false && a.signedIn !== false) r.needsSetting = { why: "Claude is Constance's Lead Chef; it can also take worker jobs", setting: "constanceClaudeWorker" };
+    return r;
+  }
   if (a.installed === false) return no("not installed");
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
   if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)");
@@ -182,14 +196,15 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // that can't be sandboxed is never available (bin/constance-sandbox.mjs).
   const boxed = sandbox ? sandbox(a.id) : "";
   // A keyring-login agent (copilot/cursor/antigravity) whose login is handed to
-  // each job instead — settings.json constanceKeyringLogin[agent] === true and
-  // constance-keyring-login.mjs has a real delivery for it — needs no desktop
-  // keyring inside the sandbox. Re-check with a prepared-login placeholder
-  // ({env, files}; judge never reads a secret): it counts only when the
-  // injected check reports exactly sandboxProblem's own verdict — so a missing
-  // bwrap or a foreign sandbox answer still refuses — and the placeholder
-  // clears it.
-  if (boxed && keyringLogin && keyringLogin[a.id] === true) {
+  // each job instead — settings.json constanceKeyringLogin[agent] === true,
+  // constance-keyring-login.mjs has a real delivery for it, AND judgeAll's
+  // one-time probe found the keyring lookup actually returns a secret — needs
+  // no desktop keyring inside the sandbox. Re-check with a prepared-login
+  // placeholder ({env, files}; judge never reads a secret): it counts only
+  // when the injected check reports exactly sandboxProblem's own verdict — so
+  // a missing bwrap or a foreign sandbox answer still refuses — and the
+  // placeholder clears it.
+  if (boxed && keyringLogin && keyringLogin[a.id] === true && keyringLoginOk?.[a.id] === true) {
     const kr = KEYRING_LOGINS[a.id];
     if (kr && kr.deliver != null) {
       try {
@@ -198,7 +213,21 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
       } catch {}
     }
   }
-  if (boxed && !keyringNote) return no(`can't run sandboxed: ${boxed}`);
+  if (boxed && !keyringNote) {
+    const r = no(`can't run sandboxed: ${boxed}`);
+    // The desktop-keyring opt-in is the one sandbox refusal a settings switch
+    // fixes outright, so flag it for the panel. Only a signed-in agent
+    // qualifies — a missing login is not "one setting away" — and only when the
+    // reported problem IS the opt-in: boxed must equal sandboxProblem's own
+    // verdict, so a missing bwrap or xdg-dbus-proxy never gets flagged.
+    try {
+      if (a.signedIn !== false && Array.isArray(keyringAgents) && !keyringAgents.includes(a.id)
+          && PROFILES[a.id] && PROFILES[a.id].keyring === true
+          && boxed === sandboxProblem(a.id, keyringAgents))
+        r.needsSetting = { why: "its login lives in the desktop keyring, which the sandbox keeps closed", setting: "constanceKeyringAgents", label: KEYRING_SWITCHES[a.id]?.safer };
+    } catch {}
+    return r;
+  }
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
   if (a.id === "devin") {
     if (dp) { if (dp.on !== true) return no(dp.why || "Devin is off"); }
@@ -236,7 +265,7 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` + keyringNote };
 }
 
-export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false, keyringAgents, keyringLogin, pauses } = {}) {
+export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false, keyringAgents, keyringLogin, keyringRun = null, pauses } = {}) {
   const generatedAt = Number(data?.generatedAt) || 0;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
   // The keyring opt-ins live in settings.json; read them once here so judge()
@@ -247,11 +276,33 @@ export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = n
     if (keyringAgents === undefined) keyringAgents = s.agents;
     if (keyringLogin === undefined) keyringLogin = s.login;
   }
+  // Probe each opted-in keyring agent's real login lookup ONCE per judgeAll —
+  // never per judge() call, which stays pure. loginReadable runs the agent's
+  // secret-tool lookup and returns only a boolean; the secret is discarded
+  // inside constance-keyring-login.mjs and never reaches judge() or a result.
+  // Only agents being judged, opted in (constanceKeyringLogin[id] === true)
+  // and able to receive a per-job login (deliver != null) are probed;
+  // `keyringRun` lets tests inject a fake lookup so the real keyring is never
+  // touched. With no sandbox callback the probe can't matter — judge() only
+  // consults keyringLoginOk when boxed — so it is skipped entirely.
+  const keyringLoginOk = {};
+  if (typeof sandbox === "function" && keyringLogin && typeof keyringLogin === "object") {
+    const deps = typeof keyringRun === "function" ? { run: keyringRun } : {};
+    const probed = new Set();
+    for (const a of agents) {
+      const id = a && typeof a === "object" ? a.id : null;
+      if (typeof id !== "string" || probed.has(id) || keyringLogin[id] !== true) continue;
+      probed.add(id);
+      const kr = KEYRING_LOGINS[id];
+      if (!kr || kr.deliver == null) continue;
+      keyringLoginOk[id] = keyringLoginReadable(id, deps);
+    }
+  }
   // Pauses are state-dir IO like settings.json: read once here so judge()
   // stays pure. A caller may pass the map explicitly; undefined reads
   // agent-pauses.json, null means "no pauses".
   if (pauses === undefined) pauses = pausesNow(now);
-  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker, keyringAgents, keyringLogin, pauses }));
+  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker, keyringAgents, keyringLogin, keyringLoginOk, pauses }));
 }
 
 // The env that pins a CLI to a registered account's home, or {} when the job

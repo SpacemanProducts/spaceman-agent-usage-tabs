@@ -67,7 +67,7 @@ function createJobWorktree(repo, job) {
   safeGit(repo, ["worktree", "prune"]);
   if (fs.existsSync(wt)) {
     safeGit(repo, ["worktree", "remove", "--force", wt]);
-    fs.rmSync(wt, { recursive: true, force: true });
+    fs.rmSync(wt, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     safeGit(repo, ["worktree", "prune"]);
   }
   fs.mkdirSync(path.dirname(wt), { recursive: true });

@@ -33,18 +33,37 @@ The header has four square buttons, all the same style: **+** (add an account), 
 (Constance) and the gear (settings). All four open as **their own screen**: the agent chips and usage meters are
 hidden, only that screen's options are shown, and a **Back** button in the header returns to the normal view.
 
-## What's new in 1.60.0
+## What's new in 1.62.0
 
-A Constance round of guardrails, reach and honest numbers — full detail in [CHANGELOG.md](CHANGELOG.md):
+A Constance round of safer phone control, honest keyring logins and a sturdier landing path —
+full detail in [CHANGELOG.md](CHANGELOG.md):
 
-- **Devin ceiling raised to 20 copies** (`bin/constance-ramp.mjs`): up from 10 — Constance's configured ceiling, not a limit Devin has confirmed; `constanceMaxCopies`/`constanceMaxCopiesByAgent` still lower it, shared across instances.
-- **Phone control** (`bin/constance-phone.mjs`): off unless `constancePhone: true`; binds only 127.0.0.1, every request needs a bearer token from a 0600 file, and it's meant to be reached through Tailscale Serve or an SSH tunnel, never directly.
-- **Per-agent keyring login** (`bin/constance-keyring-login.mjs`): `constanceKeyringLogin` hands one agent's login into its sandbox as an env var or a 0600 file in the job's temp folder, instead of opening the whole desktop keyring.
-- **Landing retries** (`bin/constance-autolandrun.mjs`): a landing that loses the rebase race retries on a short back-off instead of giving up.
-- **Tokens stay honest** (`bin/constance-tokens.mjs`): sessions shared between jobs are attributed by run window, and jobs she can't count show as "(N uncounted)"; the scorecard now aims for ~3M-token jobs.
-- **Scratch isn't a strike** (`bin/constance-guard.mjs`, `bin/constance-strikes.mjs`): a leftover test-temp folder is reported, not punished, and strikes expire after 20 clean jobs in a row.
-- **Bigger review batches** (`bin/constance-steps.mjs`, `bin/constance-batchreview.mjs`): routine self-merged jobs are reviewed in batches of five instead of three.
-- **Small fixes:** the panel now hides while the folder chooser is up, and the first-run card's Confirm saves correctly.
+- **Phone-added goals wait for laptop approval**: a goal sent from the phone lands in the queue
+  but does not run until you approve it on the laptop (`goals add --source phone`). The phone
+  status still strips paths and emails before anything leaves the machine.
+- **Per-agent keyring login, masked** (`bin/constance-keyring-login.mjs`): `constanceKeyringLogin`
+  hands one agent's keyring secret into its sandbox as an env var or a 0600 file — read on the
+  host only, redacted anywhere it could be printed, never on a command line, wiped when the job
+  ends. Off by default, per agent. See *What runs where* below.
+- **The Devin model switch is proven inside the sandbox**: before Devin moves to a different
+  launch model, a one-word probe runs through its own CLI in the same sandbox; on failure the
+  last working model stays and the reason is logged.
+- **Agents that need a setting are visible**: an installed agent held back only by a missing
+  opt-in (like a keyring setting) shows on her board with the setting it needs, instead of
+  looking absent.
+- **The scoreboard keeps its history** (`bin/constance-outcomes.mjs`): an append-only
+  `outcomes.jsonl` records every finished job's result, so the Today/This week ranges still
+  count past goals; practice runs are never recorded.
+- **Antigravity's catalog is past the Nov 30 removal date**: the announced date has passed, and
+  per the live-list rule the entries stay exactly as long as `agy models` still lists them.
+- **Auto-landings queue instead of colliding** (`bin/constance-landing.mjs`): concurrent copies'
+  landings line up so they can't merge over each other, and a landing that loses the rebase
+  race retries on a short back-off instead of giving up.
+- **Test fixes**: the landing re-arm path, fake-home keyring proofs, the Antigravity quota-pool
+  probes and the live model list's refresh triggers all got real coverage.
+
+1.61.0 (the release before) let a detected refusal pause the agent and requeue its work, brought
+per-agent keyring login back, and stopped landings from merging untested work.
 
 ## Quick start (new to Omarchy?)
 
@@ -242,9 +261,11 @@ you give her a goal.
   starts empty: `~/.ssh`, `~/.config` (outside its own folder), Documents, your other projects, other agents' logins and Claude's
   login aren't there. It gets no session bus, ssh-agent or display, and the project's `.git/config` and `.git/hooks` are read-only so
   it can't plant a command that runs later outside. Copilot, Cursor and Antigravity keep their logins in the desktop keyring, and
-  the Linux keyring can't limit an app to its own entry. So they are off until you list them in `settings.json`, for example
-  `"constanceKeyringAgents": ["copilot"]`. A listed agent reaches the keyring through a filtered bus proxy, which means it can read
-  every secret in your keyring. An agent that can't be sandboxed is never launched. Without `bwrap`, none are.
+  the Linux keyring can't limit an app to its own entry. So they are off until you list them in `settings.json`: either
+  `"constanceKeyringLogin": {"copilot": true}` hands that one agent's secret into its sandbox as an env var or a 0600 file
+  (read on the host only, masked anywhere it could be printed, wiped when the job ends), or `"constanceKeyringAgents": ["copilot"]`
+  lets it reach the keyring through a filtered bus proxy, which means it can read every secret in your keyring. An agent that
+  can't be sandboxed is never launched. Without `bwrap`, none are.
 - **Handoffs:** each agent starts headless in the project folder with the same skip-permissions flag as Start. The prompt starts with a
   folder check, tells it to run `git status` first and commit only its own changes, lists the only files it may edit (two jobs never
   share files), and ends with a done file (`.constance/done-<job>.json`, kept out of git) holding a summary and the commit.
@@ -424,6 +445,20 @@ the claude.ai web app shows resets for the same account. Codex reports its reset
 Resets line shows when it has any. **This plugin never spends or triggers a reset**; there is
 no reset button.
 
+## Not tested yet
+
+Honest gaps in this release — each is covered by tests with fakes, but none has run against
+the real thing:
+
+- **Keyring logins** (Copilot, Cursor, Antigravity): the per-agent handoff is proven with
+  `secret-tool` faked and inside real bubblewrap in a scratch home, but no run has ever read a
+  real desktop keyring.
+- **Phone control on a real phone**: the approval flow and the path/email stripping are tested
+  over plain HTTP on loopback, but the phone page itself has never been used through Tailscale
+  Serve or an SSH tunnel from an actual phone.
+- **The landing lock after a real crash**: the one-hour wait and the stale-lock takeover are
+  tested with simulated locks, but neither has run after an actual crash.
+
 ## Requirements
 
 - Omarchy with shell plugins (`omarchy plugin` works)
@@ -567,12 +602,14 @@ agent's live list decides. Delete a model that is truly gone. Edits apply on the
   | --- | --- | --- | --- |
   | Codex | `~/.codex` (`auth.json`) | only its own folder is bound; `config.toml` read-only | no keyring |
   | Grok | `~/.grok` | only its own folder is bound | no keyring |
-  | Copilot | desktop keyring | needs `constanceKeyringAgents` (the bus proxy exposes the whole keyring); its CLI accepts `COPILOT_GITHUB_TOKEN`/`GH_TOKEN` env, but the only host-readable token is either gh's (broad repo scope, can push) or a direct keyring read, so a per-agent handoff is not built | no |
-  | Cursor | keyring + `~/.cursor` | needs `constanceKeyringAgents`; its only non-keyring route is `CURSOR_API_KEY`, a separate API key rather than the login, so not used | no |
-  | Antigravity | keyring (service gemini) | needs `constanceKeyringAgents`; a file fallback exists under `~/.gemini/antigravity-cli` but the keyring login has no file or env handoff, so not built | no |
+  | Copilot | desktop keyring (service `copilot-cli`) | `constanceKeyringLogin` hands `COPILOT_GITHUB_TOKEN` in as an env var; without it, `constanceKeyringAgents` opens the bus proxy (the whole keyring) | yes, env |
+  | Cursor | keyring (service `cursor-credentials`) + `~/.cursor` | `constanceKeyringLogin` hands `CURSOR_AUTH_TOKEN` in as an env var; without it, `constanceKeyringAgents` opens the bus proxy | yes, env |
+  | Antigravity | keyring (service `gemini`) | `constanceKeyringLogin` writes a 0600 file bound read-only at `~/.gemini/antigravity-cli/antigravity-oauth-token`; without it, `constanceKeyringAgents` opens the bus proxy | yes, file |
 
-  The keyring opt-in stays the only way for Copilot, Cursor and Antigravity, and it is off
-  by default. No per-agent short-lived login file is built.
+  The per-agent handoff (`constanceKeyringLogin`, off by default per agent) is the safer route: the host reads only that
+  agent's secret and the value is masked anywhere it could be printed. The whole-keyring `constanceKeyringAgents` opt-in stays
+  as the fallback and still means the agent can read every secret in your keyring. Neither has run against a real keyring yet —
+  see *Not tested yet*.
 - **The lead** (her brain) runs on the host, not sandboxed, because it writes her state
   and launches the workers' sandboxes. A non-Claude lead needs your opt-ins first —
   `constanceBrainUnsandboxed` for grok, codex and copilot, `constanceKeyringAgents`

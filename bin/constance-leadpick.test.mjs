@@ -178,4 +178,50 @@ const AGY_LIVE = [
   assert.match(r.why, /catalog lead preference "Grok 4\.7"/);
 }
 
+// agy labels the xhigh thinking level "(Extra)" on Neon and Hydrogen
+// (antigravity.google/docs/models, checked 2026-11-30), so "extra" is an effort
+// word for canon. Live here: only the four hydrogen effort ids — the xhigh one
+// under its "(Extra)" display name — plus a name-only "(Extra)" entry first,
+// which matches the bare "Gemini 4 Hydrogen" preference ONLY when "extra" is
+// stripped (its id carries no effort suffix). Without "extra" in EFFORT the
+// pick falls through to gemini-4-hydrogen-low and this fails.
+{
+  const cat = {
+    agents: {
+      antigravity: {
+        pools: [], models: [],
+        preference: { lead: ["Gemini 4 Hydrogen"] },
+      },
+    },
+  };
+  const ctx = { catalog: cat };
+  const live = [
+    "Gemini 4 Hydrogen (Extra)",
+    { id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+    { id: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
+    { id: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+    { id: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (Extra)" },
+    // Ordinary names that carry effort words without being effort suffixes:
+    // none may be read as an effort marker or match the hydrogen preference.
+    { id: "extra-credit", name: "Extra Credit" },
+    { id: "high-five", name: "High Five" },
+    { id: "low-tide", name: "Low Tide" },
+    { id: "medium-rare", name: "Medium Rare" },
+    { id: "max-power", name: "Max Power" },
+    { id: "thinking-cap", name: "Thinking Cap" },
+  ];
+  const r = leadModel("antigravity", live, {}, ctx);
+  assert.equal(r.id, "Gemini 4 Hydrogen (Extra)", `the (Extra) live name is the pick: ${r.why}`);
+  assert.match(r.why, /catalog lead preference "Gemini 4 Hydrogen"/);
+  assert.equal(r.options.length, live.length, "every live entry stays an option");
+
+  // The same ordinary names still match their own preference exactly — "extra"
+  // inside a name is never stripped, only "(extra)"/a trailing effort word is.
+  const r2 = leadModel("antigravity",
+    [{ id: "extra-credit", name: "Extra Credit" }, { id: "high-five", name: "High Five" }],
+    {}, { catalog: { agents: { antigravity: { pools: [], models: [], preference: { lead: ["Extra Credit", "High Five"] } } } } });
+  assert.equal(r2.id, "extra-credit");
+  assert.match(r2.why, /catalog lead preference "Extra Credit"/);
+}
+
 console.log("constance-leadpick: tests passed");

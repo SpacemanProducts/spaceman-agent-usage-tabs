@@ -72,9 +72,10 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
 ] }));
 fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
 
+let store = null;
 try {
   const H = await import("./constance-handouts.mjs");
-  const { store } = await import("./constance-ctx.mjs");
+  store = (await import("./constance-ctx.mjs")).store;
   const I = await import("./constance-instances.mjs");
   const J = await import("./constance-jobs.mjs");
 
@@ -174,6 +175,18 @@ try {
   assert.ok(djob.worktree && djob.worktree.startsWith(wts), "the copy works in its own worktree");
   claimDead.release();
 } finally {
-  fs.rmSync(root, { recursive: true, force: true });
+  // Detached job children (bwrap/sh/fake agent) and `git worktree remove` can
+  // still hold files under root for a moment after the run: wait for every
+  // recorded job pid to exit, then remove with retries.
+  try {
+    const pids = (store ? store.read().jobs : []).map((j) => j.pid).filter((p) => Number.isInteger(p) && p > 0);
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const alive = pids.filter((p) => { try { process.kill(p, 0); return true; } catch { return false; } });
+      if (!alive.length) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  } catch {}
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 console.log("constance-handouts.repoclaim: tests passed");

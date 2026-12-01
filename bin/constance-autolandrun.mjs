@@ -27,6 +27,13 @@
 //   deps.repoHead(repo)       optional, synchronous; the repo's HEAD sha. When
 //                             present, a merge whose commit equals it ("Already
 //                             up to date") is reported as nothing to merge.
+//   deps.landingLock          optional; a lock path in Constance's state dir.
+//                             When set, the WHOLE landing (affected tests
+//                             included) runs one at a time across processes —
+//                             see withLandingQueue below. Without it landings
+//                             race: each merge moves the branch under the
+//                             others' retests until one is refused "branch
+//                             kept moving during landing".
 //
 // runFullSuiteDue deps:
 //   deps.stateDir             landsuite.json location for due()
@@ -41,9 +48,12 @@
 //   deps.runTestsAt(commit)   per-commit runner (base = deps.baseCommit or
 //                             <first mergeCommit>~1)
 
+import fs from "node:fs";
+import path from "node:path";
 import { planLanding, landDecision, autoLandEnabled } from "./constance-autoland.mjs";
 import { affectedTests } from "./constance-affected.mjs";
 import { due, culprit, plan as suitePlan } from "./constance-landsuite.mjs";
+import { staleReason, readStartTime } from "./constance-mergelock.mjs";
 
 const tailText = (v, n = 4000) => String(v ?? "").slice(-n);
 const tailLines = (text, n = 20) =>
@@ -136,6 +146,113 @@ async function landBackoff(deps) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
+// ---------------------------------------------------------------- landing queue
+// Ten copies can finish together, and each self-merge process used to run its
+// affected tests outside the merge lock and then race the others through
+// rebase+merge: every landing that won moved the branch under the rest, whose
+// retests then saw yet another move — "branch kept moving during landing"
+// until the re-arm cap. deps.landingLock names a lock dir in Constance's
+// state dir; while one process holds it the others wait, so a landing's tests
+// and merge see a branch only it can move. Same shape as the merge lock
+// (constance-mergelock.mjs), async because fn awaits: a dir published by a
+// single rename with `owner` already inside, a `<lock>.start` sidecar with
+// the holder's pid start time so a recycled pid cannot keep a dead holder's
+// lock alive, and a corpse taken over by an atomic rename-aside — only the
+// owner ever removes it.
+const LANDING_RACED = new Set(["ENOENT", "EEXIST", "ENOTEMPTY", "EISDIR", "ENOTDIR", "EBUSY"]);
+const queueSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const queueOwnerText = (lock) => {
+  try { return fs.readFileSync(path.join(lock, "owner"), "utf8").trim(); } catch { return null; }
+};
+
+// Run fn() holding the landing queue. Waits up to waitMs (default 1 h — a
+// queued landing may sit behind a full suite) then throws "another landing is
+// still running". pid/alive/startTime are injectable for tests.
+export async function withLandingQueue(lock, fn, { waitMs = 60 * 60 * 1000, pollMs = 200, pid = process.pid, alive, startTime } = {}) {
+  const self = Number(pid);
+  if (!Number.isInteger(self) || self <= 0) throw new TypeError(`withLandingQueue pid must be a positive integer, got ${String(pid)}`);
+  if (typeof lock !== "string" || !lock) throw new TypeError(`withLandingQueue lock must be a non-empty path string, got ${String(lock)}`);
+  const staleOpts = { alive, startTime };
+  const stale = (p) => staleReason(p, staleOpts);
+  const startOf = startTime || readStartTime;
+  const selfText = String(self);
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  const until = Date.now() + waitMs;
+  for (;;) {
+    // Stage the lock next to its final path WITH `owner` inside, then publish
+    // with one rename — `lock` never exists without an owner, so a contender's
+    // takeover can never move aside a half-made lock of a live new owner.
+    const tmp = `${lock}.${self}-${Date.now()}-${Math.random().toString(36).slice(2)}.new`;
+    let won = false;
+    try {
+      fs.mkdirSync(tmp);
+      fs.writeFileSync(path.join(tmp, "owner"), selfText);
+      fs.renameSync(tmp, lock);
+      won = true;
+    } catch (e) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+      if (!LANDING_RACED.has(e.code)) throw e;
+    }
+    if (won) {
+      // The start-time record lets staleReason condemn a recycled pid. It is
+      // keyed by pid, so a loser's leftover can never condemn a live lock.
+      try {
+        const started = startOf(self);
+        if (started !== null && started !== undefined && Number.isFinite(Number(started)))
+          fs.writeFileSync(`${lock}.start`, `${self} ${started}`);
+      } catch {}
+      break;
+    }
+    if (stale(lock) !== "") {
+      // Re-check right before the aside-rename: the corpse may have been
+      // released or replaced meanwhile. rename(2) moves exactly one path, so
+      // of two contenders only one wins; the loser gets ENOENT and retries.
+      const judged = queueOwnerText(lock);
+      if (stale(lock) !== "") {
+        const aside = `${lock}.gone-${self}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        try {
+          fs.renameSync(lock, aside);
+          try { fs.renameSync(`${lock}.start`, `${aside}.start`); } catch {}
+          if (queueOwnerText(aside) === judged && stale(aside) !== "") {
+            try { fs.rmSync(aside, { recursive: true, force: true }); } catch {}
+            try { fs.rmSync(`${aside}.start`, { force: true }); } catch {}
+          } else {
+            // Whatever sits at `aside` is not the corpse judged: put it back
+            // when `lock` is still free, else leave it with a note rather
+            // than delete a lock that may belong to a live holder.
+            let back = false;
+            if (!fs.existsSync(lock)) {
+              try { fs.renameSync(aside, lock); back = true; } catch {}
+              if (back) { try { fs.renameSync(`${aside}.start`, `${lock}.start`); } catch {} }
+            }
+            if (!back) {
+              try {
+                fs.writeFileSync(path.join(aside, "constance-landing-queue-note"),
+                  `moved aside during a takeover race and could not be put back: ${lock} was re-created meanwhile\n`);
+              } catch {}
+            }
+          }
+        } catch (e2) {
+          if (!LANDING_RACED.has(e2.code)) throw e2;
+        }
+      }
+    }
+    if (Date.now() > until) throw new Error("another landing is still running");
+    await queueSleep(pollMs);
+  }
+  try {
+    return await fn();
+  } finally {
+    if (queueOwnerText(lock) === selfText) {
+      try { fs.rmSync(lock, { recursive: true, force: true }); } catch {}
+      try {
+        const rec = fs.readFileSync(`${lock}.start`, "utf8").trim().split(/\s+/);
+        if (Number(rec[0]) === self) { try { fs.rmSync(`${lock}.start`, { force: true }); } catch {} }
+      } catch {}
+    }
+  }
+}
+
 export async function runLanding(job = {}, deps = {}) {
   const settings = settingsOf(deps);
   if (!autoLandEnabled(settings)) return { landed: false, status: "skipped", reason: "auto-land is off" };
@@ -147,7 +264,22 @@ export async function runLanding(job = {}, deps = {}) {
       return { landed: false, status: "failed", reason: `missing dep ${name}` };
     }
   }
+  // deps.landingLock queues whole landings so concurrent copies never move
+  // the branch under each other's retests; a refused queue wait is a plain
+  // landing failure, same as any other error below.
+  const lockPath = typeof deps.landingLock === "string" && deps.landingLock ? deps.landingLock : "";
+  if (!lockPath) return landOnce(job, deps, settings);
+  try {
+    return await withLandingQueue(lockPath, () => landOnce(job, deps, settings), {
+      waitMs: Number.isFinite(deps.landingLockWaitMs) ? deps.landingLockWaitMs : undefined,
+      pollMs: Number.isFinite(deps.landingLockPollMs) ? deps.landingLockPollMs : undefined,
+    });
+  } catch (e) {
+    return { landed: false, status: "failed", reason: tailText(e?.message || e, 400) };
+  }
+}
 
+async function landOnce(job, deps, settings) {
   try {
     const plan = planLanding(job);
     if (!plan.some((s) => s.kind === "test") || !plan.some((s) => s.kind === "landing")) {
