@@ -69,6 +69,7 @@ import { parseItems, parseItemArg, checklist } from "./constance-checklist.mjs";
 import { goalRecord } from "./constance-board.mjs";
 import { readGoalQueue, addGoal, approveGoal, removeGoal, editGoal, moveGoal, takeNext, resumeQueue, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
 import { bestReturnLesson } from "./constance-leverage.mjs";
+import { recordOutcomes } from "./constance-outcomes.mjs";
 import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
@@ -645,6 +646,10 @@ const siblingsExist = () => INSTANCES.map((i) => instStateDir(i, stateDir())).fi
 
 // Make `text` in `dir` the current goal (refused while one is active). `from` is the queued goal's id.
 function beginGoal(text, dir, extra = {}) {
+  // The goal that just ended keeps its jobs only in the outcomes log once a
+  // fresh goal clears the job list below, so record them first (a still
+  // running/paused goal records nothing — its jobs aren't final yet).
+  try { const prev = store.read(); recordOutcomes(store.dir, prev.jobs, prev.goal); } catch {}
   const res = store.update((s) => {
     if (s.goal && ["running", "paused"].includes(s.goal.status)) return { busy: s.goal };
     s.goal = { id: randomUUID().slice(0, 8), text, dir, items: parseItems(text), status: "running", session: randomUUID(), startedAt: Date.now(), started: false, ...extra };
