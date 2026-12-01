@@ -113,7 +113,11 @@ keeps the developer in flow:
   Panel-closing bug: the shell's inotify watcher reloads every plugin on any write inside
   `~/.config/omarchy/plugins/` except top-level hidden entries and `.git`, so project-folder
   jobs write done files in their sandbox tmp and `bin/handoff.mjs` never writes inside the
-  plugins folder. The full dated changelog ("Since 1.xx" notes) lives in
+  plugins folder. **Tests and benchmarks never write inside the plugin folder either** (2026-12-01:
+  test worlds there reloaded the bar thousands of times a minute, froze input and forced a power-off
+  that emptied shell.json): every scratch dir goes through `makeScratchDir`/`insidePluginsDir` in
+  `bin/scratch-root.mjs` (/var/tmp, ~/.cache, or a checkout that isn't the live plugin folder) — never
+  `mkdtempSync` in the checkout or a fake HOME under it. The full dated changelog ("Since 1.xx" notes) lives in
   `docs/constance-history.md`.
 
 ## Working rules

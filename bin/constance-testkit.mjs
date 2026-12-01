@@ -22,6 +22,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { makeScratchDir } from "./scratch-root.mjs";
 
 export function makeWorld(prefix) {
   const CLI = new URL("./constance.mjs", import.meta.url).pathname;
@@ -35,24 +36,16 @@ export function makeWorld(prefix) {
   // run's leftover out of git status. Any candidate under /tmp is skipped
   // outright: each worker's /tmp is its own job tmp, so a world rooted
   // there can never launch a sandboxed job.
+  // Never inside an Omarchy plugins folder (bin/scratch-root.mjs): the shell
+  // reloads every plugin on each write there, so the checkout fallback only
+  // applies to a checkout that is not the live plugin folder.
   const tmpIsTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
   const checkout = new URL("..", import.meta.url).pathname;
-  let root = "";
-  for (const base of ["/var/tmp", "/run", path.join(os.homedir(), ".cache"), checkout]) {
-    if (!path.isAbsolute(base)) continue;
-    try {
-      fs.mkdirSync(base, { recursive: true });
-      const cand = fs.mkdtempSync(path.join(base, base === checkout ? ".cthome.testkit-" : prefix));
-      if (tmpIsTmp(cand)) { fs.rmSync(cand, { recursive: true, force: true }); continue; }
-      root = cand; break;
-    } catch {}
-  }
-  if (!root) {
-    const cand = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-    if (!tmpIsTmp(cand)) root = cand;
-    else fs.rmSync(cand, { recursive: true, force: true });
-  }
-  if (!root) throw new Error(`no writable sandbox-visible scratch root for test world "${prefix}"`);
+  const root = makeScratchDir(prefix, {
+    bases: ["/var/tmp", "/run", path.join(os.homedir(), ".cache"), { dir: checkout, prefix: ".cthome.testkit-" }],
+    skipTmp: true,
+  });
+  if (!root) throw new Error(`no writable sandbox-visible scratch root for test world "${prefix}" outside the Omarchy plugins folder; make /var/tmp writable`);
   if (!path.isAbsolute(root)) throw new Error(`test scratch root is not absolute: ${root}`);
   // Children (job tmp dirs, anything else they mkdtemp) land inside the
   // world too, so cleanup removes the whole thing — and in the checkout

@@ -3,16 +3,20 @@
 // bind (after .constance), so a worker can't plant an MCP server or hooks that
 // the owner's own CLIs would later trust. Symlinks (a .codex pointing outside
 // the project) are skipped rather than followed. Uses a scratch project inside
-// the checkout ('.cthome.agcfg-*'), removed in finally — never /tmp, never home.
+// /var/tmp (or a checkout that isn't the live plugin folder), removed in finally — never /tmp, never home.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { makeScratchDir } from "./scratch-root.mjs";
 import { AGENT_CONFIGS, protectedPaths, protectedBinds } from "./constance-sandbox.mjs";
 
 const checkout = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const base = fs.mkdtempSync(path.join(checkout, ".cthome.agcfg-"));
+// /var/tmp first; the checkout only when it is not the live plugin folder (the
+// shell reloads every plugin on each write there, bin/scratch-root.mjs).
+const base = makeScratchDir("constance-agcfg-", { bases: ["/var/tmp", { dir: checkout, prefix: ".cthome.agcfg-" }], skipTmp: true, tmpFallback: false });
+assert.ok(base, "no scratch folder outside /tmp and the Omarchy plugins folder; make /var/tmp writable");
 try {
   const proj = path.join(base, "proj");
   const outside = path.join(base, "outside-codex");

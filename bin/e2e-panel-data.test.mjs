@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { makeScratchDir } from "./scratch-root.mjs";
 
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 const HERE = new URL(".", import.meta.url).pathname;
@@ -51,21 +52,11 @@ const checkout = path.dirname(HERE);
 const bases = tmpIsTmp(os.tmpdir())
   ? ["/var/tmp", cacheBase, os.tmpdir()]
   : [os.tmpdir(), "/var/tmp", cacheBase];
+// The checkout fallback is skipped when the checkout is the live plugin folder
+// (bin/scratch-root.mjs): the shell reloads every plugin on each write there.
 bases.push({ dir: checkout, prefix: ".cthome.panel-e2e-" });
-let root = "";
-for (const b of bases) {
-  const base = typeof b === "string" ? b : b.dir;
-  if (!path.isAbsolute(base)) continue;
-  try { fs.mkdirSync(base, { recursive: true }); } catch { continue; }
-  process.env.TMPDIR = base;   // os.tmpdir() re-reads TMPDIR on every call
-  const prefix = typeof b === "string" ? "constance-panel-e2e-" : b.prefix;
-  try {
-    const cand = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-    if (tmpIsTmp(cand)) { fs.rmSync(cand, { recursive: true, force: true }); continue; }
-    root = cand; break;
-  } catch {}
-}
-if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-panel-e2e-"));
+const root = makeScratchDir("constance-panel-e2e-", { bases, skipTmp: true, tmpFallback: "always" });
+assert.ok(root, "no scratch folder outside the Omarchy plugins folder");
 assert.ok(path.isAbsolute(root), "scratch root must be absolute");
 // Job tmp dirs (constance-job-*) and anything else the children mkdtemp then
 // land inside the scratch root too, so cleanupScratch removes the whole world

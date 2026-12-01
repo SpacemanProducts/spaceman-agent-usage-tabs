@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
+import { makeScratchDir } from "./scratch-root.mjs";
 
 // Inside the self-merge suite box /run is an empty tmpfs, so a nested worker
 // sandbox's `--tmpfs /run/user/<uid>` has no mount point and bwrap fails with
@@ -29,12 +30,10 @@ const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 // the one writable place that survives: try /var/tmp first (plain runs),
 // then the project root (boxed runs, where /var/tmp is read-only), then the
 // caches. Cleaned up in finally.
-let root = "";
-for (const base of ["/var/tmp", path.dirname(new URL(".", import.meta.url).pathname), path.join(os.homedir(), ".cache")]) {
-  if (!path.isAbsolute(base)) continue;
-  try { fs.mkdirSync(base, { recursive: true }); root = fs.mkdtempSync(path.join(base, "constance-opus-")); break; } catch {}
-}
-if (!root) root = fs.mkdtempSync(path.join(os.tmpdir(), "constance-opus-"));
+// The project root is skipped when it is the live plugin folder: the shell
+// reloads every plugin on each write there (bin/scratch-root.mjs).
+const root = makeScratchDir("constance-opus-", { bases: ["/var/tmp", path.dirname(new URL(".", import.meta.url).pathname), path.join(os.homedir(), ".cache")] });
+assert.ok(root, "no scratch folder outside the Omarchy plugins folder");
 if (!path.isAbsolute(root)) throw new Error(`scratch root is not absolute: ${root}`);
 // The fallback base is the project root, so a run killed before the try below
 // (a suite timeout's SIGTERM, an exception in the setup that follows) would

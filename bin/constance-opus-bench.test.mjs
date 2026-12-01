@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runBench, tokens } from "./constance-opus-bench.mjs";
+import { makeScratchDir } from "./scratch-root.mjs";
 
 assert.equal(tokens(0), 0); assert.equal(tokens(1), 1); assert.equal(tokens(8), 2); assert.equal(tokens(9), 3);
 
@@ -20,9 +21,18 @@ assert.equal(tokens(0), 0); assert.equal(tokens(1), 1); assert.equal(tokens(8), 
 // exist already; the suite box's /run starts empty.
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.dirname(here);
-const benchHome = path.join(repoRoot, ".opus-bench-home");
+// The bench HOME goes to /var/tmp, else the account's ~/.cache, else the
+// checkout — but never the live plugin folder: the shell reloads every plugin
+// on each write there, and a bench HOME in it once reloaded the bar thousands
+// of times a minute (bin/scratch-root.mjs).
+let accountHome = "";
+try { accountHome = os.userInfo().homedir; } catch {}
+const benchHome = makeScratchDir("constance-opus-bench-home-", {
+  bases: ["/var/tmp", ...(accountHome ? [path.join(accountHome, ".cache")] : []), { dir: repoRoot, prefix: ".opus-bench-home-" }],
+  skipTmp: true, tmpFallback: false,
+});
+if (!benchHome) throw new Error("constance-opus-bench: no bench HOME outside /tmp and the Omarchy plugins folder; make /var/tmp writable");
 try {
-fs.mkdirSync(benchHome, { recursive: true });
 // runBench's scratch root falls back /var/tmp -> ~/.cache (benchHome/.cache
 // while HOME points here) -> os.tmpdir(). Every worker's own sandbox binds a
 // fresh job tmp over /tmp and hides anything under it — the fake agent

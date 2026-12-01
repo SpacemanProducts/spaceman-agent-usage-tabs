@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { makeScratchDir } from "./scratch-root.mjs";
 // Same fallback chain as bin/e2e-panel-data.test.mjs: /var/tmp first, then
 // ~/.cache (skipped when it resolves under /tmp), then an ignored .cthome.*
 // folder in the project checkout — the one writable place inside Constance's
@@ -17,17 +18,10 @@ const bases = [
   { dir: cacheBase, prefix: "constance-firstrun-gate-" },
   { dir: checkout, prefix: ".cthome.firstrun-" },
 ];
-let home = "";
-for (const b of bases) {
-  if (tmpIsTmp(b.dir) || !path.isAbsolute(b.dir)) continue;
-  try { fs.mkdirSync(b.dir, { recursive: true }); } catch { continue; }
-  try {
-    const cand = fs.mkdtempSync(path.join(b.dir, b.prefix));
-    if (tmpIsTmp(cand)) { fs.rmSync(cand, { recursive: true, force: true }); continue; }
-    home = cand; break;
-  } catch {}
-}
-if (!home) home = fs.mkdtempSync(path.join(os.tmpdir(), "constance-firstrun-gate-"));
+// The checkout entry is skipped when the checkout is the live plugin folder
+// (bin/scratch-root.mjs): the shell reloads every plugin on each write there.
+const home = makeScratchDir("constance-firstrun-gate-", { bases, skipTmp: true, tmpFallback: "always" });
+assert.ok(home, "no scratch folder outside the Omarchy plugins folder");
 process.env.TMPDIR = home;
 process.on("exit", () => { try { fs.rmSync(home, { recursive: true, force: true }); } catch {} });
 process.env.HOME = home;

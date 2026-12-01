@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { insidePluginsDir } from "./scratch-root.mjs";
 import { fileURLToPath } from "node:url";
 
 // /tmp on this host is a usrquota tmpfs shared per-user by every Constance
@@ -19,7 +20,9 @@ import { fileURLToPath } from "node:url";
 // from a crashed run stays untracked and harmless.
 const tmpBase = (() => {
   const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-  for (const base of [os.tmpdir(), "/var/tmp", repo]) {
+  // Never the repo when it is the live plugin folder: the shell reloads every
+  // plugin on each write there (bin/scratch-root.mjs).
+  for (const base of [os.tmpdir(), "/var/tmp", ...(insidePluginsDir(repo) ? [] : [repo])]) {
     try {
       const probe = fs.mkdtempSync(path.join(base, "constance-progress-deep-probe-"));
       try { fs.writeFileSync(path.join(probe, "p"), "x"); } finally { fs.rmSync(probe, { recursive: true, force: true }); }

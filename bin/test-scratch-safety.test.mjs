@@ -14,6 +14,8 @@ import path from "node:path";
 function scratchHomedirOffense(src) {
   if (!src.includes("os.homedir()")) return false;
   if (src.includes("isAbsolute(")) return false;
+  // makeScratchDir (bin/scratch-root.mjs) checks path.isAbsolute itself.
+  if (src.includes("makeScratchDir(")) return false;
   // fs.mkdtempSync(path.join(os.homedir(), ...)) / mkdirSync same shape.
   if (/(?:mkdtempSync|mkdirSync)\(\s*path\.join\([^)]*os\.homedir\(\)/.test(src)) return true;
   // A candidates array of bases, one built from os.homedir(), feeding mkdtemp.
@@ -32,6 +34,7 @@ for (const base of ["/var/tmp", path.join(os.homedir(), ".cache")]) {
 }`;
 assert.equal(scratchHomedirOffense(unguarded), true, "unguarded homedir scratch base is flagged");
 assert.equal(scratchHomedirOffense(guarded), false, "guarded homedir scratch base passes");
+assert.equal(scratchHomedirOffense(`const r = makeScratchDir("t-", { bases: ["/var/tmp", path.join(os.homedir(), ".cache")] });`), false, "makeScratchDir guards its own bases");
 // os.homedir() in assertions or plain path joins is not a scratch base.
 assert.equal(scratchHomedirOffense(`assert.equal(x, path.join(os.homedir(), ".local/state"));`), false);
 assert.equal(scratchHomedirOffense(`const d = fs.mkdtempSync(path.join(os.tmpdir(), "t-"));`), false);

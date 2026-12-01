@@ -21,11 +21,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { insidePluginsDir } from "./scratch-root.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 
 const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 const underTmp = (p) => { const r = path.resolve(p); return r === "/tmp" || r.startsWith("/tmp/"); };
 const repoConst = path.join(path.dirname(path.dirname(CLI)), ".constance");
+// The repo folder is never used when it is the live plugin folder: the shell
+// reloads every plugin on each write there (bin/scratch-root.mjs).
 const bases = [
   "/var/tmp",
   process.env.XDG_CACHE_HOME,
@@ -34,7 +37,7 @@ const bases = [
   path.join(os.homedir(), ".cache"),
   path.join(os.homedir(), ".local", "share"),
   os.tmpdir(),
-  repoConst,
+  ...(insidePluginsDir(repoConst) ? [] : [repoConst]),
 ];
 let root = "", usedRepoConst = false;
 for (const base of bases) {

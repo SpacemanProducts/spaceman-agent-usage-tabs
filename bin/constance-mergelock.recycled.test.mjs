@@ -3,15 +3,19 @@
 // and is taken over; a matching record, a missing sidecar, a sidecar naming a
 // different pid, or an unreadable current start time all keep the pid-only
 // rule. All pids/start times are injected — nothing is spawned. Everything
-// lives in a mkdtemp folder inside the checkout, removed on exit.
+// lives in a mkdtemp folder (/var/tmp, never the live plugin folder), removed on exit.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeScratchDir } from "./scratch-root.mjs";
 import { withLock, staleReason } from "./constance-mergelock.mjs";
 
 const CHECKOUT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const root = fs.mkdtempSync(path.join(CHECKOUT, ".cthome.mlrec-"));
+// Never inside the checkout when it is the live plugin folder: the shell
+// reloads every plugin on each write there (bin/scratch-root.mjs).
+const root = makeScratchDir("constance-mlrec-", { bases: ["/var/tmp", { dir: CHECKOUT, prefix: ".cthome.mlrec-" }] });
+assert.ok(root, "no scratch folder outside the Omarchy plugins folder");
 process.on("exit", () => { try { fs.rmSync(root, { recursive: true, force: true }); } catch {} });
 
 const HOLDER = 4321;

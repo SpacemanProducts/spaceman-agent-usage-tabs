@@ -2,14 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { makeScratchDir } from "./scratch-root.mjs";
 import { applyLaneCost, applyMaxLanes, applyEffort, ALLOWED } from "./settings-set.mjs";
 
 // constanceLaneCost / constanceMaxLanes / constanceBrainEffort /
 // constanceWorkerEffort: the backlog-lane pacing knobs (bin/constance-leverage.mjs,
 // constance-ramp.mjs) and the agy effort overrides. Pure-function coverage only;
-// HOME just keeps any stray state inside a scratch folder under the checkout.
+// HOME just keeps any stray state inside a scratch folder (never the plugin folder).
 const here = path.dirname(fileURLToPath(import.meta.url));
-const scratch = fs.mkdtempSync(path.join(here, "..", ".cthome.lanes-"));
+const scratch = makeScratchDir("constance-lanes-", { bases: ["/var/tmp", { dir: path.join(here, ".."), prefix: ".cthome.lanes-" }] });
+assert.ok(scratch, "no scratch folder outside the Omarchy plugins folder");
 process.env.HOME = scratch;
 process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
 

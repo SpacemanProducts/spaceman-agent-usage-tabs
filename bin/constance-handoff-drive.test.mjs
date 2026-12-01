@@ -17,6 +17,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { insidePluginsDir } from "./scratch-root.mjs";
 import { execFileSync, spawnSync } from "node:child_process";
 
 // A real login session has /run/user/<uid> (logind makes it); the self-merge
@@ -35,7 +36,10 @@ const CLI = new URL("./constance.mjs", import.meta.url).pathname;
 // is always writable here and read-only-visible in every nested sandbox.
 const underTmp = (p) => p === "/tmp" || p.startsWith("/tmp/");
 const cacheBase = path.join(os.homedir(), ".cache");
-const bases = ["/var/tmp", "/run", path.dirname(path.dirname(CLI))];
+// The repo folder is never used when it is the live plugin folder: the shell
+// reloads every plugin on each write there (bin/scratch-root.mjs).
+const repoDir = path.dirname(path.dirname(CLI));
+const bases = ["/var/tmp", "/run", ...(insidePluginsDir(repoDir) ? [] : [repoDir])];
 if (!underTmp(cacheBase)) bases.push(cacheBase);
 let root = "";
 for (const base of bases) {

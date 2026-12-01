@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { makeWorld } from "./constance-testkit.mjs";
+import { insidePluginsDir } from "./scratch-root.mjs";
 
 const PREFIX = "constance-testkit-test-";
 const realHome = os.homedir();
@@ -27,6 +28,7 @@ try {
   const inCheckout = path.dirname(w.root) === checkout && path.basename(w.root).startsWith(".cthome.testkit-");
   assert.ok(inOldBase || inCheckout, `root keeps a known prefix under a scratch base or the checkout: ${w.root}`);
   assert.ok(!tmpIsTmp(w.root), `root is never under /tmp: ${w.root}`);
+  assert.ok(!insidePluginsDir(w.root), `root is never inside an Omarchy plugins folder: ${w.root}`);
   assert.equal(process.env.TMPDIR, w.root, "TMPDIR points at the world root");
 
   // Every promised dir exists, all inside root. `worktrees` is a path the kit
