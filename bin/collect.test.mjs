@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 // collect.mjs is the orchestrator: it runs every collector, merges Omarchy's
 // builtin records, detects resets and writes data.json. It is exercised once,
 // end to end, inside a scratch HOME/XDG_STATE_HOME with credentials cut off:
-//   - PATH holds only system dirs, so agent CLIs in ~/.local resolve to nothing
-//     (Antigravity's `agy` does live in /usr/bin, so it is the one installed tab).
+//   - PATH holds only a stub bin dir (with `node` symlinked in for the
+//     collector's own `node` spawns), so no agent CLI resolves — not even
+//     agy, which does live in /usr/bin on Omarchy: collect.mjs only falls
+//     back to the system dirs when PATH is unset or empty.
 //   - DBUS_SESSION_BUS_ADDRESS and XDG_RUNTIME_DIR are dead, so `secret-tool`
 //     can never return the real agy keyring entry.
 //   - GROK_HOME/AGY_DIR/CLAUDE_CONFIG_DIR point at empty dirs.
@@ -17,10 +19,13 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "collect-test-"));
 const home = path.join(tmp, "home");
 const xdg = path.join(tmp, "xdg");
+const stubBin = path.join(tmp, "bin");
 const outDir = path.join(xdg, "omarchy", "agent-usage-tabs");
 fs.mkdirSync(path.join(home, ".claude"), { recursive: true });
 fs.mkdirSync(outDir, { recursive: true });
+fs.mkdirSync(stubBin, { recursive: true });
 fs.mkdirSync(path.join(tmp, "xdg-runtime"), { recursive: true });
+fs.symlinkSync(process.execPath, path.join(stubBin, "node"));
 fs.writeFileSync(path.join(outDir, "live-models.json"),
   JSON.stringify({ antigravity: { at: Date.now(), models: [{ id: "m", name: "M" }] } }));
 
@@ -33,7 +38,7 @@ const env = {
   CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
   GROK_HOME: path.join(home, ".grok"),
   AGY_DIR: path.join(tmp, "agy-home"),
-  PATH: "/usr/bin:/bin",
+  PATH: stubBin,
 };
 const r = spawnSync(process.execPath, [path.join(here, "collect.mjs")], { encoding: "utf8", env, timeout: 240000 });
 assert.equal(r.status, 0, `collect.mjs failed:\n${r.stderr}\n${r.stdout}`);
@@ -55,13 +60,32 @@ for (const a of data.agents) {
   assert.ok(Array.isArray(a.days), `${a.id}: days is a list`);
 }
 
-const agy = data.agents.find((a) => a.id === "antigravity");
-assert.equal(agy.installed, true, "agy ships in /usr/bin on Omarchy, so it counts as installed");
-assert.ok(agy.status.length > 0, "a signed-out collector still reports a status line, not silence");
+// No stub for opencode (or anything else): the real /usr/bin/opencode must not
+// be found — that binary can hang a collect run (job 1492).
+const opencode = data.agents.find((a) => a.id === "opencode");
+assert.equal(opencode.installed, false, "opencode is not installed: no stub, and /usr/bin is not on PATH");
+assert.equal(opencode.status, "Not installed");
 
-const others = data.agents.filter((a) => a.id !== "antigravity");
-assert.ok(others.every((a) => a.installed === false), "no other agent's CLI resolves inside the scratch HOME");
+assert.ok(data.agents.every((a) => a.installed === false), "no agent's CLI resolves inside the stub PATH");
 assert.ok(data.agents.every((a) => a.limits.length === 0), "no credentials means no fabricated meters");
+
+// pathDirs() is the seam this fix lives behind. Importing collect.mjs runs
+// the collector once more in the same scratch env (proven safe above); the
+// probe prints the dir lists as JSON on the last stdout line.
+const collectUrl = new URL("./collect.mjs", import.meta.url).href;
+const probe = spawnSync(process.execPath, ["--input-type=module", "-e",
+  `import(${JSON.stringify(collectUrl)}).then((m) => {` +
+  `const stub = ${JSON.stringify(stubBin)};` +
+  `console.log(JSON.stringify({ scrubbed: m.pathDirs({ PATH: stub }), empty: m.pathDirs({ PATH: "" }) }));` +
+  `});`],
+  { encoding: "utf8", env, timeout: 240000 });
+assert.equal(probe.status, 0, `pathDirs probe failed:\n${probe.stderr}\n${probe.stdout}`);
+const dirs = JSON.parse(probe.stdout.trim().split("\n").pop());
+assert.ok(dirs.scrubbed.includes(stubBin), "a scrubbed PATH is kept");
+assert.ok(!dirs.scrubbed.includes("/usr/bin") && !dirs.scrubbed.includes("/usr/local/bin"),
+  `scrubbed PATH must not regain the system dirs: ${JSON.stringify(dirs.scrubbed)}`);
+assert.ok(dirs.empty.includes("/usr/bin") && dirs.empty.includes("/usr/local/bin"),
+  "an unset/empty PATH still falls back to the system dirs");
 
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log("collect: smoke test passed");
