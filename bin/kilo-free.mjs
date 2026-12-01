@@ -73,22 +73,37 @@ function itemId(item) {
   return null;
 }
 
-// list: strings, {id, entry?}, or {providerID, modelID} objects.
-// Returns the chosen model id (string) or null.
-export function pickFreeModel(list) {
-  const items = (Array.isArray(list) ? list : []).map((item) => {
-    const id = itemId(item);
-    if (!id) return null;
-    const entry = item && typeof item === "object" ? (item.entry ?? (item.cost ? item : undefined)) : undefined;
-    return { id, entry };
-  }).filter(Boolean);
-  // Real `kilo models` ids carry the provider prefix: prefer kilo/kilo-auto/free,
-  // but a bare kilo-auto/free in a list still counts as the same auto router.
+const toItems = (list) => (Array.isArray(list) ? list : []).map((item) => {
+  const id = itemId(item);
+  if (!id) return null;
+  const entry = item && typeof item === "object" ? (item.entry ?? (item.cost ? item : undefined)) : undefined;
+  return { id, entry };
+}).filter(Boolean);
+
+// Real `kilo models` ids carry the provider prefix: prefer kilo/kilo-auto/free,
+// but a bare kilo-auto/free in a list still counts as the same auto router.
+function chooseFree(items) {
   const auto = items.find((i) => i.id.toLowerCase() === "kilo/kilo-auto/free" && isFreeModel(i.id, i.entry))
     || items.find((i) => i.id.toLowerCase() === "kilo-auto/free" && isFreeModel(i.id, i.entry));
   if (auto) return auto.id;
   const free = items.find((i) => isFreeModel(i.id, i.entry));
   return free ? free.id : null;
+}
+
+// The id a kilo launch falls back to when no list proves a better free one:
+// kilo's own auto router, which only ever routes to free models.
+export const KILO_DEFAULT_MODEL = "kilo/kilo-auto/free";
+
+// list: strings, {id, entry?}, or {providerID, modelID} objects.
+// opts.live is the agent's live model list (the collector's `kilo models`
+// cache), consulted only when `list` itself yields no pick. Its {id,name}
+// entries carry no cost/tag data, so only explicitly free ids qualify there.
+// opts.fallback is returned when neither list proves a free model.
+// Returns the chosen model id (string) or null.
+export function pickFreeModel(list, { live, fallback = null } = {}) {
+  const pick = chooseFree(toItems(list)) || (Array.isArray(live) ? chooseFree(toItems(live)) : null);
+  if (pick) return pick;
+  return typeof fallback === "string" && fallback.trim() ? fallback.trim() : null;
 }
 
 // Headless args for `kilo run`. Throws on anything not provably free.

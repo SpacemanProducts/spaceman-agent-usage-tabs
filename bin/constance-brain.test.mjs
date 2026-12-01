@@ -120,10 +120,16 @@ const cc = brainCommand({ brain: "claude", model: "sonnet", role: "ROLE", prompt
 assert.deepEqual(cc, {
   cmd: "claude",
   args: ["-p", "--model", "sonnet", "--dangerously-skip-permissions", "--output-format", "text",
+    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+    "--disable-slash-commands", "--tools", "Bash,Read,Edit,Write",
     "--append-system-prompt", "ROLE", "--session-id", "sess-1", "do it"],
 });
 const ccResume = brainCommand({ brain: BRAINS.claude, model: null, role: "R", prompt: "P", session: "s9", resume: true });
 assert.deepEqual(ccResume.args.slice(0, 4), ["-p", "--model", "opus", "--dangerously-skip-permissions"]);
+assert.ok(ccResume.args.includes("--strict-mcp-config") && ccResume.args.includes("--mcp-config") &&
+  ccResume.args.includes('{"mcpServers":{}}') && ccResume.args.includes("--disable-slash-commands") &&
+  ccResume.args.includes("--tools") && ccResume.args.includes("Bash,Read,Edit,Write"),
+  "a resumed brain session gets the same lean flags");
 assert.deepEqual(ccResume.args.slice(-3), ["--resume", "s9", "P"]);
 const agy = brainCommand({ brain: "antigravity", model: "claude-sonnet-5-5", role: "ROLE", prompt: "do it", session: "ignored", resume: true });
 assert.deepEqual(agy, {

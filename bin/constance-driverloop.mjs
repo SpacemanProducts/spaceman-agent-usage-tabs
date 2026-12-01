@@ -37,6 +37,7 @@ import { canResume, keptGoing, readKeepGoing, keepGoingFile, STOP_AT } from "./c
 import { resumePlan } from "./constance-resume.mjs";
 import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
+import { brainEnv } from "./constance-takeover.mjs";
 import { judgeResult, REVIEW_SCHEMA } from "./agy-headless.mjs";
 import { routeModel, logRoute } from "./constance-route.mjs";
 import { safeGit } from "./constance-git.mjs";
@@ -47,7 +48,7 @@ import { tick as progressTick } from "./constance-progress.mjs";
 import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
 import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
-import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots } from "./constance-ctx.mjs";
+import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots, sweepOrphanJobTmps } from "./constance-ctx.mjs";
 
 // The pieces of the driver loop that stayed in constance.mjs: sweep,
 // releaseHeld, fillSlots and renderHandoffNow (the per-tick work and the
@@ -679,6 +680,7 @@ export function agyRunTokens(tokens) {
 // shares with the commands that stayed in constance.mjs come from hooks.
 export async function drive() {
   const { sweep, releaseHeld, fillSlots, renderHandoffNow } = hooks;
+  try { sweepOrphanJobTmps(store); } catch {}
   let pausedLogged = false, failures = 0;
   for (;;) {
     const g = store.read().goal;
@@ -826,7 +828,7 @@ export async function drive() {
         input = fs.openSync(file, "r");
       } else args[long] = `Your instructions for this step are in the file ${file}. Read all of it, then follow it.`;
     }
-    const brain = spawn(cmd, args, { cwd: g.dir, env: ENV, detached: true, stdio: [input, fd, fd] });
+    const brain = spawn(cmd, args, { cwd: g.dir, env: brainEnv(cmd, ENV), detached: true, stdio: [input, fd, fd] });
     if (input !== "ignore") fs.closeSync(input);
     store.update((s) => { s.goal.started = true; s.goal.brainPid = brain.pid; s.goal.brainId = b.id; s.goal.brainModel = model; s.goal.session = session; });
     store.log({ kind: "step", step: kind, model, text: `Step ${memoryOf(store.read().goal).steps.at(-1)?.n}: ${kind === "review" ? `review of job${batch.length === 1 ? "" : "s"} ${batch.map((j) => j.id).join(", ")}` : "planning"} in a fresh session (${prompt.length} prompt chars)${resumed ? `, after ${resumed}` : ""}.` });

@@ -11,7 +11,7 @@ import qs.Commons
 // submitConstanceGoal, editQueuedGoal, cancelGoalEdit and their Processes),
 // the log filter/group state and helpers, the constance.mjs Processes
 // (constanceReader, constanceStarter, constanceStopper, constanceAdder,
-// constanceRecover) with the refresh Timer, and the shared helpers
+// constanceRecover, constanceUnreserveRunner) with the refresh Timer, and the shared helpers
 // (refreshNow, expireResets, fmtTokens, countdown, resetClock, dayLabel). `root`
 // is the Panel; every Panel member this block does not own is reached as root.*.
 //
@@ -114,6 +114,71 @@ Item {
     stderr: StdioCollector { id: constanceTakeoverErr }
     onExited: function(code) {
       if (code !== 0) root.constanceError = String(constanceTakeoverErr.text).trim() || ("That didn't work (exit " + code + ").")
+      root.refreshConstance()
+    }
+  }
+  // "Clear stuck" on the JOBS header (PanelConstanceBoard.qml): `unreserve --json` lists the
+  // stuck jobs and the files their reservations hold; `unreserve --yes` clears them
+  // (constance.mjs unreserve). constanceUnreserveList is the last --json answer normalized to
+  // { count, lines }; null means the next chip click lists again.
+  property var constanceUnreserveList: null
+  function constanceUnreserve(args) {
+    if (constanceUnreserveRunner.running) return
+    root.constanceError = ""
+    constanceUnreserveRunner.command = ["node", root.pluginDir + "/bin/constance.mjs", "unreserve"].concat(args)
+    constanceUnreserveRunner.running = true
+  }
+  // The --json shape is new, so accept the shapes it may take and normalize to { count, lines }:
+  // count is how many stuck reservations `unreserve --yes` would clear, lines is one per job
+  // with the files it holds.
+  function constanceUnreserveSummary(d) {
+    var jobs = Array.isArray(d) ? d : (d && typeof d === "object" ? (d.jobs || d.items || d.stuck || d.reservations || []) : [])
+    var lines = [], count = 0
+    for (var i = 0; i < jobs.length; i++) {
+      var j = jobs[i]
+      if (typeof j === "string") { lines.push(j); count++; continue }
+      if (!j || typeof j !== "object") continue
+      var id = j.id !== undefined && j.id !== null ? j.id : j.job
+      var files = Array.isArray(j.files) ? j.files : (Array.isArray(j.paths) ? j.paths : [])
+      lines.push((id !== undefined && id !== null ? "#" + String(id) : String(j.title || j.task || j.name || "a stuck job"))
+        + (files.length ? ": " + files.map(String).join(", ") : ""))
+      count++
+    }
+    if (!lines.length && d && typeof d === "object" && Array.isArray(d.files)) {
+      for (var k = 0; k < d.files.length; k++) { lines.push(String(d.files[k])); count++ }
+    }
+    if (d && typeof d === "object" && typeof d.count === "number" && isFinite(d.count)) count = d.count
+    if (count > 0 && !lines.length) lines.push(count + (count === 1 ? " stuck reservation" : " stuck reservations"))
+    return { count: count, lines: lines }
+  }
+  Process {
+    id: constanceUnreserveRunner
+    environment: root.constanceInstanceEnv()
+    property int lastExit: -1
+    stderr: StdioCollector { id: constanceUnreserveErr }
+    stdout: StdioCollector {
+      onStreamFinished: {
+        // Only a clean (or not-yet-known) exit may set the list; a nonzero exit nulls it in
+        // onExited whichever order the stream and exit signals arrive in.
+        if (constanceUnreserveRunner.lastExit !== 0 && constanceUnreserveRunner.lastExit !== -1) return
+        if (constanceUnreserveRunner.command.indexOf("--json") < 0) return
+        try {
+          constanceRunners.constanceUnreserveList = constanceRunners.constanceUnreserveSummary(JSON.parse(String(text || "")))
+        } catch (e) {
+          root.constanceError = "unreserve --json didn't return JSON."
+          constanceRunners.constanceUnreserveList = null
+        }
+      }
+    }
+    onRunningChanged: if (running) lastExit = -1
+    onExited: function(code) {
+      lastExit = code
+      if (code !== 0) {
+        root.constanceError = String(constanceUnreserveErr.text).trim() || ("That didn't work (exit " + code + ").")
+        if (command.indexOf("--json") >= 0) constanceRunners.constanceUnreserveList = null
+      } else if (command.indexOf("--yes") >= 0) {
+        constanceRunners.constanceUnreserveList = null
+      }
       root.refreshConstance()
     }
   }

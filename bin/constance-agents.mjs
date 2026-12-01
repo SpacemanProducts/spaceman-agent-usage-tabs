@@ -15,13 +15,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { kiloArgs, costCheck } from "./kilo-free.mjs";
+import { kiloArgs, costCheck, pickFreeModel, KILO_DEFAULT_MODEL } from "./kilo-free.mjs";
 import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
 import { sandboxProblem } from "./constance-sandbox.mjs";
 import { AGENTS as KEYRING_LOGINS } from "./constance-keyring-login.mjs";
 import { stateDir as constanceStateDir } from "./constance-jobs.mjs";
+import { activePauses } from "./constance-pauses.mjs";
+import { INSTANCES, stateDir as instanceStateDir } from "./constance-instances.mjs";
 
 export const RED = 0.85;                               // the panel's red line: a meter above it is near the wall
 export const FRESH_MS = 15 * 60 * 1000;
@@ -48,14 +50,32 @@ export const LAUNCH = {
   }, skip: "--permission-mode dangerous --respect-workspace-trust false" },
   codex: { cli: "codex", args: (p, o = {}) => ["exec", "--dangerously-bypass-approvals-and-sandbox", ...(o.model ? ["-m", o.model] : []), p], skip: "--dangerously-bypass-approvals-and-sandbox" },
   cursor: { cli: "cursor-agent", args: (p, o = {}) => ["-p", "--yolo", "--trust", ...(o.model ? ["--model", o.model] : []), p], skip: "--yolo --trust" },
-  // kilo run is already inside its worktree (spawn cwd), so no --dir; the model
-  // is pinned to the free router and costCheck fails the job if it ever bills.
-  kilo: { cli: "kilo", freeOnly: true, args: (p) => kiloArgs(p, "kilo/kilo-auto/free"), skip: "--auto" },
+  // kilo run is already inside its worktree (spawn cwd), so no --dir. o.model
+  // wins only while kiloArgs proves it free; an absent or refused model falls
+  // back to the best explicitly-free id in the collector's live `kilo models`
+  // list, then to the free auto router — never a paid model. costCheck still
+  // fails the job if the run ever bills.
+  kilo: { cli: "kilo", freeOnly: true, args: (p, o = {}) => {
+    if (o.model != null && o.model !== "") {
+      try { return kiloArgs(p, o.model); } catch {}
+    }
+    return kiloArgs(p, pickFreeModel([], { live: kiloLiveModels(), fallback: KILO_DEFAULT_MODEL }));
+  }, skip: "--auto" },
 };
 
 export function launchCommand(id, prompt, o = {}) {
   const l = LAUNCH[id];
   return l ? [l.cli, ...l.args(prompt, o)] : null;
+}
+
+// The collector's cached `kilo models` list (live-models.json sits next to the
+// constance state dir). Only the cache is read — a launch never runs the CLI
+// itself; a missing or unreadable cache just means no live picks.
+function kiloLiveModels() {
+  try {
+    const ms = JSON.parse(fs.readFileSync(path.join(path.dirname(constanceStateDir()), "live-models.json"), "utf8"))?.kilo?.models;
+    return Array.isArray(ms) ? ms : [];
+  } catch { return []; }
 }
 
 // How many copies of the same agent Constance may run at once (a copy is a
@@ -112,13 +132,30 @@ function keyringSettings() {
   } catch { return { agents: [], login: {} }; }
 }
 
+// The dir agent-pauses.json lives in: the same constance state dir the store
+// uses, instance-aware exactly like constance-ctx's `base` (A keeps the plain
+// dir, B/C the -b/-c siblings). Read once per judgeAll — judge() itself stays
+// pure and only sees the map it is handed.
+function pausesDir() {
+  const base = constanceStateDir();
+  const inst = process.env.CONSTANCE_INSTANCE;
+  return INSTANCES.includes(inst) ? instanceStateDir(inst, base) : base;
+}
+
+// The agent pauses still in force at `now` (agent-pauses.json via
+// constance-pauses.mjs): expired entries are already dropped — and pruned
+// from the file — so an agent whose retry time passed is un-paused here.
+function pausesNow(now) {
+  try { return activePauses(pausesDir(), now); } catch { return {}; }
+}
+
 // { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
 // `account`/`accountId` name the login she would use ("" / null for a
 // single-account agent, so those look exactly as before). `keyringAgents` is
 // settings.json constanceKeyringAgents and `keyringLogin` its
 // constanceKeyringLogin map; judgeAll fills both from settings.json unless the
 // caller passes them.
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null } = {}) {
+export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null, pauses = null } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
   // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present
@@ -135,6 +172,12 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
   if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)");
   if (!LAUNCH[a.id]) return no("no headless launch known");
+  // Constance paused this agent herself (a wall it reported, a plan that
+  // needs the owner): hold off until the pause's retry time. `pauses` is
+  // judgeAll's activePauses() map — already expired-filtered — but the
+  // until check is repeated so a hand-built map can't pause forever.
+  const p = pauses && typeof pauses === "object" ? pauses[a.id] : null;
+  if (p && Number.isFinite(p.until) && p.until > now) return no(p.reason ? `paused: ${p.reason}` : "paused");
   // Every worker runs with its prompts off, so only inside the sandbox: one
   // that can't be sandboxed is never available (bin/constance-sandbox.mjs).
   const boxed = sandbox ? sandbox(a.id) : "";
@@ -193,7 +236,7 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` + keyringNote };
 }
 
-export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false, keyringAgents, keyringLogin } = {}) {
+export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = null, claudeWorker = false, keyringAgents, keyringLogin, pauses } = {}) {
   const generatedAt = Number(data?.generatedAt) || 0;
   const agents = Array.isArray(data?.agents) ? data.agents : [];
   // The keyring opt-ins live in settings.json; read them once here so judge()
@@ -204,7 +247,11 @@ export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = n
     if (keyringAgents === undefined) keyringAgents = s.agents;
     if (keyringLogin === undefined) keyringLogin = s.login;
   }
-  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker, keyringAgents, keyringLogin }));
+  // Pauses are state-dir IO like settings.json: read once here so judge()
+  // stays pure. A caller may pass the map explicitly; undefined reads
+  // agent-pauses.json, null means "no pauses".
+  if (pauses === undefined) pauses = pausesNow(now);
+  return agents.filter((a) => a && typeof a === "object").map((a) => judge(a, { now, generatedAt, sandbox, devinPick, claudeWorker, keyringAgents, keyringLogin, pauses }));
 }
 
 // The env that pins a CLI to a registered account's home, or {} when the job

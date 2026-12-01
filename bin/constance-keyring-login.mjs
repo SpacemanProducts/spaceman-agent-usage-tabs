@@ -28,6 +28,8 @@ import { execFileSync } from "node:child_process";
 //   deliver: 'env' (return in env[envName]) | 'file' (write jobTmp/fileName) |
 //            null (cannot take a login this way — clear reason, never a fake)
 //   envName / fileName: the env var / file name for that delivery
+//   dest: where the sandbox binds a 'file' delivery read-only inside the box
+//         ($HOME is expanded there); absent means the job-tmp path itself
 //   note: what is still unverified, or why delivery is impossible
 //   verified: false — research job 1374 read docs/binary/collector, not a live
 //   keyring, so no entry is confirmed against a real secret-tool lookup yet
@@ -50,6 +52,7 @@ export const AGENTS = {
     lookup: [["service", "gemini"], ["username", "antigravity"]],
     deliver: "file",
     fileName: "antigravity-oauth-token",
+    dest: "$HOME/.gemini/antigravity-cli/antigravity-oauth-token",
     note: "research 1374 (docs/binary/collector, not a live check): the CLI reads ~/.gemini/antigravity-cli/antigravity-oauth-token",
     verified: false,
   },
@@ -62,8 +65,10 @@ const has = (obj, key) => Object.hasOwn(obj, key);
 const attrNames = (lookup) => lookup.map(([k]) => String(k)).join(", ");
 
 // Default host lookup: run `secret-tool lookup <k> <v> ...` and return stdout.
-// Injected through deps.run so tests use a fake and never touch the real keyring.
-const defaultRun = (attrs) =>
+// Only the lookup attribute names/values go on argv — the secret itself is
+// never an argument; it comes back on stdout. Injected through deps.run so
+// tests use a fake and never touch the real keyring.
+export const defaultRun = (attrs) =>
   execFileSync("secret-tool", ["lookup", ...attrs], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
@@ -94,10 +99,10 @@ function jobTmpProblem(jobTmp) {
 
 // Prepare one agent's keyring login for the sandbox.
 //   prepareLogin({ agent, settings, jobTmp, deps }) ->
-//     { ok, env, files, cleanup, reason }
+//     { ok, env, files, dest, cleanup, reason }
 // deps.run(attrs) overrides the host lookup (default: real secret-tool).
 export function prepareLogin({ agent, settings, jobTmp, deps = {} } = {}) {
-  const fail = (reason) => ({ ok: false, env: {}, files: [], cleanup: NOOP, reason });
+  const fail = (reason) => ({ ok: false, env: {}, files: [], dest: null, cleanup: NOOP, reason });
 
   if (typeof agent !== "string" || !has(AGENTS, agent))
     return fail(`unknown keyring-login agent: ${JSON.stringify(agent)}`);
@@ -124,7 +129,7 @@ export function prepareLogin({ agent, settings, jobTmp, deps = {} } = {}) {
 
   if (entry.deliver === "env") {
     if (!entry.envName) return fail(`no env var name configured for ${agent}`);
-    return { ok: true, env: { [entry.envName]: value }, files: [], cleanup: NOOP, reason: "" };
+    return { ok: true, env: { [entry.envName]: value }, files: [], dest: null, cleanup: NOOP, reason: "" };
   }
 
   // deliver === "file"
@@ -160,5 +165,5 @@ export function prepareLogin({ agent, settings, jobTmp, deps = {} } = {}) {
     try { fs.unlinkSync(filePath); } catch {}
   };
 
-  return { ok: true, env: {}, files: [filePath], cleanup, reason: "" };
+  return { ok: true, env: {}, files: [filePath], dest: entry.dest ?? null, cleanup, reason: "" };
 }

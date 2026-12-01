@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { launchCommand, accountEnv } from "./constance-agents.mjs";
 import { EFFORTS, checkModel } from "./agy-headless.mjs";
 import { roomForCopy, readMachine, memoryAllows, PUBLISHED_MAX } from "./constance-ramp.mjs";
@@ -25,7 +25,7 @@ import { worktreeFor, branchFor } from "./constance-worktree.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
 import { prepareLogin as keyringPrepareLogin } from "./constance-keyring-login.mjs";
 import { resolveLevel } from "./constance-levels.mjs";
-import { jobRecord, appendRecord } from "./constance-joblog.mjs";
+import { jobRecord, appendRecord, readLog as readJobLog } from "./constance-joblog.mjs";
 import { insidePlugins } from "./constance-handoff.mjs";
 import { secondTry, shouldAutoRetry, retrySpec } from "./constance-retry.mjs";
 import { readScorecard, scoreRows, sizeHint } from "./constance-scorecard.mjs";
@@ -35,9 +35,11 @@ import { briefFor } from "./constance-brief.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { projectDirProblem } from "./constance-projectdir.mjs";
 import { isProtectedPath, cleanupRejected } from "./constance-landing.mjs";
-import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, devinPickNow, planObjOf } from "./constance-ctx.mjs";
+import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings, freshData, judged, limitOf, practiceMode, runDir, jobDoneFile, tailFile, copySlots, keyringAgents, agentOf, brainNow, brainTop, planObjOf } from "./constance-ctx.mjs";
 import { routeJob } from "./constance-planroute.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
+import { pickDevinModel } from "./devin-model.mjs";
+import { lastWorkingModel } from "./constance-modelprobe.mjs";
 import { mayLaunchReal } from "./constance-firstrun.mjs";
 import { readCliHelp, flagNotesFor } from "./constance-clihelp.mjs";
 
@@ -155,7 +157,13 @@ export function fillSlots() {
       if (t.agent && !Object.hasOwn(agents, t.agent)) agents[t.agent] = Math.max(1, limitOf(t.agent) - copySlotsEverywhere(s, t.agent, dir).length);
     }
     let handed = 0;
-    const scan = scanTasks(dir, { busyFiles, limit: slots, goal: g.id, agents, copyAgents: Object.keys(PUBLISHED_MAX).filter((a) => agents[a] > 0) }, store.dir);
+    // Agent-less picks go only to copy agents judge() clears — the same check
+    // autoNext uses: a slot-free but unavailable agent (a limit at the wall, a
+    // stale reading, devinPick off) must not keep winning the pick while a
+    // lesser agent sits idle. Pinned tasks keep their pin: their slot stays in
+    // `agents` and handOut still has the final say on whether it can launch.
+    const ok = new Set(judged(freshData()).filter((a) => a.available).map((a) => a.id));
+    const scan = scanTasks(dir, { busyFiles, limit: slots, goal: g.id, agents, copyAgents: Object.keys(PUBLISHED_MAX).filter((a) => agents[a] > 0 && ok.has(a)) }, store.dir);
     for (const n of waitNotes(scan.tasks, fillWaitPrev)) store.log({ kind: "note", text: `Ready queue: "${String(n.task).slice(0, 80)}" stays queued — ${n.reason}` });
     for (const t of scan.ready) {
       try {
@@ -426,6 +434,102 @@ function agyModelsText() {
   } catch { return ""; }
 }
 
+// Devin's launch pick goes through pickDevinModelProbed() before a model
+// change is trusted: the probe is async, while handOut()/launchJob()/
+// releaseHeld() are synchronous, so the probed pick runs in a short-lived
+// node child (the same spawnSync bridge collect.mjs uses for its own scripts).
+// The child only ever runs when the catalog pick would switch away from the
+// last model a Devin job finished or was accepted on; same model, no known
+// good model, or Devin off returns the plain verdict without a child.
+const DEVIN_MODEL_URL = new URL("./devin-model.mjs", import.meta.url).href;
+const DEVIN_PICK_CHILD = `
+const input = JSON.parse(process.argv[1] || "{}");
+const { pickDevinModelProbed } = await import(${JSON.stringify(DEVIN_MODEL_URL)});
+let probe;
+const mod = process.env.CONSTANCE_DEVIN_MODEL_PROBE || "";
+if (mod) {
+  const m = await import(mod);
+  probe = m && (m.default ?? m.probe);
+  if (typeof probe !== "function") throw new Error("probe module has no function export");
+}
+const out = await pickDevinModelProbed({ ...input, ...(probe ? { probe } : {}) });
+process.stdout.write(JSON.stringify(out));
+`;
+
+// Test hook: _setDevinModelProbe points the child at a module whose default
+// (or named `probe`) export is the probe function. Passing "" restores the
+// real `devin` probe inside pickDevinModelProbed.
+let devinProbeModule = "";
+export function _setDevinModelProbe(m) { devinProbeModule = typeof m === "string" ? m : ""; }
+
+// The same inputs devinPickNow() gives pickDevinModel(), plus the last model
+// Devin finished or was accepted on (constance-modelprobe.lastWorkingModel).
+// `overrides` is for tests: every field is optional and only replaces its
+// default, so the production call passes nothing.
+function devinPickInputs(overrides = {}) {
+  try {
+    const cat = overrides.catalog !== undefined ? overrides.catalog : loadCatalog();
+    let liveModels = overrides.liveModels !== undefined ? overrides.liveModels : null;
+    if (liveModels == null) {
+      try {
+        const ms = JSON.parse(fs.readFileSync(path.join(STATE, "live-models.json"), "utf8"))?.devin?.models;
+        if (Array.isArray(ms)) liveModels = ms.filter((m) => m && m.id).map((m) => ({ id: m.id, name: m.name ?? m.id }));
+      } catch {}
+    }
+    if (!liveModels || (Array.isArray(liveModels) && !liveModels.length) || (typeof liveModels === "string" && !liveModels.trim())) return null;
+    const d = overrides.data !== undefined ? overrides.data : readData();
+    const da = agentOf(d, "devin");
+    const limitsReadable = overrides.limitsReadable !== undefined
+      ? overrides.limitsReadable === true
+      : !!(da && Array.isArray(da.limits) && da.limits.length && !da.cantRead && !da.unsure);
+    return {
+      catalog: cat && !cat.error ? cat : null,
+      liveModels,
+      now: overrides.now !== undefined ? overrides.now : Date.now(),
+      settings: overrides.settings !== undefined ? overrides.settings : readSettings(),
+      limitsReadable,
+      lastWorking: overrides.lastWorking !== undefined ? overrides.lastWorking : lastWorkingModel(readJobLog(store.dir).records, "devin"),
+    };
+  } catch { return null; }
+}
+
+function devinProbeChild(inputs, overrides = {}) {
+  const mod = typeof overrides.probeModule === "string" && overrides.probeModule ? overrides.probeModule : devinProbeModule;
+  const env = { ...ENV };
+  if (overrides.probeEnv && typeof overrides.probeEnv === "object") Object.assign(env, overrides.probeEnv);
+  if (mod) env.CONSTANCE_DEVIN_MODEL_PROBE = mod; else delete env.CONSTANCE_DEVIN_MODEL_PROBE;
+  let r;
+  try {
+    r = spawnSync(process.execPath, ["--input-type=module", "-e", DEVIN_PICK_CHILD, JSON.stringify(inputs)], {
+      env, encoding: "utf8", timeout: 90000, maxBuffer: 1024 * 1024,
+    });
+  } catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+  if (r.error) return { error: r.error.message || String(r.error) };
+  const tail = String(r.stderr || "").trim().slice(0, 200);
+  if (r.status !== 0) return { error: `probe helper exited ${r.status}${tail ? `: ${tail}` : ""}` };
+  try {
+    const v = JSON.parse(String(r.stdout || ""));
+    if (v && typeof v === "object" && !Array.isArray(v)) return { verdict: v };
+  } catch {}
+  return { error: `probe helper gave no verdict${tail ? `: ${tail}` : ""}` };
+}
+
+// devinPickNow()'s synchronous twin for launches. A model change is proven by
+// pickDevinModelProbed() in the child; a probe/bridge failure keeps the last
+// working model and carries the same plain "stayed on ..." reason chooseModel
+// would have returned, so jobLaunchOpts can log it.
+export function devinPickProbedNow(overrides = {}) {
+  const inputs = devinPickInputs(overrides);
+  if (!inputs) return undefined;
+  const verdict = pickDevinModel(inputs);
+  if (!verdict.on || !verdict.model) return verdict;
+  const current = typeof inputs.lastWorking === "string" && inputs.lastWorking.trim() ? inputs.lastWorking.trim() : null;
+  if (!current || current === verdict.model) return verdict;
+  const child = devinProbeChild(inputs, overrides);
+  if (child.verdict) return child.verdict;
+  return { ...verdict, model: current, reason: `stayed on ${current}: ${verdict.model} failed a test (${child.error || "probe error"})` };
+}
+
 // The options object launchCommand() gets for one job. Antigravity is the only
 // worker whose headless args take options today (bin/agy-headless.mjs
 // buildArgs): effort comes from the owner's constanceWorkerEffort setting and
@@ -434,11 +538,14 @@ function agyModelsText() {
 // agent's live list proves it through checkModel; an unproven model throws,
 // so the job is refused with a clear reason instead of launched into agy's
 // exit-1 unknown-model path. Every other agent gets {} — unchanged launches.
-// Devin: pickDevinModel's verdict (devinPickNow) decides the model. No cached
-// live list means nothing to check, so today's free-model pin stays ({}). An
-// open free window pins its confirmed id; on: true with no model means the
-// owner allowed plan quota and Devin runs its own default (model null drops
-// --model). Anything else (window ended, no opt-in) refuses the launch with why.
+// Devin: the probed pickDevinModel verdict (devinPickProbedNow) decides the
+// model. No cached live list means nothing to check, so today's free-model pin
+// stays ({}). An open free window pins its confirmed id — but only after the
+// model probe passes when it would switch away from the last working model; a
+// failed probe keeps that working model and its reason is logged as a note. On:
+// true with no model means the owner allowed plan quota and Devin runs its own
+// default (model null drops --model). Anything else (window ended, no opt-in)
+// refuses the launch with why.
 // The job log's model: the job's own (routed/explicit) model, else the one
 // jobLaunchOpts picked (Devin's free-window pin), else null = unknown.
 export function recordModel(job, lopts) {
@@ -446,11 +553,16 @@ export function recordModel(job, lopts) {
   return pick(job?.model) ?? pick(lopts?.model);
 }
 
-export function jobLaunchOpts(job, pick = devinPickNow) {
+export function jobLaunchOpts(job, pick = devinPickProbedNow) {
   if (job?.agent === "devin") {
     const p = pick();
     if (p === undefined) return {};
-    if (p && p.on === true) return { model: typeof p.model === "string" && p.model ? p.model : null };
+    if (p && p.on === true) {
+      if (typeof p.reason === "string" && p.reason) {
+        try { store.log({ kind: "note", job: job?.id, agent: "devin", worker: job?.worker, text: p.reason }); } catch {}
+      }
+      return { model: typeof p.model === "string" && p.model ? p.model : null };
+    }
     throw new Error(`Devin has no free model right now (${(p && p.why) || "unknown"}); not launched`);
   }
   if (job?.agent !== "antigravity") return {};
@@ -610,7 +722,18 @@ export function launchJob(job, accountLabel = job.account?.label || "") {
       if (settings?.constanceKeyringLogin?.[agent] === true) {
         const prep = prepareLoginImpl({ agent, settings, jobTmp: tmp });
         if (!prep.ok) throw new Error(prep.reason);
-        login = { env: prep.env ?? {}, files: prep.files ?? [] };
+        // prep.files are plain tmp paths (or { path, dest } entries); prep.dest
+        // — e.g. antigravity's "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" —
+        // becomes each entry's dest so the sandbox binds the login file where the
+        // agent's own config looks for it (constance-sandbox loginParts takes both).
+        login = {
+          env: prep.env ?? {},
+          files: (prep.files ?? []).map((f) => {
+            if (typeof f === "string") return { path: f, dest: prep.dest ?? null };
+            if (f && typeof f === "object" && !Array.isArray(f)) return { ...f, dest: f.dest ?? prep.dest ?? null };
+            return f;
+          }),
+        };
         if (typeof prep.cleanup === "function") loginCleanup = prep.cleanup;
       }
     }

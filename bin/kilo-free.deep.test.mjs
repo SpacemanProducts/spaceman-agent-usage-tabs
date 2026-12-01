@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isFreeModel, pickFreeModel, kiloArgs, costCheck } from "./kilo-free.mjs";
+import { isFreeModel, pickFreeModel, kiloArgs, costCheck, KILO_DEFAULT_MODEL } from "./kilo-free.mjs";
+import { launchCommand } from "./constance-agents.mjs";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kilo-free-deep-"));
 const savedEnv = {};
@@ -109,6 +110,63 @@ try {
   // Prompt is coerced with String(): non-strings still produce argv.
   assert.equal(kiloArgs(undefined, "kilo-auto/free").at(-1), "undefined", "prompt is String()-coerced");
   assert.equal(kiloArgs(42, "kilo-auto/free").at(-1), "42");
+
+  // ---- pickFreeModel: live-list resolution and fallback ----
+  assert.equal(KILO_DEFAULT_MODEL, "kilo/kilo-auto/free", "the documented default is the free auto router");
+  // The explicit list wins over the live list when it has a pick.
+  assert.equal(pickFreeModel(["kilo-auto/free"], { live: ["kilo/openrouter/free"], fallback: KILO_DEFAULT_MODEL }),
+    "kilo-auto/free", "an explicit-list pick beats the live list");
+  // With no pick in `list`, the live list is consulted.
+  assert.equal(pickFreeModel([], { live: ["kilo/paid/x", "kilo/openrouter/free"] }), "kilo/openrouter/free",
+    "live list supplies the pick when the explicit list has none");
+  assert.equal(pickFreeModel(null, { live: ["kilo/baidu/x:free", "kilo/kilo-auto/free"] }), "kilo/kilo-auto/free",
+    "the prefixed auto router is still preferred inside the live list");
+  assert.equal(pickFreeModel(["paid/one", "paid/two"], { live: "not-a-list" }), null,
+    "a non-array live option is ignored and the result stays null without fallback");
+  // Live {id,name} entries carry no cost/tag data: only explicitly free ids qualify.
+  assert.equal(pickFreeModel([], { live: [{ id: "prov/m", name: "M" }, { id: "prov/n:free", name: "N" }] }), "prov/n:free",
+    "live entries resolve by id only — a paid-looking id is never picked");
+  assert.equal(pickFreeModel([], { live: [{ id: "prov/m", name: "M", cost: { input: 0, output: 0 }, tag: "free" }] }), "prov/m",
+    "a live entry that does carry cache fields can still qualify via its entry");
+  // The fallback is the last resort: returned only when neither list proves free.
+  assert.equal(pickFreeModel([], { live: ["a/paid"], fallback: KILO_DEFAULT_MODEL }), "kilo/kilo-auto/free",
+    "fallback applies when the live list has no free model");
+  assert.equal(pickFreeModel([], { fallback: KILO_DEFAULT_MODEL }), "kilo/kilo-auto/free",
+    "fallback applies with no live list at all");
+  assert.equal(pickFreeModel(["a/paid"], { fallback: "  " }), null, "a blank fallback is not a model");
+  assert.equal(pickFreeModel(["a/paid"], { fallback: 42 }), null, "a non-string fallback is not a model");
+  assert.equal(pickFreeModel("not-a-list", { live: ["x/y:free"] }), "x/y:free",
+    "live resolution works even when `list` itself is unusable");
+
+  // ---- LAUNCH.kilo: o.model honored only while provably free ----
+  const modelOf = (argv) => argv[argv.indexOf("-m") + 1];
+  assert.equal(modelOf(launchCommand("kilo", "do it")), "kilo/kilo-auto/free",
+    "no live cache: the launch still defaults to the free auto router");
+  assert.equal(modelOf(launchCommand("kilo", "do it", { model: "kilo/openrouter/free" })), "kilo/openrouter/free",
+    "a free o.model is honored");
+  assert.equal(modelOf(launchCommand("kilo", "do it", { model: "kilo/baidu/x:free" })), "kilo/baidu/x:free",
+    "another explicitly free o.model is honored too");
+  assert.equal(modelOf(launchCommand("kilo", "do it", { model: "anthropic/claude-opus-4.8" })), "kilo/kilo-auto/free",
+    "a non-free o.model is refused and the launch falls back to the default");
+  assert.equal(modelOf(launchCommand("kilo", "do it", { model: "" })), "kilo/kilo-auto/free",
+    "an empty o.model means no preference");
+  // With a cached live list, the default path picks the best free id from it.
+  const tabsDir = path.join(process.env.XDG_STATE_HOME, "omarchy", "agent-usage-tabs");
+  fs.mkdirSync(tabsDir, { recursive: true });
+  fs.writeFileSync(path.join(tabsDir, "live-models.json"), JSON.stringify({
+    kilo: { at: Date.now(), models: [
+      { id: "kilo/paid/flagship", name: "Flagship" },
+      { id: "kilo/openrouter/free", name: "OpenRouter Free" },
+      { id: "kilo/baidu/x:free", name: "Baidu Free" },
+    ] },
+  }));
+  assert.equal(modelOf(launchCommand("kilo", "do it")), "kilo/openrouter/free",
+    "the launch resolves the live list: first explicitly free id wins");
+  assert.equal(modelOf(launchCommand("kilo", "do it", { model: "kilo/baidu/x:free" })), "kilo/baidu/x:free",
+    "an explicit free o.model still beats the live pick");
+  fs.rmSync(path.join(tabsDir, "live-models.json"));
+  assert.equal(modelOf(launchCommand("kilo", "do it")), "kilo/kilo-auto/free",
+    "cache removed: back to the default");
 
   // ---- costCheck: non-string and scalar inputs ----
   for (const junk of [null, undefined, 42, true, {}, [], [1, 2]]) {

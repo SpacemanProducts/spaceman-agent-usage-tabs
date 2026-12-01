@@ -357,6 +357,33 @@ Column {
     }
   }
 
+  // "Clear stuck" on the JOBS header. PanelConstanceRunners is a sibling created by Panel.qml,
+  // so its id isn't reachable here; the chip finds it as the panel child that owns
+  // constanceUnreserve(). First click lists what `unreserve --json` would clear, second runs
+  // `unreserve --yes`.
+  property var unreserveHost: null
+  function constanceUnreserveHost() {
+    if (unreserveHost && typeof unreserveHost.constanceUnreserve === "function") return unreserveHost
+    var kids = root.children || []
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i]
+      if (k && typeof k.constanceUnreserve === "function") { unreserveHost = k; return k }
+    }
+    return null
+  }
+  Component.onCompleted: unreserveHost = constanceUnreserveHost()
+  readonly property var unreservePending: {
+    var h = unreserveHost || constanceUnreserveHost()
+    return h ? h.constanceUnreserveList : null
+  }
+  function constanceUnreserveClick() {
+    var h = constanceUnreserveHost()
+    if (!h) return
+    var p = h.constanceUnreserveList
+    if (p && p.count > 0) h.constanceUnreserve(["--yes"])
+    else h.constanceUnreserve(["--json"])
+  }
+
   // The job board: one compact card per job (and per task she queued for this project). Click a card
   // for its full prompt and report.
   Column {
@@ -365,12 +392,61 @@ Column {
     spacing: Style.space(6)
     Item {
       width: parent.width
-      height: jobsHeader.implicitHeight
+      height: Math.max(jobsHeader.implicitHeight, jobsActions.height)
       PanelSectionHeader {
         id: jobsHeader
-        width: parent.width
+        anchors.left: parent.left
+        anchors.right: jobsActions.left
+        anchors.rightMargin: Style.space(8)
+        anchors.verticalCenter: parent.verticalCenter
         text: (root.constanceJobsCollapsed ? "▸ " : "▾ ") + "JOBS" + (((root.constanceBoard.cards || []).length) ? " (" + (root.constanceBoard.cards || []).length + ")" : "")
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.constanceJobsCollapsed = !root.constanceJobsCollapsed }
+      }
+      Row {
+        id: jobsActions
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Style.space(6)
+        MiniChip {
+          root: panelRoot
+          label: (unreservePending && unreservePending.count > 0) ? "Clear " + unreservePending.count : "Clear stuck"
+          strong: !!(unreservePending && unreservePending.count > 0)
+          tint: (unreservePending && unreservePending.count > 0) ? root.orange : root.foreground
+          tip: unreservePending === null ? "List the stuck jobs and the files their reservations hold"
+               : (unreservePending.count > 0 ? "Clear " + unreservePending.count + (unreservePending.count === 1 ? " stuck reservation" : " stuck reservations") + " for good"
+                                           : "Nothing is stuck; click to check again")
+          onClicked: constanceUnreserveClick()
+        }
+      }
+    }
+    // What the first "Clear stuck" click listed: the stuck jobs and the files they hold, shown
+    // until the second click (--yes) clears them or the next --json replaces the list.
+    Column {
+      visible: unreservePending !== null
+      width: parent.width
+      spacing: Style.space(2)
+      Text {
+        visible: unreservePending !== null && unreservePending.count === 0
+        width: parent.width
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: "Nothing stuck."
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+      Repeater {
+        model: unreservePending ? unreservePending.lines : []
+        Text {
+          required property var modelData
+          width: parent.width
+          textFormat: Text.PlainText
+          wrapMode: Text.WordWrap
+          text: String(modelData)
+          color: root.orange
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
       }
     }
     Flow {

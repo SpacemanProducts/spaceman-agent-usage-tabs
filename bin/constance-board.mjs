@@ -4,12 +4,21 @@
 import { jobItems, checklist } from "./constance-checklist.mjs";
 import { jobTokens, fmtTokens } from "./constance-tokens.mjs";
 import { stageProgress, revMeter } from "./constance-meters.mjs";
+import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
+import { freeWarnings } from "./constance-freewarn.mjs";
+import { pauseLine } from "./constance-pauses.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
 
 // The owner's words for a job's state.
 export function jobStatus(j) {
   if (isPractice(j)) return "practice";
+  // A refused job (the agent hit a wall, bin/constance-refusal.mjs) says why on
+  // its label; with no recorded reason it is just "refused".
+  if (j.status === "refused") {
+    const why = j.refusal && typeof j.refusal === "object" ? String(j.refusal.reason || "").trim() : "";
+    return why ? `refused: ${clip(why, 80)}` : "refused";
+  }
   return ({ waiting: "queued", held: "held", running: "running", finished: "in review", accepted: "merged",
     "sent back": "sent back", conflict: "conflict", stopped: "stopped" })[j.status] || String(j.status || "queued");
 }
@@ -69,6 +78,40 @@ export function cards({ jobs = [], goal = null, queue = [], live = {}, names = (
 
 const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const lower = (t) => t.charAt(0).toLowerCase() + t.slice(1);
+
+// The driver's crash sentence for the board's Now line (constance-drivercrash.mjs
+// crashLine), or "" when there is nothing calm to say: no crashes at all, or the
+// newest is over an hour old. While the restart budget is spent the "stays
+// stopped" sentence always shows — the cap only counts the last 10 minutes, so
+// it is recent by definition.
+const CRASH_VISIBLE_MS = 3600e3;
+export function crashNote(stateDir, { now = Date.now() } = {}) {
+  if (!shouldRestart(stateDir, { now })) return crashLine(stateDir, { now });
+  return readCrashes(stateDir, CRASH_VISIBLE_MS, now).length ? crashLine(stateDir, { now }) : "";
+}
+
+// The Now line with the crash sentence prepended as one calm line; "" leaves it
+// unchanged. No error card — a missing or stale crash log is simply silence.
+export function nowWithCrash(text, stateDir, opts) {
+  const c = crashNote(stateDir, opts);
+  return c ? `${c} ${text}` : text;
+}
+
+// Free-tier windows ending soon (bin/constance-freewarn.mjs): the warnings'
+// texts joined with ' ', or "" when none are ending or anything goes wrong —
+// a missing catalog included, so this never throws.
+export function freeWarnNote(catalog, { now = Date.now(), preferOrder = ["devin", "kilo"] } = {}) {
+  try {
+    return freeWarnings(catalog, now, preferOrder).map((w) => w.text).join(" ");
+  } catch { return ""; }
+}
+
+// The Now line's agent-pause sentence (bin/constance-pauses.mjs pauseLine), or
+// "" when nothing is paused — and "" on any failure too: a missing state dir or
+// a broken pauses file is silence, never an error.
+export function pauseNote(dir, now = Date.now()) {
+  try { return pauseLine(dir, now) || ""; } catch { return ""; }
+}
 
 // "Devin 2 is fixing the guard; 2 jobs waiting for review."
 export function nowLine({ goal = null, jobs = [], names = (id) => id, goalQueue = [], queuePaused = "", queueHeld = false } = {}) {

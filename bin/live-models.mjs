@@ -31,6 +31,11 @@ export const PARSERS = {
   kiro(out) {
     return dedupe(out.split("\n").map((l) => l.match(/^\s*\*?\s*([a-z0-9][\w.-]*)\s+[\d.]+x credits\b/i)).filter(Boolean).map((m) => ({ id: m[1], name: m[1] })));
   },
+  // `kilo models`: one "provider/model" id per line. Kilo's own ids can carry
+  // '~' segments (kilo/~anthropic/claude-opus-latest) and ':free' suffixes.
+  kilo(out) {
+    return dedupe(out.split("\n").map((l) => l.trim()).filter((l) => /^[\w~.-]+\/\S+$/.test(l)).map((l) => ({ id: l, name: l.split("/").slice(1).join("/") })));
+  },
   // `codex debug models`: JSON catalog; only user-selectable (visibility "list") models
   codex(out) {
     try {
@@ -46,6 +51,7 @@ export const COMMANDS = {
   opencode: { cmd: ["opencode", "models"], parser: "opencode" },
   devin: { cmd: ["devin", "models"], parser: "devin" },
   kiro: { cmd: ["kiro-cli", "chat", "--list-models"], parser: "kiro" },
+  kilo: { cmd: ["kilo", "models"], parser: "kilo" },
   codex: { cmd: ["codex", "debug", "models"], parser: "codex" },
 };
 

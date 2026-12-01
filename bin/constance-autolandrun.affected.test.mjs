@@ -52,6 +52,7 @@ function makeDeps(result) {
     },
     withMergeLock: (fn) => { seen.calls.withMergeLock++; return fn(); },
     selfMergeBranch: () => { seen.calls.selfMergeBranch++; return { ok: true, commit: "merge-sha" }; },
+    rebase: () => ({ ok: true, moved: false }),
   };
   return { deps, seen };
 }

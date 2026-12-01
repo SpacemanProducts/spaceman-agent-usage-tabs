@@ -17,6 +17,17 @@
 //     in which case Devin runs with no --model (its own default), free:false —
 //     that spends the owner's paid plan quota, so it is opt-in only;
 //   - a missing constanceDevinPlanQuota setting means off.
+//
+// pickDevinModelProbed() wraps pickDevinModel: when the pick would switch
+// Devin to a model different from the one it last used successfully, it asks
+// chooseModel (bin/constance-modelprobe.mjs) to prove the new model answers
+// first. The probe is injectable (`probe`, default a real `devin` run through
+// probeModel); on failure the working model is kept and a plain `reason`
+// string is returned for the caller to show. Existing callers of the pure,
+// synchronous pickDevinModel() are untouched.
+
+import { spawnSync } from "node:child_process";
+import { probeModel, chooseModel } from "./constance-modelprobe.mjs";
 
 // Parse `devin models` text (the default human-readable listing) into
 // [{ id, name, family, note }]. Family headers look like `SWE-2 Flash
@@ -166,4 +177,42 @@ export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings
     return { ...off, why };
   }
   return { ...off, why: "model-catalog.json lists no Devin free windows" };
+}
+
+// The real Devin run behind the default probe: one headless `-p` turn pinned
+// to `model`, same flags Constance launches Devin with. Returns the
+// spawnSync-shaped { code, stdout, stderr } probeModel expects. Never throws.
+function devinProbeRun(agent, model, prompt) {
+  const r = spawnSync("devin", [
+    "--permission-mode", "dangerous", "--respect-workspace-trust", "false",
+    "--model", model, "-p", prompt,
+  ], { encoding: "utf8", timeout: 60000, stdio: ["ignore", "pipe", "pipe"] });
+  return { code: r.status, stdout: String(r.stdout || ""), stderr: String(r.stderr || "") };
+}
+
+// Default probe: probeModel with a real `devin` run. Injected in tests.
+const defaultDevinProbe = ({ model }) => probeModel({ agent: "devin", model, run: devinProbeRun });
+
+// pickDevinModel's verdict, but before it switches Devin to a model different
+// from `lastWorking` (the one it last used successfully) the new model must
+// pass chooseModel's probe. Same model, no lastWorking, or Devin off -> the
+// plain verdict, unchanged. Probe passes -> the verdict's model is kept. Probe
+// fails -> the working model is kept and `reason` carries a plain string
+// ("stayed on X: Y failed a test (reason)") the caller can show.
+export async function pickDevinModelProbed({
+  catalog, liveModels, now = Date.now(), settings = {}, limitsReadable = false,
+  lastWorking = null, probe, cache,
+} = {}) {
+  const verdict = pickDevinModel({ catalog, liveModels, now, settings, limitsReadable });
+  if (!verdict.on || !verdict.model) return verdict;
+  const current = typeof lastWorking === "string" && lastWorking.trim() ? lastWorking.trim() : null;
+  if (!current || current === verdict.model) return verdict;
+
+  const choice = await chooseModel({
+    agent: "devin", wanted: verdict.model, current,
+    probe: probe ?? defaultDevinProbe, cache,
+    ...(typeof now === "function" ? { now } : {}),
+  });
+  if (choice.switched) return { ...verdict, model: choice.model };
+  return { ...verdict, model: choice.model, reason: choice.note };
 }

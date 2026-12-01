@@ -59,7 +59,7 @@ import { checkRun, restoreRun } from "./constance-guard.mjs";
 import { noteClean, noteViolation } from "./constance-strikes.mjs";
 import { readScorecard } from "./constance-scorecard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
-import { peekNext, finishTask, queueView } from "./constance-queue.mjs";
+import { peekNext, finishTask, queueView, addTask } from "./constance-queue.mjs";
 import { dropWorktree, worktreeRoot } from "./constance-worktree.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { suiteLaunch } from "./constance-sandbox.mjs";
@@ -71,6 +71,8 @@ import { bestReturnLesson } from "./constance-leverage.mjs";
 import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
+import { detectRefusal } from "./constance-refusal.mjs";
+import { pauseAgent } from "./constance-pauses.mjs";
 import { judgeResult } from "./agy-headless.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
@@ -80,6 +82,8 @@ import { realProbes } from "./constance-doctor-probes.mjs";
 import { main as uninstallMain } from "./constance-uninstall.mjs";
 import { exportLog } from "./constance-joblog.mjs";
 import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
+import { recordCrash, readCrashes, shouldRestart, crashLine } from "./constance-drivercrash.mjs";
+import { readKeepGoing } from "./constance-pace.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
 import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
@@ -155,7 +159,10 @@ function sweep() {
       // A kilo run that billed fails on the spot: no guard, commit, retry or self-merge.
       if (kiloPaidFail(j)) { dropJobTmp(j); continue; }
       if (agyJudgeFail(j)) { dropJobTmp(j); continue; }
-      guardFinished(j); commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
+      // The guard runs first: a refused run may still have changed files.
+      guardFinished(j);
+      if (refusalFail(j)) { dropJobTmp(j); continue; }
+      commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
     finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
   }
@@ -375,6 +382,39 @@ function agyJudgeFail(j) {
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && x.status === "finished") { x.status = "failed"; x.reviewNote = judged.why; } });
   store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} failed: ${judged.why}` });
   return judged;
+}
+
+// A job that just finished without a done file (or failed outright) may have
+// hit a wall the agent itself reported — a paywall, an exhausted quota, a
+// rate limit. detectRefusal reads the log tail (a done file or a clean exit
+// is never a refusal); on a hit the job is marked refused — not finished, so
+// it is never reviewed, sent back or retried, and its files are free for a
+// new job — the agent is paused until the wall's stated reset (default 30
+// min), the job's work goes back on the ready queue once (agent-less, so
+// judge() picks a different agent), and one calm line goes in the log.
+function refusalFail(j) {
+  const hit = detectRefusal(j.agent, tailFile(j.log, 65536), {
+    exitCode: Number.isFinite(j.exitCode) ? j.exitCode : Number.isFinite(j.code) ? j.code : null,
+    doneFile: j.doneSource === "done-file",
+  });
+  if (!hit) return null;
+  store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && (x.status === "finished" || x.status === "failed")) { x.status = "refused"; x.refusal = { kind: hit.kind, reason: hit.reason, until: hit.until }; } });
+  pauseAgent(store.dir, j.agent, { reason: hit.reason, until: hit.until });
+  // The refused job's work goes back on the ready queue once, with no agent
+  // pin: judge() already skips the paused agent, so another one picks it up.
+  let back = "";
+  const cur = store.read().jobs.find((k) => k.id === j.id);
+  if (cur && !cur.requeued && cur.task && cur.dir) {
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.requeued = true; });
+    try {
+      addTask(cur.dir, { task: cur.task, files: cur.files || [], items: cur.items || [], title: cur.title || "", goal: store.read().goal?.id || cur.goal || "" }, store.dir);
+      back = "; its work is back on the queue";
+    } catch (e) {
+      store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} refused: its work could not go back on the queue: ${e.message}` });
+    }
+  }
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} refused: ${hit.reason}${back}` });
+  return hit;
 }
 
 // After a delegated run ends, check it stayed inside its guardrails: only its
@@ -718,9 +758,20 @@ function jobsCmd() {
   out({ goal: s.goal && { text: s.goal.text, dir: s.goal.dir, status: s.goal.status }, queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], copies: copiesView(s), jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j) });
 }
 
+// driver.log in a state dir collects the driver/watcher children's stderr
+// (appended, never discarded): when the driver dies without an exit error the
+// crash supervisor reads its tail as the crash's evidence. Returns an fd for
+// the child's stderr, or null to ignore it.
+function driverLogFd(dir) {
+  try { fs.mkdirSync(dir, { recursive: true }); return fs.openSync(path.join(dir, "driver.log"), "a"); }
+  catch { return null; }
+}
+
 function spawnDriver() {
-  const child = spawn("node", [SELF, "drive"], { detached: true, stdio: "ignore", env: ENV });
+  const fd = driverLogFd(store.dir);
+  const child = spawn("node", [SELF, "drive"], { detached: true, stdio: ["ignore", "ignore", fd ?? "ignore"], env: ENV });
   child.unref();
+  if (fd !== null) try { fs.closeSync(fd); } catch {}
   store.update((s) => { if (s.goal) s.goal.driverPid = child.pid; });
   spawnWatcher();
 }
@@ -730,8 +781,10 @@ function spawnDriver() {
 // opens its own jobs.json, and its pid is recorded there.
 function spawnDriverFor(id, dir) {
   const env = { ...ENV, CONSTANCE_INSTANCE: id };
-  const child = spawn("node", [SELF, "drive"], { detached: true, stdio: "ignore", env });
+  const fd = driverLogFd(dir);
+  const child = spawn("node", [SELF, "drive"], { detached: true, stdio: ["ignore", "ignore", fd ?? "ignore"], env });
   child.unref();
+  if (fd !== null) try { fs.closeSync(fd); } catch {}
   const s = dir === store.dir ? store : openStore(dir);
   s.update((st) => { if (st.goal) st.goal.driverPid = child.pid; });
   spawnWatcherFor(dir, env);
@@ -762,8 +815,17 @@ function spawnWatcher() {
 
 function spawnWatcherFor(dir, env) {
   if (isWatcher(watcherPidIn(dir))) return;
-  const w = spawn("node", [SELF, "watch"], { detached: true, stdio: "ignore", env });
+  const fd = driverLogFd(dir);
+  const w = spawn("node", [SELF, "watch"], { detached: true, stdio: ["ignore", "ignore", fd ?? "ignore"], env });
   w.unref();
+  if (fd !== null) try { fs.closeSync(fd); } catch {}
+}
+
+// The last `lines` lines of a state dir's driver.log ("" when unreadable): the
+// crash record's evidence when the driver dies without an exit error.
+function driverLogTail(dir, lines = 40) {
+  try { return fs.readFileSync(path.join(dir, "driver.log"), "utf8").split("\n").filter((l) => l.trim()).slice(-lines).join("\n"); }
+  catch { return ""; }
 }
 
 // `watch`: snoop org.freedesktop.Notifications on the session bus (read-only —
@@ -808,11 +870,47 @@ async function watch() {
   bus.on("exit", () => { clearInterval(flush); process.exit(0); });
   // She only listens while she has a goal: once it is done, failed or stopped
   // the watcher (and its busctl) goes away instead of hearing every desktop
-  // notification forever.
+  // notification forever. While the goal runs the watcher is also the driver
+  // supervisor: a driverPid that stays dead past DRIVER_DEAD_MS is a crash —
+  // recorded in driver-crashes.jsonl with driver.log's tail — and she is
+  // respawned while the restart budget lasts, else halted for the owner.
+  const WATCH_TICK_MS = Number(ENV.CONSTANCE_WATCH_TICK_MS) || 15e3;
+  // A dead driverPid must stay dead this long first: `recover` (panel load)
+  // gets the first say, so a deliberate restart never lands as a crash.
+  const DRIVER_DEAD_MS = Number(ENV.CONSTANCE_DRIVER_DEAD_MS) || 20e3;
+  let deadPid = null, deadAt = 0;
   setInterval(() => {
     const g = store.read().goal;
     if (!g || !["running", "paused"].includes(g.status)) { try { bus.kill("SIGTERM"); } catch {} process.exit(0); }
-  }, 15e3);
+    // Halted by the crash cap: a keep-going.json newer than the halt is the
+    // owner's "start her again" — it clears the halt and overrides the cap once.
+    if (g.driverHalted) {
+      const kg = readKeepGoing(store.dir);
+      if (kg && kg.at > (g.driverHaltedAt || 0)) {
+        store.update((s) => { if (s.goal) { delete s.goal.driverHalted; delete s.goal.driverHaltedAt; } });
+        store.log({ kind: "note", text: "Keep going: picking the goal up again after the driver kept crashing." });
+        spawnDriverFor(instId(), store.dir);
+      }
+      return;
+    }
+    const pid = Number(g.driverPid) || 0;
+    if (alive(pid, "constance.mjs")) { deadPid = null; return; }
+    const now = Date.now();
+    if (pid !== deadPid) { deadPid = pid; deadAt = now; return; }
+    if (now - deadAt < DRIVER_DEAD_MS) return;
+    deadPid = null;
+    // The drive wrapper records an uncaught crash itself just before exiting:
+    // the same pid dying again this soon is that death, not a new one.
+    const last = readCrashes(store.dir, DRIVER_DEAD_MS + WATCH_TICK_MS + 30e3).at(-1);
+    if (!(last && last.pid === pid)) recordCrash(store.dir, { pid, code: null, error: driverLogTail(store.dir) });
+    if (shouldRestart(store.dir)) {
+      store.log({ kind: "note", text: "Constance's driver died; a fresh one picks the goal up." });
+      spawnDriverFor(instId(), store.dir);
+    } else {
+      store.update((s) => { if (s.goal) { s.goal.driverHalted = true; s.goal.driverHaltedAt = now; } });
+      store.log({ kind: "needs-you", text: crashLine(store.dir) || "Constance's driver keeps crashing; she stays stopped until you start her again." });
+    }
+  }, WATCH_TICK_MS);
   // Keep the event loop alive for the bus stream.
   await new Promise(() => {});
 }
@@ -855,7 +953,9 @@ function stopAll() {
 // Panel load after a restart: every instance with a state dir gets the same
 // check — a running/paused goal whose driver is gone gets a fresh driver and
 // watcher under its own CONSTANCE_INSTANCE. An instance with no state dir, or
-// no active goal, is never touched.
+// no active goal, is never touched. The same crash budget the watcher uses
+// applies: at the cap (or once halted) she stays stopped until the owner
+// starts her again — a fresh goal by hand, or Keep going.
 function recover() {
   const base = stateDir(), restarted = [];
   for (const id of INSTANCES) {
@@ -863,7 +963,13 @@ function recover() {
     if (!fs.existsSync(dir)) continue;
     const s = dir === store.dir ? store : openStore(dir);
     const g = s.read().goal;
-    if (!g || !["running", "paused"].includes(g.status) || alive(g.driverPid, "constance.mjs")) continue;
+    if (!g || !["running", "paused"].includes(g.status) || g.driverHalted || alive(g.driverPid, "constance.mjs")) continue;
+    if (!shouldRestart(dir)) {
+      const now = Date.now();
+      s.update((st) => { if (st.goal) { st.goal.driverHalted = true; st.goal.driverHaltedAt = now; } });
+      s.log({ kind: "needs-you", text: crashLine(dir) || "Constance's driver keeps crashing; she stays stopped until you start her again." });
+      continue;
+    }
     s.log({ kind: "note", text: "Picked up again after a restart." });
     spawnDriverFor(id, dir);
     restarted.push(id);
@@ -924,6 +1030,19 @@ function joblogCmd() {
   out(`wrote ${target}`);
 }
 
+// `drive` wrapped for the crash log: an uncaught throw or rejection is recorded
+// in driver-crashes.jsonl (the watcher or recover then decides about a restart)
+// before the process exits non-zero.
+async function driveCmd() {
+  const crash = (e) => {
+    try { recordCrash(store.dir, { pid: process.pid, error: (e && e.stack) || String(e) }); } catch {}
+    process.exit(1);
+  };
+  process.on("uncaughtException", crash);
+  process.on("unhandledRejection", crash);
+  try { await drive(); } catch (e) { crash(e); }
+}
+
 const cmd = process.argv[2];
 if (process.argv[1] === SELF) {
   // A closed pipe (e.g. `status | head -1`) must end quietly, not with an 'write EPIPE' stack trace.
@@ -936,7 +1055,7 @@ if (process.argv[1] === SELF) {
   else if (cmd === "uninstall") uninstallCmd();
   else if (cmd === "joblog") joblogCmd();
   else await dispatch(cmd, {
-    start: startGoal, drive, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
+    start: startGoal, drive: driveCmd, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
     goals: goalsCmd, handoff: handoffCmd, batchreview: batchReviewCmd, recover,
   });

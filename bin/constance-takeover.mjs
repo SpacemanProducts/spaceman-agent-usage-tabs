@@ -11,13 +11,25 @@ import { safeGit } from "./constance-git.mjs";
 import { STOP_AT, LEAN_AT } from "./constance-pace.mjs";
 
 // How Opus runs as a worker: Claude Code headless, prompts off (it only ever runs sandboxed).
+// Lean MCP like the lead's steps (constance-brain.mjs): an empty --mcp-config with
+// --strict-mcp-config and --disable-slash-commands, but her full tool set — no --tools trim.
 export const OPUS = {
   agent: "claude",
   worker: "Lead Chef",
   cli: "claude",
-  args: (p) => ["-p", "--model", "opus", "--dangerously-skip-permissions", p],
+  args: (p) => ["-p", "--model", "opus", "--dangerously-skip-permissions",
+    "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+    "--disable-slash-commands", p],
 };
 export const opusCommand = (prompt) => [OPUS.cli, ...OPUS.args(prompt)];
+
+// claude.ai account connectors (Gmail, Calendar, Drive, Claude Docs) load into every
+// claude CLI session even under --strict-mcp-config; this env turns them off. Only
+// claude gets it — the other brains have no such servers. Pure: never mutates `env`.
+export const brainEnv = (cmd, env = {}) => ({
+  ...env,
+  ...(cmd === "claude" ? { ENABLE_CLAUDEAI_MCP_SERVERS: "false" } : {}),
+});
 
 export const DIFF_CAP = 40000;
 export const LOG_LINES = 50;
