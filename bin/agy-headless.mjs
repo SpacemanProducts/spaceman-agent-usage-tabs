@@ -28,13 +28,16 @@ export const REVIEW_SCHEMA = {
   additionalProperties: false,
 };
 
-// argv for `agy --print ... --output-format json`. Always carries --print,
-// --output-format json and --print-timeout "<n>s" (default 1800s; 0 waits
-// forever). --effort is added only when given AND one of EFFORTS — an invalid
-// value is omitted and the reason lands on argv.notes. --model is passed
-// through as given; run checkModel() first so an unknown name can't exit 1.
+// argv for `agy --print=... --output-format json`. Always carries
+// --print=<prompt> as the LAST argv element (agy 1.5.20 takes the next argv
+// word as the --print prompt, so a bare --print followed by flags fails;
+// the prompt must be attached with '='), plus --output-format json and
+// --print-timeout "<n>s" (default 1800s; 0 waits forever). --effort is added
+// only when given AND one of EFFORTS — an invalid value is omitted and the
+// reason lands on argv.notes. --model is passed through as given; run
+// checkModel() first so an unknown name can't exit 1.
 export function buildArgs({ prompt, model, effort, timeoutSec, jsonSchema, mode, resumeId } = {}) {
-  const argv = ["--print", "--output-format", "json"];
+  const argv = ["--output-format", "json"];
   const notes = [];
   const timeout = Number.isFinite(timeoutSec) && timeoutSec >= 0 ? Math.floor(timeoutSec) : DEFAULT_TIMEOUT_SEC;
   if (timeoutSec != null && (!Number.isFinite(timeoutSec) || timeoutSec < 0)) notes.push(`timeoutSec ${timeoutSec} invalid, using ${DEFAULT_TIMEOUT_SEC}s`);
@@ -53,7 +56,7 @@ export function buildArgs({ prompt, model, effort, timeoutSec, jsonSchema, mode,
     else notes.push(`mode "${mode}" not one of ${MODES.join("/")}, omitted`);
   }
   if (resumeId) argv.push("--conversation", String(resumeId));
-  argv.push(String(prompt ?? ""));
+  argv.push(`--print=${String(prompt ?? "")}`);
   if (notes.length) argv.notes = notes;
   return argv;
 }

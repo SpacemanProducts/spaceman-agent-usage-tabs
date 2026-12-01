@@ -6,15 +6,24 @@ import { buildArgs, checkModel, judgeResult, REVIEW_SCHEMA, EFFORTS, MODES, DEFA
 
 // --- buildArgs ---
 
-// 1. Always carries --print, --output-format json and --print-timeout; the
-//    default timeout is 1800s and there are no notes.
+// 1. Always carries --output-format json and --print-timeout; the prompt is
+//    attached to --print as "--print=<prompt>" and is the LAST argv element
+//    (agy 1.5.20 would take the next argv word as the prompt, so a bare
+//    --print followed by flags fails). The default timeout is 1800s and
+//    there are no notes.
 let argv = buildArgs({ prompt: "hello" });
-assert.equal(argv[0], "--print");
+assert.equal(argv.at(-1), "--print=hello", "prompt is attached to --print and last");
+assert.ok(!argv.includes("--print"), "no bare --print remains");
 assert.ok(argv.includes("--output-format") && argv.includes("json"));
 const ti = argv.indexOf("--print-timeout");
 assert.equal(argv[ti + 1], "1800s");
-assert.equal(argv.at(-1), "hello", "prompt is the last argument");
 assert.equal(argv.notes, undefined, "no notes on a clean call");
+
+// 1b. A prompt that starts with "-" still lands inside the attached flag,
+//     never as a bare argv word that could be parsed as a flag.
+argv = buildArgs({ prompt: "--effort high do it" });
+assert.equal(argv.at(-1), "--print=--effort high do it");
+assert.ok(!argv.includes("--effort"), "prompt text never becomes a real flag");
 assert.equal(DEFAULT_TIMEOUT_SEC, 1800);
 
 // 2. A custom timeout is floored and formatted "<n>s".
