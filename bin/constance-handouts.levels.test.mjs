@@ -83,9 +83,10 @@ const setLevels = (levels) => fs.writeFileSync(settingsFile, JSON.stringify({
 const programAt = (rec) => rec.command[4];
 const flagsFrom = (rec) => rec.command.slice(rec.command.indexOf("bwrap"));
 
+let store = null;
 try {
   const H = await import("./constance-handouts.mjs");
-  const { store } = await import("./constance-ctx.mjs");
+  store = (await import("./constance-ctx.mjs")).store;
   const { readLog: readJobLog } = await import("./constance-joblog.mjs");
 
   store.update((s) => {
@@ -187,7 +188,19 @@ try {
   }
   assert.deepEqual(recs.map((r) => r.sandboxLevel), ["strict", "extended", "host", "strict", "strict"]);
 } finally {
-  fs.rmSync(root, { recursive: true, force: true });
-  fs.rmSync(extraBase, { recursive: true, force: true });
+  // Detached job children (bwrap/sh/fake agent) and `git worktree remove` can
+  // still hold files under root for a moment after the run: wait for every
+  // recorded job pid to exit, then remove with retries.
+  try {
+    const pids = (store ? store.read().jobs : []).map((j) => j.pid).filter((p) => Number.isInteger(p) && p > 0);
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const alive = pids.filter((p) => { try { process.kill(p, 0); return true; } catch { return false; } });
+      if (!alive.length) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  } catch {}
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  fs.rmSync(extraBase, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 console.log("constance-handouts.levels: tests passed");
