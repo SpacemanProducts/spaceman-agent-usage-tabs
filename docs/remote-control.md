@@ -10,8 +10,10 @@ What the phone can do, and only this:
 - **view status** — the same phone-safe summary as `C remote` (goal, checklist
   ticks, job counts, Session/Weekly %, practice flag), every string stripped of
   paths and emails;
-- **add a goal** — becomes an ordinary queued goal, exactly as if typed at the
-  keyboard (practice mode, pacing, limits and `needsOwner()` still decide);
+- **add a goal** — becomes a queued goal marked `needsApproval`, exactly as if
+  typed at the keyboard *except* it never starts by itself: it waits until you
+  approve it on the laptop (see "Approving a phone goal" below). Practice mode,
+  pacing, limits and `needsOwner()` still decide once it runs;
 - **pause** the goal queue;
 - **resume** the goal queue.
 
@@ -20,6 +22,29 @@ speaks plain HTTP, and requires a bearer token. Nothing else on the laptop can
 reach it except through a channel you set up below. The plugin **installs
 nothing and creates no accounts** — every account and package in this guide is
 one you make or install yourself.
+
+### Approving a phone goal
+
+A goal added from the phone runs `constance.mjs goals add --goal TEXT --dir DIR
+--source phone`. The `--source phone` flag stores the goal with
+`needsApproval: true` in the goal queue. Such a goal **never starts by
+itself** — not when it is the only queued goal, not when the driver takes the
+next goal after one finishes, not on `goals resume`, and not in practice mode.
+It just sits in the queue.
+
+To let it run, approve it on the laptop:
+
+```sh
+node bin/constance.mjs goals            # list the queue; a waiting goal shows
+                                        # "waiting for your approval on the laptop"
+node bin/constance.mjs goals approve ID # clear needsApproval (ID from the list)
+```
+
+After approval it is an ordinary queued goal: `goals next` starts it now when
+nothing is running, `goals resume` starts it when the queue was held, and
+otherwise it starts by itself when the goal before it ends well. The same
+approval step applies to a goal added while the laptop was asleep (§6) — sleep
+delays the approval, it does not skip it.
 
 > Off switch: leave `constancePhone` out of `settings.json` (or set it to
 > anything but `true`). The default is off; a missing or unreadable
@@ -267,9 +292,9 @@ answering**. The phone page times out; nothing is queued or buffered on the
 phone side, and no goal typed while it is down is lost silently — the page
 simply reports the connection failure and you retry when the laptop is awake.
 
-- **Goals added before sleep** stay in the goal queue on the laptop and run
-  when the machine wakes and the driver resumes — they are ordinary queued
-  goals.
+- **Goals added before sleep** stay in the goal queue on the laptop — marked
+  `needsApproval`, so they still wait for your `goals approve` on the laptop
+  before they can run when the machine wakes.
 - **A goal running at sleep** pauses with the machine and continues on wake;
   Constance's state (jobs.json, the driver heartbeat) is on disk, so a running
   goal is resumed, not restarted.
@@ -290,9 +315,10 @@ The phone surface is deliberately tiny. It **cannot**:
 - trigger a reset, spend a banked reset, or change any agent's login/credentials;
 - change settings, the sandbox, the guardrails, the merge lock, or pacing
   thresholds;
-- start a goal outside the normal queue rules — a phone-added goal is the same
-  queued goal a keyboard goal is, and practice mode / limits / `needsOwner()`
-  still apply;
+- start a goal outside the normal queue rules — a phone-added goal queues like
+  a keyboard goal but carries `needsApproval`, so it cannot start until you run
+  `goals approve ID` on the laptop; practice mode / limits / `needsOwner()`
+  still apply after that;
 - reach anything but `127.0.0.1:8765`, and only with the bearer token;
 - work while the laptop is asleep (see §6).
 

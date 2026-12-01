@@ -9,7 +9,10 @@
 // It is separate from `paused` (a stop for the owner, cleared by "Start next").
 //
 // goal-queue.json in her state dir:
-//   { goals: [{ id, text, dir, addedAt }], paused: "" | "why", ownerPaused: false, ownerPausedAt: 0 }.
+//   { goals: [{ id, text, dir, addedAt, needsApproval? }], paused: "" | "why",
+//     ownerPaused: false, ownerPausedAt: 0 }.
+// A goal with needsApproval (one added from the phone) waits for the owner's
+// "goals approve ID" on the laptop: takeNext() never hands it out by itself.
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -115,11 +118,23 @@ function save(dir, q) {
 }
 const change = (dir, fn) => withQueueLock(dir, () => { const q = readGoalQueue(dir); const r = fn(q); save(dir, q); return r; });
 
-export function addGoal(dir, { text, dir: folder }, now = Date.now()) {
+export function addGoal(dir, { text, dir: folder, needsApproval = false }, now = Date.now()) {
   const t = String(text || "").trim();
   if (!t) throw new Error("Tell Constance a goal first.");
   if (!folder) throw new Error("A queued goal needs a folder.");
-  return change(dir, (q) => { const g = { id: randomUUID().slice(0, 8), text: t, dir: folder, addedAt: now }; q.goals.push(g); return g; });
+  return change(dir, (q) => { const g = { id: randomUUID().slice(0, 8), text: t, dir: folder, addedAt: now }; if (needsApproval === true) g.needsApproval = true; q.goals.push(g); return g; });
+}
+
+// The owner's "Approve" on the laptop for a goal that arrived needing sign-off
+// (needsApproval, e.g. one added from the phone): clears the flag so takeNext()
+// can hand it out like any other queued goal.
+export function approveGoal(dir, id) {
+  return change(dir, (q) => {
+    const g = q.goals.find((x) => x.id === id);
+    if (!g) throw new Error(`No queued goal ${id}.`);
+    delete g.needsApproval;
+    return g;
+  });
 }
 
 export function removeGoal(dir, id) {
@@ -151,14 +166,19 @@ export function moveGoal(dir, id, to) {
   });
 }
 
-// Take the first goal off the queue (null when empty, paused by the owner, or stopped for the
-// owner unless `force`). `force` ("Start next") clears a stop for the owner, never the owner's pause.
+// Take the first goal off the queue that doesn't still need the owner's
+// approval (null when none is takeable, paused by the owner, or stopped for the
+// owner unless `force`). A needsApproval goal is skipped, never started by
+// itself — it stays queued until `goals approve` clears the flag. `force`
+// ("Start next") clears a stop for the owner, never the owner's pause, and
+// never an approval wait either.
 export function takeNext(dir, { force = false } = {}) {
   return change(dir, (q) => {
     if (q.ownerPaused) return null;
     if (q.paused && !force) return null;
     q.paused = "";
-    return q.goals.shift() || null;
+    const i = q.goals.findIndex((g) => g.needsApproval !== true);
+    return i < 0 ? null : q.goals.splice(i, 1)[0];
   });
 }
 

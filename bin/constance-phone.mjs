@@ -1,6 +1,8 @@
 // Constance's phone control: a tiny HTTP server the owner's phone can reach
 // (through Tailscale Serve or an SSH tunnel — never directly) to read her
-// status, queue a goal, and pause or resume the goal queue.
+// status, queue a goal, and pause or resume the goal queue. A goal added here
+// carries --source phone, so it waits as needsApproval until the owner runs
+// "goals approve ID" on the laptop — it never starts by itself.
 //
 // Security, in order:
 //   - OFF unless settings.json has constancePhone: true (startPhone returns an
@@ -370,7 +372,9 @@ async function main() {
   const deps = {
     home: os.homedir(),
     lastDir: () => { const g = readGoalQueue(dir).goals; return g.length ? g[g.length - 1].dir : null; },
-    addGoal: ({ text, dir: folder }) => { goalsRun("add", ["--goal", text, "--dir", folder]); return { text, dir: folder }; },
+    // --source phone marks the goal needsApproval: it queues but never starts
+    // until the owner approves it on the laptop ("goals approve ID").
+    addGoal: ({ text, dir: folder }) => { goalsRun("add", ["--goal", text, "--dir", folder, "--source", "phone"]); return { text, dir: folder, needsApproval: true }; },
     pause: () => { goalsRun("pause"); },
     resume: () => { goalsRun("resume"); },
     status: () => {
