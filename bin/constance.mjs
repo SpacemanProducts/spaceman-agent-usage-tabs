@@ -5,7 +5,9 @@
 // calls from her own shell:
 //
 //   start --dir D --goal TEXT   new goal (refused while one is active); starts the driver in the background
-//   status                      JSON for the panel: goal, jobs, agents, pace, log
+//   status [--brief]            JSON for the panel: goal, jobs, agents, pace, log;
+//                               --brief keeps only goal, checklist, practice and the
+//                               in-flight jobs (for the lead's prompts, not the panel)
 //   remote                      write the phone-safe status summary to remote-status.txt (prints the path)
 //   agents | pace | jobs        what she reads before every handoff
 //   delegate --agent ID --task TEXT [--files a,b]   hand one task to one free agent (re-checks it first;
@@ -70,7 +72,7 @@ import { goalRecord } from "./constance-board.mjs";
 import { readGoalQueue, addGoal, approveGoal, removeGoal, editGoal, moveGoal, takeNext, resumeQueue, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
 import { bestReturnLesson } from "./constance-leverage.mjs";
 import { recordOutcomes } from "./constance-outcomes.mjs";
-import { keepTokens, leverageView, bindStatusDeps } from "./constance-statusview.mjs";
+import { keepTokens, leverageView, bindStatusDeps, statusBrief } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
@@ -1107,6 +1109,10 @@ if (process.argv[1] === SELF) {
   else if (cmd === "doctor") doctorCmd();
   else if (cmd === "uninstall") uninstallCmd();
   else if (cmd === "joblog") joblogCmd();
+  // `status --brief` is the lead's slim read (constance-statusview.statusBrief);
+  // intercepted here like doctor/joblog because the command table lives in
+  // constance-commands.mjs. Plain `status` still goes through dispatch().
+  else if (cmd === "status" && process.argv.slice(3).includes("--brief")) statusBrief();
   else await dispatch(cmd, {
     start: startGoal, drive: driveCmd, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
     delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
