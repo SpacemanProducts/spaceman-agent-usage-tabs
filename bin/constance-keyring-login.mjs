@@ -97,6 +97,25 @@ function jobTmpProblem(jobTmp) {
   return "";
 }
 
+// Probe only: would this agent's keyring lookup return a secret? Runs the
+// same lookup prepareLogin uses (deps.run overrides it; default is real
+// secret-tool) and returns a boolean — the secret itself is discarded inside
+// this function and is never returned, logged or thrown, so callers like
+// judgeAll can check readability without ever holding the value. Agents with
+// no lookup or no delivery (deliver == null) can't receive a per-job login,
+// so they read as not readable.
+export function loginReadable(agent, deps = {}) {
+  const entry = typeof agent === "string" ? AGENTS[agent] : null;
+  if (!entry || entry.deliver == null || !Array.isArray(entry.lookup) || entry.lookup.length === 0) return false;
+  const run = typeof deps.run === "function" ? deps.run : defaultRun;
+  const attrs = entry.lookup.flatMap(([k, v]) => [String(k), String(v)]);
+  try {
+    return cleanSecret(run(attrs)) !== "";
+  } catch {
+    return false;
+  }
+}
+
 // Prepare one agent's keyring login for the sandbox.
 //   prepareLogin({ agent, settings, jobTmp, deps }) ->
 //     { ok, env, files, dest, cleanup, reason }
