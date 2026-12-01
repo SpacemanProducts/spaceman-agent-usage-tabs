@@ -47,7 +47,7 @@ figure (3.67M) is comparable to the ratio reports.
   (which holds `goal.handoff.steps` with per-step `promptChars`),
   `history.jsonl`, `leverage.jsonl` — lives in
   `~/.local/state/omarchy/agent-usage-tabs/constance*/` on the host. This job
-  runs inside bubblewrap: `/home/spaceman` is a tmpfs carrying only
+  runs inside bubblewrap: `/home/dev` is a tmpfs carrying only
   `.config/devin`, `.local/{bin,share/mise}`, `.cache/devin` and git config —
   there is no `.local/state` at all (verified: `ls ~/.local/state` → absent).
   The goal is also still running, so there is no end-of-goal ratio row yet.
