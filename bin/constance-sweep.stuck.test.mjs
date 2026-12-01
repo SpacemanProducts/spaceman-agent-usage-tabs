@@ -55,6 +55,7 @@ fs.writeFileSync(path.join(proj, ".constance", "done-1.json"), JSON.stringify({ 
 fs.writeFileSync(path.join(proj, ".constance", "done-2.json"), JSON.stringify({ summary: "plain job finished", commit: "", files: [] }));
 
 const env = { ...process.env, HOME: fakeHome, XDG_STATE_HOME: state, XDG_DATA_HOME: path.join(fakeHome, ".local", "share"), TMPDIR: tmp, CONSTANCE_PROC: proc, PATH: `${path.join(fakeHome, ".local", "bin")}:${process.env.PATH || ""}` };
+delete env.CONSTANCE_INSTANCE;
 const run = (...a) => spawnSync("node", [CLI, ...a], { env, encoding: "utf8" });
 
 try {

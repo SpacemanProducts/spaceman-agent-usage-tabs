@@ -61,6 +61,7 @@ const jobs = [
 fs.writeFileSync(path.join(storeDir, "jobs.json"), JSON.stringify({ goal: null, jobs, next: 5, guards: {} }, null, 2) + "\n");
 
 const env = { ...process.env, HOME: fakeHome, XDG_STATE_HOME: state, XDG_DATA_HOME: path.join(fakeHome, ".local", "share"), TMPDIR: tmp, CONSTANCE_PROC: proc, PATH: `${path.join(fakeHome, ".local", "bin")}:${process.env.PATH || ""}` };
+delete env.CONSTANCE_INSTANCE;
 const run = (...a) => spawnSync("node", [CLI, ...a], { env, encoding: "utf8" });
 
 try {
