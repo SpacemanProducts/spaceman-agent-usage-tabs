@@ -328,6 +328,27 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
     while (!exists(e) && path.dirname(e) !== e) e = path.dirname(e);
     if (exists(e) && fs.statSync(e).isDirectory() && rw.some((p) => under(e, p))) masks.add(e);
   }
+  // A login file's { path, dest } is bound read-only at dest inside the sandbox
+  // home, and bwrap CREATES any missing mount-point folders/file there — inside
+  // whatever is mounted at that spot. Under a real writable bind (the agent's
+  // own folder, e.g. antigravity's $HOME/.gemini/...) that creation lands in the
+  // owner's home: an empty token file nobody asked for. For each dest missing
+  // on the host, mask its deepest existing ancestor — counting the rw folders
+  // the loop below is about to mkdir — exactly like a missing `ro` path, so
+  // bwrap makes the mount point on throwaway tmpfs instead. A dest that already
+  // exists needs no mask: bwrap binds over the existing file and creates
+  // nothing. Resolved here (not at bind time below) so the masks are in place.
+  const loginDst = new Map();
+  const rwSet = new Set(rw);
+  for (const f of lg.files) {
+    if (f.dest == null) continue;
+    const dst = loginDest(f.dest, home, proj, prot);
+    loginDst.set(f, dst);
+    if (exists(dst)) continue;
+    let e = dst;
+    while (!exists(e) && !rwSet.has(e) && path.dirname(e) !== e) e = path.dirname(e);
+    if (rw.some((p) => under(e, p)) && (!exists(e) || fs.statSync(e).isDirectory())) masks.add(e);
+  }
   for (const p of rw) {
     // The agent's own folders are made if missing, so a first login can land.
     if (!exists(p) && under(p, home)) fs.mkdirSync(p, { recursive: true });
@@ -379,7 +400,7 @@ export function sandboxArgs({ agent, dir, tmp, env = process.env, extraRw = [], 
       try { real = fs.realpathSync(f.path); } catch { throw new Error(`login file ${f.path} does not exist`); }
       if (!fs.statSync(real).isFile()) throw new Error(`login file ${f.path} is not a plain file`);
       if (!under(real, tmpReal)) throw new Error(`login file ${f.path} is outside the job tmp`);
-      const dst = f.dest == null ? path.join("/tmp", path.relative(tmpReal, real)) : loginDest(f.dest, home, proj, prot);
+      const dst = f.dest == null ? path.join("/tmp", path.relative(tmpReal, real)) : loginDst.get(f);
       a.push("--ro-bind", real, dst);
     }
   }
