@@ -74,7 +74,7 @@ import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
 import { pauseAgent } from "./constance-pauses.mjs";
 import { judgeResult } from "./agy-headless.mjs";
-import { coversPath, commitForJob, maybeSelfMerge, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
+import { coversPath, commitForJob, maybeSelfMerge, landingRearmDue, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
 import { doctor, formatReport, redact } from "./constance-doctor.mjs";
@@ -169,6 +169,9 @@ function sweep() {
   // Whoever's sweep sees the finish logs the return — status polls can beat `wait` to it.
   for (const j of changed) store.log({ kind: "returned", job: j.id, agent: j.agent, worker: j.worker, account: j.account?.label || "", text: j.summary + (j.commit ? ` (commit ${j.commit.slice(0, 9)})` : "") });
   for (const { j, source } of signals) recordSignal(store.dir, jobFinishSignal(j, { source, runDir: jobDoneDir(j) }));
+  // A landing re-armed after the branch kept moving tries again here once its
+  // cooldown passes: `changed` above only ever holds newly finished jobs.
+  for (const j of store.read().jobs) if (j.status === "finished" && landingRearmDue(j)) maybeSelfMerge(j);
   maybeFullSuite();
   checkStuck();
   fillSlots();
@@ -924,6 +927,8 @@ function stopAll() {
   const s = store.update((s) => {
     if (s.goal && ["running", "paused"].includes(s.goal.status)) { s.goal.status = "stopped"; s.goal.finishedAt = Date.now(); }
     for (const j of s.jobs) if (j.status === "running" || j.status === "waiting" || j.status === "held") { if (alive(j.pid, cliOf(j))) killGroup(j.pid); j.status = "stopped"; j.stoppedAt = Date.now(); }
+    // Stop also cancels pending landing retries: nothing merges after it.
+    for (const j of s.jobs) delete j.landRearmAt;
     return JSON.parse(JSON.stringify(s));
   });
   // A self-merge still running in the background dies with everything else;

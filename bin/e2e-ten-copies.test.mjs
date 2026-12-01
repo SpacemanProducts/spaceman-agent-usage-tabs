@@ -115,7 +115,8 @@ fs.writeFileSync(path.join(proc, "meminfo"), "MemTotal:       33554432 kB\nMemFr
 
 const env = { ...process.env, HOME: fakeHome, XDG_STATE_HOME: state, XDG_CONFIG_HOME: path.join(root, "config"), XDG_CACHE_HOME: path.join(root, "cache"),
   XDG_DATA_HOME: path.join(fakeHome, ".local", "share"), SQUAD_PROJECTS: path.join(fakeHome, "Projects"), PATH: `${bin}:${process.env.PATH}`,
-  CONSTANCE_WORKTREES: worktrees, CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", CONSTANCE_NO_NOTIFY: "1" };
+  CONSTANCE_WORKTREES: worktrees, CONSTANCE_PROC: proc, CONSTANCE_RAMP_GAP_MS: "0", CONSTANCE_TOKENS_GAP_MS: "500", CONSTANCE_NO_NOTIFY: "1",
+  CONSTANCE_LAND_REARM_MS: "2000" };
 const run = (...a) => spawnSync("node", [CLI, ...a], { env, encoding: "utf8", timeout: 120000 });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const jobsFile = path.join(storeDir, "jobs.json");
