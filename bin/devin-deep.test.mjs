@@ -17,9 +17,11 @@ import { fileURLToPath } from "node:url";
 //   - stub-bin holds notify-send / omarchy-agent-usage-update /
 //     omarchy-agent-account-list / secret-tool, all logging to files, so no
 //     real notification, refresh or keyring lookup can happen;
-//   - PATH is only stub-bin; collect.mjs appends ~/.local/bin, mise shims and
-//     /usr/local/bin + /usr/bin itself, where only `agy` lives (Antigravity
-//     stays signed-out via the dead DBUS address and empty AGY_DIR).
+//   - PATH is only stub-bin (plus a `node` symlink to process.execPath,
+//     because collect.mjs spawns `node` by name); collect.mjs appends
+//     ~/.local/bin and the mise shims dir itself, where only `devin` lives
+//     (Antigravity stays signed-out via the dead DBUS address and empty
+//     AGY_DIR, and no /usr/bin fallback means no real CLI can resolve).
 //   - --notify 101 keeps the alert threshold above 100% and --volume 0 mutes
 //     the cha-ching; the reset-celebration notify-send is still observable.
 // Wrong-typed Omarchy fields (limits not a list, null limit entries,
@@ -64,18 +66,21 @@ function setup() {
   stub("omarchy-agent-usage-update", `echo "$@" >> "${updateLog}"`);
   stub("omarchy-agent-account-list", `echo '[]'`);
   stub("secret-tool", `exit 1`); // agy.mjs falls through to the (empty) token file
+  // collect.mjs runs its own helpers as `spawnSync("node", ...)`; with a
+  // stub-only PATH that name must still resolve, and only to this node.
+  fs.symlinkSync(process.execPath, path.join(stubBin, "node"));
 
   // The fake Devin CLI: `devin models` prints the family-header format
   // live-models.mjs PARSERS.devin expects; anything else exits quietly.
+  // printf is a shell builtin: PATH has no coreutils, so `cat` would fail.
   const devinBin = path.join(home, ".local", "bin", "devin");
   fs.writeFileSync(devinBin, `#!/bin/sh
 if [ "$1" = "models" ]; then
-cat <<'EOF'
-SWE-2 Flash (swe-2-flash)
-  swe-2-flash-high  SWE-2 Flash High
-Adaptive (adaptive)
-  adaptive   Adaptive
-EOF
+printf '%s\\n' \\
+  'SWE-2 Flash (swe-2-flash)' \\
+  '  swe-2-flash-high  SWE-2 Flash High' \\
+  'Adaptive (adaptive)' \\
+  '  adaptive   Adaptive'
 fi
 exit 0
 `);
