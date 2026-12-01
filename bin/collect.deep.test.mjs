@@ -55,9 +55,12 @@ const FUTURE = iso(Date.now() + 6 * 3600 * 1000);
 const PAST = iso(Date.now() - 3600 * 1000);
 
 // A scratch environment. `fakes` are executable shell scripts dropped on PATH
-// so isInstalled() sees them; only `agy`/`antigravity` exist in /usr/bin on
-// Omarchy, so Antigravity is always the one "real" installed tab. The
-// live-models cache is pre-seeded fresh for it so `agy models` never spawns.
+// so isInstalled() sees them. PATH is ONLY the stub dir — collect.mjs falls
+// back to /usr/local/bin and /usr/bin only when PATH is unset or empty, so
+// the real agent CLIs there (agy/antigravity, and opencode which can hang)
+// never resolve. `node` is symlinked in for the collector's own `node`
+// spawns and `git` for the handoff note's repo calls. The live-models cache
+// is pre-seeded fresh so `agy models` never spawns.
 // `omarchy-agent-usage-update` and `omarchy-agent-account-list` are shadowed
 // on PATH: the real update would overwrite any crafted agents/usage/*.json
 // record before collect.mjs reads it back, and the real account list would
@@ -81,6 +84,11 @@ function makeEnv(tag, { fakes = [] } = {}) {
     ...Object.fromEntries(fakes.map((b) => [b, "#!/bin/sh\nexit 0\n"])),
   };
   for (const [b, src] of Object.entries(scripts)) fs.writeFileSync(path.join(fakeBin, b), src, { mode: 0o755 });
+  // The collector's own `node` spawns (bin/*.mjs helpers) and the handoff
+  // note's `git` calls resolve inside the stub PATH.
+  fs.symlinkSync(process.execPath, path.join(fakeBin, "node"));
+  const gitBin = String(spawnSync("which", ["git"], { encoding: "utf8" }).stdout || "").trim() || "/usr/bin/git";
+  fs.symlinkSync(gitBin, path.join(fakeBin, "git"));
   fs.writeFileSync(path.join(outDir, "live-models.json"),
     JSON.stringify({ antigravity: { at: Date.now(), models: [{ id: "m", name: "M" }] } }));
   const env = {
@@ -96,7 +104,7 @@ function makeEnv(tag, { fakes = [] } = {}) {
     CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(dir, "agy-home"),
-    PATH: `${fakeBin}:/usr/bin:/bin`,
+    PATH: fakeBin,
   };
   return { dir, home, xdg, fakeBin, outDir, builtinDir, env };
 }

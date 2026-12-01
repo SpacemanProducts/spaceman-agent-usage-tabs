@@ -55,10 +55,17 @@ const OUT = path.join(OUT_DIR, "data.json");
 const diag = createDiagnostics({ logFile: path.join(OUT_DIR, "collector.log"), stateFile: path.join(OUT_DIR, "diag-state.json") });
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "manifest.json"), "utf8")).version || ""; } catch { return ""; } })();
 const BUILTIN_DIR = path.join(STATE, "agents/usage");
-const PATH_DIRS = [
-  ...(process.env.PATH || "").split(":"), `${HOME}/.local/bin`, `${HOME}/.local/share/mise/shims`,
-  "/usr/local/bin", "/usr/bin",
-].filter(Boolean);
+// PATH for spawned collectors: the caller's PATH plus the user's own bin dirs.
+// /usr/local/bin and /usr/bin are a fallback for when PATH is unset or empty —
+// a scrubbed test PATH must not still resolve the real agent CLIs there
+// (opencode in /usr/bin can hang a collect run).
+export function pathDirs(env = process.env) {
+  const home = env.HOME || os.homedir();
+  const dirs = String(env.PATH || "").split(":").filter(Boolean);
+  const own = [`${home}/.local/bin`, `${home}/.local/share/mise/shims`];
+  return dirs.length ? [...dirs, ...own] : [...own, "/usr/local/bin", "/usr/bin"];
+}
+const PATH_DIRS = pathDirs();
 const ENV = { ...process.env, PATH: PATH_DIRS.join(":") };
 // SWE-2 Flash is free on self-serve Devin plans until this moment; the Devin tab says so while it lasts.
 const DEVIN_FLASH_FREE_UNTIL = Date.UTC(2026, 11, 4, 18, 0);
