@@ -122,13 +122,13 @@ export function renderHandoff({ goal, jobs = [], items = [], name = (id) => id, 
   const single = items.length === 1 && itemText.has(whole);
   const gl = String(goal.text || "").split("\n").map((l) => l.trimEnd()).filter((l) => l.trim() && (single || !itemText.has(unmark(l))));
   for (const l of gl.slice(0, CAPS.goal)) L.push(clip(l));
-  if (gl.length > CAPS.goal) L.push(`… ${gl.length - CAPS.goal} more goal lines (full text: \`C status\`)`);
+  if (gl.length > CAPS.goal) L.push(`… ${gl.length - CAPS.goal} more goal lines (full text: \`C status --brief\`)`);
   if (!gl.length) L.push("(the checklist below is the whole goal)");
 
   L.push("", "## Checklist");
   const done = items.filter((i) => i.state === "done"), open = items.filter((i) => i.state !== "done");
   if (done.length) L.push(clip(`- [x] Done ${done.length} of ${items.length}: ${done.map((i) => `${i.n} ${clip(i.text, 40)}`).join("; ")}`, 400));
-  const o = newest(open.slice().reverse(), CAPS.open, (k) => `- … ${k} more open items (\`C status\`)`);
+  const o = newest(open.slice().reverse(), CAPS.open, (k) => `- … ${k} more open items (\`C status --brief\`)`);
   for (const i of o.shown.slice().reverse()) {
     const js = i.jobs?.length ? ` (job${i.jobs.length === 1 ? "" : "s"} ${i.jobs.join(", ")})` : "";
     // Said before the item's text, so clipping a long item can never hide it.
