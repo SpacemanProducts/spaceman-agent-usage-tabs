@@ -63,12 +63,12 @@ function setup() {
 fi
 exit 0`);
   stub("omarchy-agent-usage-update", `printf '%s\\n' "$*" >> "${updateLog}"\nexit 0`);
-  stub("omarchy-agent-account-list", `cat "${accountsFile}" 2>/dev/null || echo null`);
+  stub("omarchy-agent-account-list", `if [ -r "${accountsFile}" ]; then while IFS= read -r line || [ -n "$line" ]; do printf '%s\\n' "$line"; done < "${accountsFile}"; else echo null; fi`);
   stub("notify-send", `printf '%s\\n' "$*" >> "${notifyLog}"\nexit 0`);
   fs.symlinkSync(process.execPath, path.join(bin, "node"));
 
-  // collect.mjs always appends /usr/local/bin and /usr/bin to its own PATH, so
-  // this preload hides executables there from its install check; only stubs count.
+  // collect.mjs appends /usr/local/bin and /usr/bin only when PATH is unset (job 1497);
+  // this preload still hides executables there from its install check; only stubs count.
   const fsGuard = path.join(tmp, "hide-system-executables.mjs");
   fs.writeFileSync(fsGuard, `import fs from "node:fs";
 const realAccessSync = fs.accessSync;
