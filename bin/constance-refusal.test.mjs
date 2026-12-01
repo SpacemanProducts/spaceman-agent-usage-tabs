@@ -90,4 +90,19 @@ assert.equal(detectRefusal("x", null, { ...failed, ...opts }), null);
 assert.equal(detectRefusal("x", "rate limit", { exitCode: null, doneFile: false, ...opts })?.kind, "rate-limit",
   "no recorded exit code but no done file still counts as unfinished");
 
+// ---- ordinary worker messages are never a refusal ----
+for (const log of [
+  "I fixed the quota parsing test; now running the full suite.",
+  "All claims verified. The Weekly card shows when it resets at 7pm and handles the rate limit state.",
+  "Edited bin/collect.mjs line 429. Running tests.",
+  "The new probe test passes.\nAdded handling for 'usage limit' messages.\nRunning the suite now.",
+  "Rate limit handling is done.\nQuota tests are next.",
+  "Error: assertion failed at bin/collect.mjs:429",
+  "Error: expected quota 5, got 4",
+  "Error: Upgrade to Pro\nretrying\nit worked\nmore work\nmore work\nmore work\nRunning tests.",
+]) assert.equal(detectRefusal("devin", log, { exitCode: null, doneFile: false, ...opts }), null, log);
+
+// A reset time in earlier chatter is not the wall's reset time.
+assert.equal(detectRefusal("x", "the card resets at 7pm\na\nb\nc\nd\ne\nError: rate limit exceeded", { ...failed, ...opts }).until, null);
+
 console.log("constance-refusal ok");

@@ -16,7 +16,17 @@
 // "stopped" + stoppedAt + a note), which frees their files for the next
 // handout. Worktrees, branches and tmp folders are never touched here —
 // those belong to the job's own cleanup paths.
-import { store, alive as ctxAlive } from "./constance-ctx.mjs";
+import fs from "node:fs";
+import { store, alive as ctxAlive, jobDoneFile } from "./constance-ctx.mjs";
+
+// A launch or a takeover has no live pid for a moment.
+const LAUNCH_GRACE_MS = 2 * 60e3;
+
+// True when the worker already wrote its done file: the next sweep takes that
+// work, so it must never be cleared as stuck.
+function hasDoneFile(j) {
+  try { return fs.existsSync(jobDoneFile(j)); } catch { return false; }
+}
 
 // heldReasons that can't clear by waiting: they mirror judge()'s structural
 // refusals (constance-agents.mjs) — the agent isn't installed, can't run
@@ -49,7 +59,11 @@ export function stuckReason(j, { alive = ctxAlive, goalRunning = false } = {}) {
     if (!goalRunning) return "held while no goal is running";
     return permanentHeld(j.heldReason) ? `held: ${j.heldReason || "no reason given"} — won't start by itself` : "";
   }
-  if (j.status === "running" || j.status === "waiting") return alive(j.pid) ? "" : `pid ${j.pid || "none"} is not running`;
+  if (j.status === "running" || j.status === "waiting") {
+    if (alive(j.pid) || hasDoneFile(j)) return "";
+    if (j.status === "waiting" && Date.now() - Math.max(Number(j.startedAt) || 0, Number(j.handingOver) || 0) < LAUNCH_GRACE_MS) return "";
+    return `pid ${j.pid || "none"} is not running`;
+  }
   return "";
 }
 

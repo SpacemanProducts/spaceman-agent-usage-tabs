@@ -138,6 +138,37 @@ function* errorEventTexts(text) {
   }
 }
 
+// A worker's ordinary messages talk about quotas, rate limits and 429s all the
+// time (this project is about them), so a bare mention proves nothing. In plain
+// log text only an error-shaped line near the END of the run counts: one that
+// opens with the wall's own wording, or opens as an error and names a wall.
+const TAIL_LINES = 5;
+const WALL = [
+  "upgrade to pro", "upgrade your plan", "upgrade to a (?:pro|paid) plan", "paywall", "requires? a paid plan",
+  "(?:subscription:)?free[- ]usage[- ]exhausted", "insufficient quota",
+  "quota (?:exceeded|exhausted|hit|reached)",
+  "(?:you(?:'|\u2019)?ve |you have )?(?:hit|reached|exceeded) your\\b.{0,120}?\\blimit",
+  "(?:claude (?:ai )?)?usage limit (?:reached|exceeded|hit)", "limit reached",
+  "out of (?:credits|quota|usage)",
+  "rate[- ]?limit(?:ed| hit| exceeded| reached| error)?(?=\\s*(?:$|[,;:.!(\\u00b7\\u2014-]))",
+  "too many requests", "429 too many requests",
+  "HTTP(?:/[\\d.]+)? 429", "status(?: code)?:? 429", "throttl(?:ed|ing)",
+].join("|");
+// A bare 429 counts only as the first thing on its line (never "file.mjs:429").
+const OPENS_WITH_WALL = new RegExp(`^(?:${WALL}|429(?=\\s*(?:$|[,;:\\u2014-])))`, "i");
+const OPENS_AS_ERROR = /^(?:\[[^\]]{0,40}\]\s*)?(?:(?:api|stream|http|fatal|provider|request)\s+)?(?:error|fatal)\b/i;
+const NAMES_WALL = new RegExp(WALL, "i");
+
+// The end of the log from its first error-shaped wall line, or "".
+function wallTail(raw) {
+  const lines = String(raw).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split("\n").map((l) => l.trim()).filter(Boolean).slice(-TAIL_LINES);
+  const i = lines.findIndex((l) => {
+    const t = l.replace(/^[^A-Za-z0-9\[]+/, "");
+    return OPENS_WITH_WALL.test(t) || (OPENS_AS_ERROR.test(t) && NAMES_WALL.test(t));
+  });
+  return i < 0 ? "" : lines.slice(i).join("\n");
+}
+
 const snippet = (s) => String(s || "").replace(/\s+/g, " ").trim().replace(/\.+$/, "").slice(0, 80);
 
 // agent: the worker's id ("kilo", "devin", ...); accepted for callers that
@@ -153,8 +184,10 @@ export function detectRefusal(agent, logTail, { exitCode, doneFile, now = Date.n
   if (code === 0) return null; // a clean exit is never a refusal
   const raw = String(logTail ?? "");
   if (!raw.trim()) return null;
-  // Error-event payloads first (the provider's own wording), then the raw log.
-  const chunks = [...errorEventTexts(raw), raw];
+  // Error-event payloads first (the provider's own wording), then the log's
+  // closing error lines, never the whole log.
+  const tail = wallTail(raw);
+  const chunks = [...errorEventTexts(raw), tail];
   for (const chunk of chunks) {
     for (const g of GROUPS) {
       const m = g.re.exec(chunk);
@@ -163,7 +196,7 @@ export function detectRefusal(agent, logTail, { exitCode, doneFile, now = Date.n
       return {
         kind: g.kind,
         reason: `${g.why} ("${hit}").`,
-        until: statedUntil(chunk, now) ?? statedUntil(raw, now),
+        until: statedUntil(chunk, now) ?? statedUntil(tail, now),
       };
     }
   }

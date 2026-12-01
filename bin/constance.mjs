@@ -159,8 +159,10 @@ function sweep() {
       // A kilo run that billed fails on the spot: no guard, commit, retry or self-merge.
       if (kiloPaidFail(j)) { dropJobTmp(j); continue; }
       if (agyJudgeFail(j)) { dropJobTmp(j); continue; }
+      // The guard runs first: a refused run may still have changed files.
+      guardFinished(j);
       if (refusalFail(j)) { dropJobTmp(j); continue; }
-      guardFinished(j); commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
+      commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
     finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
   }
