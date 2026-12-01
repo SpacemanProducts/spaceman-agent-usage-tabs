@@ -59,7 +59,7 @@ import { checkRun, restoreRun } from "./constance-guard.mjs";
 import { noteClean, noteViolation } from "./constance-strikes.mjs";
 import { readScorecard } from "./constance-scorecard.mjs";
 import { NotifyParser, handleNotification, recentSignals, recordSignal, jobFinishSignal, logSaysFinished } from "./constance-notify.mjs";
-import { peekNext, finishTask, queueView } from "./constance-queue.mjs";
+import { peekNext, finishTask, queueView, addTask } from "./constance-queue.mjs";
 import { dropWorktree, worktreeRoot } from "./constance-worktree.mjs";
 import { safeGit } from "./constance-git.mjs";
 import { suiteLaunch } from "./constance-sandbox.mjs";
@@ -388,7 +388,8 @@ function agyJudgeFail(j) {
 // is never a refusal); on a hit the job is marked refused — not finished, so
 // it is never reviewed, sent back or retried, and its files are free for a
 // new job — the agent is paused until the wall's stated reset (default 30
-// min), and one calm line goes in the log.
+// min), the job's work goes back on the ready queue once (agent-less, so
+// judge() picks a different agent), and one calm line goes in the log.
 function refusalFail(j) {
   const hit = detectRefusal(j.agent, tailFile(j.log, 65536), {
     exitCode: Number.isFinite(j.exitCode) ? j.exitCode : Number.isFinite(j.code) ? j.code : null,
@@ -397,7 +398,20 @@ function refusalFail(j) {
   if (!hit) return null;
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && (x.status === "finished" || x.status === "failed")) { x.status = "refused"; x.refusal = { kind: hit.kind, reason: hit.reason, until: hit.until }; } });
   pauseAgent(store.dir, j.agent, { reason: hit.reason, until: hit.until });
-  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} refused: ${hit.reason}` });
+  // The refused job's work goes back on the ready queue once, with no agent
+  // pin: judge() already skips the paused agent, so another one picks it up.
+  let back = "";
+  const cur = store.read().jobs.find((k) => k.id === j.id);
+  if (cur && !cur.requeued && cur.task && cur.dir) {
+    store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) x.requeued = true; });
+    try {
+      addTask(cur.dir, { task: cur.task, files: cur.files || [], items: cur.items || [], title: cur.title || "", goal: store.read().goal?.id || cur.goal || "" }, store.dir);
+      back = "; its work is back on the queue";
+    } catch (e) {
+      store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} refused: its work could not go back on the queue: ${e.message}` });
+    }
+  }
+  store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id} refused: ${hit.reason}${back}` });
   return hit;
 }
 
