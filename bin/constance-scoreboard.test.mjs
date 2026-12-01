@@ -211,4 +211,177 @@ assert.equal(rangeStart("month", {}), null, "rangeStart itself has no window for
   assert.deepEqual(idleAgents(["grok"], [old], {}, { range: "goal", goalId: "g1" }), [{ agent: "grok", reason: "unknown" }]);
 }
 
+// --- clock ranges count the outcomes log and rebuilt jobs --------------------
+// beginGoal deletes a finished goal's jobs from jobs.json; the outcomes log
+// (constance-outcomes.mjs) keeps them countable for Today/This week. These
+// tests run against a mktemp fake HOME so the real state dir is never touched.
+{
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { recordOutcomes } = await import("./constance-outcomes.mjs");
+  const { stateDir } = await import("./constance-jobs.mjs");
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "sb-home-"));
+  const prevEnv = { HOME: process.env.HOME, XDG: process.env.XDG_STATE_HOME, INST: process.env.CONSTANCE_INSTANCE };
+  process.env.HOME = home;
+  delete process.env.XDG_STATE_HOME;
+  delete process.env.CONSTANCE_INSTANCE;
+  try {
+    const dir = stateDir();
+    // Saturday 2026-11-28 12:00 UTC; the week started Monday Nov 23.
+    const weekOpts = { range: "week", now: Date.UTC(2026, 10, 28, 12, 0), tz: "UTC" };
+
+    // Goal g1 ended mid-week; beginGoal's recordOutcomes call logged its jobs.
+    const g1 = [
+      job(11, "devin", { goal: "g1", model: "opus", status: "accepted",
+        startedAt: Date.UTC(2026, 10, 25, 10), finishedAt: Date.UTC(2026, 10, 25, 11), tokens: { n: 700 } }),
+      job(12, "grok", { goal: "g1", status: "sent back",
+        startedAt: Date.UTC(2026, 10, 26, 10), finishedAt: Date.UTC(2026, 10, 26, 10, 30), tokens: { n: 50 } }),
+    ];
+    assert.equal(recordOutcomes(dir, g1, { id: "g1", status: "done" }).added, 2);
+
+    // Goal g2 is current: jobs.json holds only its jobs (g1's are gone).
+    const g2 = [
+      job(21, "cursor", { goal: "g2",
+        startedAt: Date.UTC(2026, 10, 27, 9), finishedAt: Date.UTC(2026, 10, 27, 10), tokens: { n: 300 } }),
+    ];
+    const out = scoreboard(g2, weekOpts);
+    assert.equal(out.totals.jobs, 3, "This week counts g1's logged outcomes plus g2's live jobs");
+    assert.equal(out.totals.accepted, 2);
+    assert.equal(out.totals.sentBack, 1);
+    assert.equal(out.totals.tokens, 1050, "tokens add up across goals");
+    const devin = out.rows.find((r) => r.agent === "devin" && r.model === null);
+    assert.equal(devin.jobs, 1);
+    assert.equal(devin.tokens, 700);
+    const grok = out.rows.find((r) => r.agent === "grok" && r.model === null);
+    assert.equal(grok.sentBack, 1);
+    const opus = out.rows.find((r) => r.agent === "devin" && r.model === "opus");
+    assert.ok(opus, "per-model row survives from the outcome line");
+
+    // This goal still only sees g2's jobs — the log never leaks into it.
+    const goalOut = scoreboard(g2, { range: "goal", goalId: "g2" });
+    assert.equal(goalOut.totals.jobs, 1);
+
+    // Dedupe by id: an outcome line for a job still in jobs.json counts once.
+    recordOutcomes(dir, g2, { id: "g2", status: "done" });
+    const dedup = scoreboard(g2, weekOpts);
+    assert.equal(dedup.totals.jobs, 3, "job 21 in both jobs.json and the log counts once");
+
+    // Today (Sat Nov 28) holds none of these -> 0, while the week holds 3.
+    const todayOut = scoreboard(g2, { range: "today", now: Date.UTC(2026, 10, 28, 12, 0), tz: "UTC" });
+    assert.equal(todayOut.totals.jobs, 0);
+    assert.equal(out.totals.jobs, 3);
+  } finally {
+    if (prevEnv.HOME === undefined) delete process.env.HOME; else process.env.HOME = prevEnv.HOME;
+    if (prevEnv.XDG === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prevEnv.XDG;
+    if (prevEnv.INST === undefined) delete process.env.CONSTANCE_INSTANCE; else process.env.CONSTANCE_INSTANCE = prevEnv.INST;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+// --- a Monday where Today equals This week ------------------------------------
+{
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { recordOutcomes } = await import("./constance-outcomes.mjs");
+  const { stateDir } = await import("./constance-jobs.mjs");
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "sb-home-mon-"));
+  const prevEnv = { HOME: process.env.HOME, XDG: process.env.XDG_STATE_HOME, INST: process.env.CONSTANCE_INSTANCE };
+  process.env.HOME = home;
+  delete process.env.XDG_STATE_HOME;
+  delete process.env.CONSTANCE_INSTANCE;
+  try {
+    const dir = stateDir();
+    // Monday 2026-11-30 15:00 UTC: today IS the week's first day.
+    const now = Date.UTC(2026, 10, 30, 15, 0);
+    const today = { range: "today", now, tz: "UTC" };
+    const week = { range: "week", now, tz: "UTC" };
+
+    // Every counted job finished today: one logged outcome (old goal), one live.
+    recordOutcomes(dir, [
+      job(31, "devin", { goal: "g0", status: "accepted",
+        startedAt: Date.UTC(2026, 10, 30, 8), finishedAt: Date.UTC(2026, 10, 30, 9), tokens: { n: 100 } }),
+    ], { id: "g0", status: "done" });
+    const live = [
+      job(32, "grok", { goal: "g1",
+        startedAt: Date.UTC(2026, 10, 30, 10), finishedAt: Date.UTC(2026, 10, 30, 11), tokens: { n: 200 } }),
+    ];
+    const t = scoreboard(live, today);
+    const w = scoreboard(live, week);
+    assert.equal(t.totals.jobs, 2);
+    assert.equal(w.totals.jobs, 2, "on Monday, Today and This week count the same jobs");
+    assert.equal(t.totals.tokens, w.totals.tokens);
+
+    // A job logged last week belongs to neither range on a Monday: the week
+    // started today, so Today and This week still agree.
+    recordOutcomes(dir, [
+      job(33, "cursor", { goal: "g-1", status: "failed",
+        startedAt: Date.UTC(2026, 10, 25, 8), finishedAt: Date.UTC(2026, 10, 25, 9) }),
+    ], { id: "g-1", status: "done" });
+    assert.equal(scoreboard(live, today).totals.jobs, 2);
+    assert.equal(scoreboard(live, week).totals.jobs, 2, "last week's outcome is out of both ranges");
+  } finally {
+    if (prevEnv.HOME === undefined) delete process.env.HOME; else process.env.HOME = prevEnv.HOME;
+    if (prevEnv.XDG === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prevEnv.XDG;
+    if (prevEnv.INST === undefined) delete process.env.CONSTANCE_INSTANCE; else process.env.CONSTANCE_INSTANCE = prevEnv.INST;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+// --- pre-log jobs rebuilt from proving files; unproven fields say n/a ---------
+{
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { stateDir } = await import("./constance-jobs.mjs");
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "sb-home-rebuild-"));
+  const prevEnv = { HOME: process.env.HOME, XDG: process.env.XDG_STATE_HOME, INST: process.env.CONSTANCE_INSTANCE };
+  process.env.HOME = home;
+  delete process.env.XDG_STATE_HOME;
+  delete process.env.CONSTANCE_INSTANCE;
+  try {
+    const dir = stateDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const now = Date.UTC(2026, 10, 28, 12, 0);
+    const weekOpts = { range: "week", now, tz: "UTC" };
+    // job-log.jsonl proves job 40 fully except tokens; log.jsonl proves job 50
+    // only as id+agent+verdict+time.
+    fs.writeFileSync(path.join(dir, "job-log.jsonl"), [
+      JSON.stringify({ id: 40, agent: "devin", model: "sonnet", startedAt: Date.UTC(2026, 10, 26, 9), status: "running", finishedAt: null }),
+      JSON.stringify({ kind: "finish", jobId: 40, status: "accepted", finishedAt: Date.UTC(2026, 10, 26, 10), review: { verdict: "accept", note: "ok" } }),
+    ].join("\n") + "\n");
+    fs.writeFileSync(path.join(dir, "log.jsonl"), [
+      JSON.stringify({ at: Date.UTC(2026, 10, 26, 8), kind: "handoff", job: 50, agent: "kimi" }),
+      JSON.stringify({ at: Date.UTC(2026, 10, 27, 9), kind: "review", job: 50, agent: "kimi", verdict: "send-back", text: "fix" }),
+    ].join("\n") + "\n");
+
+    const out = scoreboard([], weekOpts);
+    assert.equal(out.totals.jobs, 2, "rebuilt jobs count in This week");
+    assert.equal(out.totals.accepted, 1);
+    assert.equal(out.totals.sentBack, 1);
+    assert.equal(out.totals.tokens, null, "tokens were never recorded -> null, not 0");
+    assert.ok(out.totals.notes.includes("tokens not available for 2 jobs"), `notes: ${out.totals.notes}`);
+    const devin = out.rows.find((r) => r.agent === "devin" && r.model === "sonnet");
+    assert.ok(devin, "job-log's proven model lands on its own row");
+    assert.equal(devin.timeMs, 36e5, "real start/finish times give a real span");
+    const kimi = out.rows.find((r) => r.agent === "kimi" && r.model === null);
+    assert.equal(kimi.jobs, 1);
+    const kimiUnknown = out.rows.find((r) => r.agent === "kimi" && r.model === "unknown");
+    assert.ok(kimiUnknown.notes.includes("model not available for 1 job"), `notes: ${kimiUnknown.notes}`);
+    assert.ok(kimiUnknown.notes.includes("timeMs not available for 1 job"), `notes: ${kimiUnknown.notes}`);
+
+    // The goal range never sees rebuilt or logged jobs.
+    assert.equal(scoreboard([], { range: "goal", goalId: "g9" }).totals.jobs, 0);
+  } finally {
+    if (prevEnv.HOME === undefined) delete process.env.HOME; else process.env.HOME = prevEnv.HOME;
+    if (prevEnv.XDG === undefined) delete process.env.XDG_STATE_HOME; else process.env.XDG_STATE_HOME = prevEnv.XDG;
+    if (prevEnv.INST === undefined) delete process.env.CONSTANCE_INSTANCE; else process.env.CONSTANCE_INSTANCE = prevEnv.INST;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
 console.log("constance-scoreboard.test.mjs: all assertions passed");
