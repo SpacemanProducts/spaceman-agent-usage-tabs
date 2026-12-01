@@ -46,6 +46,21 @@ import fs from "node:fs";
 fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 `, { mode: 0o755 });
 
+// judgeAll probes each opted-in keyring agent's login lookup ONCE with the
+// real secret-tool (keyringRun is not injected on this path). A fake
+// secret-tool on the stub PATH — first, ahead of the real one — answers the
+// antigravity lookup with a dummy value and fails everything else, so the
+// probe sees a readable login while the real keyring is never touched.
+fs.writeFileSync(path.join(bin, "secret-tool"), [
+  "#!/bin/sh",
+  'if [ "$1" = "lookup" ]; then shift; fi',
+  'case "$*" in',
+  '  "service gemini username antigravity") printf \'%s\\n\' "fake-agy-oauth-probe"; exit 0 ;;',
+  "  *) exit 1 ;;",
+  "esac",
+  "",
+].join("\n"), { mode: 0o755 });
+
 execFileSync("git", ["init", "-q"], { cwd: proj });
 
 fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
