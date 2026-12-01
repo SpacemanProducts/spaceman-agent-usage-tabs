@@ -1,0 +1,255 @@
+// Constance's outcomes log: an append-only JSON-lines file in her state dir
+// (outcomes.jsonl), one line per job that reached an end state. beginGoal calls
+// recordOutcomes() before jobs.json drops the finished jobs of the goal that
+// just ended, so the scoreboard's Today/This week ranges keep counting them
+// after a new goal starts.
+//
+// Each line: { id, agent, model, result, finishedAt, seconds, tokens, goal, at }.
+// result is one of "accepted" | "sent-back" | "failed" (accepted and merged jobs
+// are "accepted", sent-back jobs "sent-back", every other end state "failed" —
+// including jobs still waiting on a review when the goal ended). seconds,
+// tokens and model stay null when the job never recorded them.
+//
+// recordOutcomes is idempotent by job id: a job already logged with the same
+// outcome is skipped; a job whose outcome changed gets a newer line appended
+// (the log is append-only) and readOutcomes keeps the latest line per id.
+// Practice runs are never recorded — the scoreboard never counts them.
+//
+// Jobs that finished before the log existed are rebuilt only from data that
+// proves them: job-log.jsonl finish lines (real start/finish times, agent,
+// model, status) and log.jsonl review entries (job id, agent, verdict, time).
+// Anything those files don't prove — tokens always, models and run times for
+// log-only jobs — stays absent so the scoreboard reports it "not available"
+// instead of guessing.
+import fs from "node:fs";
+import path from "node:path";
+import { readLog as readJobLog } from "./constance-joblog.mjs";
+import { stateDir as jobsStateDir } from "./constance-jobs.mjs";
+import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
+
+export const OUTCOMES_FILE = "outcomes.jsonl";
+export const outcomesFile = (stateDir) => path.join(stateDir, OUTCOMES_FILE);
+export const JOB_LOG_FILE = "job-log.jsonl";
+export const LOG_FILE = "log.jsonl";
+
+// The state dir this Constance's scoreboard reads: the same instance dir the
+// store uses (A = the base dir, B/C get -b/-c siblings; anything else = A).
+export function defaultStateDir(env = process.env) {
+  const base = jobsStateDir(env);
+  const inst = INSTANCES.includes(env.CONSTANCE_INSTANCE) ? env.CONSTANCE_INSTANCE : "A";
+  return instStateDir(inst, base);
+}
+
+const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
+const num = (v) => (v != null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+const firstNum = (...vs) => { for (const v of vs) { const n = num(v); if (n !== null) return n; } return null; };
+
+// Job statuses that mean the job ended one way or another. waiting/held/running
+// jobs never ran (or are still running) and are not outcomes.
+const ENDED = new Set(["finished", "accepted", "sent back", "stopped", "conflict", "failed", "refused", "merged"]);
+const RESULT = { accepted: "accepted", merged: "accepted", "sent back": "sent-back" };
+
+// jobs.json status -> outcome result. accepted/merged count as accepted,
+// sent-back as sent-back, everything else that ended as failed.
+const resultOf = (status) => RESULT[status] || "failed";
+
+// The outcome line for one jobs.json entry, or null when the job isn't an
+// outcome (still waiting/running/held, a practice run, or no id).
+function outcomeOf(j, goal) {
+  if (!j || j.id == null || isPractice(j) || !ENDED.has(j.status)) return null;
+  const finishedAt = firstNum(j.finishedAt, j.endedAt, j.stoppedAt, j.reviewedAt);
+  const startedAt = num(j.startedAt);
+  const seconds = finishedAt !== null && startedAt !== null && finishedAt >= startedAt ? (finishedAt - startedAt) / 1000 : null;
+  const tokens = j.tokens && Number.isFinite(j.tokens.n) ? j.tokens.n : null;
+  return {
+    id: j.id,
+    agent: j.agent || "unknown",
+    model: j.model ?? null,
+    result: resultOf(j.status),
+    finishedAt,
+    seconds,
+    tokens,
+    goal: j.goal ?? (goal && goal.id) ?? null,
+  };
+}
+
+// The recorded fields that decide whether an existing line already says the
+// same thing (`at` is just the write time and never counts).
+const sameOutcome = (a, b) =>
+  a.id === b.id && a.agent === b.agent && (a.model ?? null) === (b.model ?? null)
+  && a.result === b.result && num(a.finishedAt) === num(b.finishedAt)
+  && num(a.seconds) === num(b.seconds) && num(a.tokens) === num(b.tokens)
+  && (a.goal ?? null) === (b.goal ?? null);
+
+function readLines(file) {
+  let text;
+  try { text = fs.readFileSync(file, "utf8"); } catch { return []; }
+  const out = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try { const r = JSON.parse(line); if (r && typeof r === "object" && !Array.isArray(r)) out.push(r); } catch {}
+  }
+  return out;
+}
+
+// Every outcome on record, one per job id — the latest line wins, so a job
+// whose status changed after its first record reads back with the newest
+// result. Missing/unreadable file is an empty log, not an error.
+export function readOutcomes(stateDir) {
+  const byId = new Map();
+  for (const r of readLines(outcomesFile(stateDir))) {
+    if (r.id == null) continue;
+    byId.set(String(r.id), r);
+  }
+  return [...byId.values()];
+}
+
+// Append one outcome line per finished job in `jobs` that isn't already logged
+// with the same outcome. `goal` is the goal those jobs belonged to (its id is
+// stamped on lines whose job doesn't carry one); a still-running/paused goal
+// records nothing — its jobs aren't final yet. Returns { added }.
+export function recordOutcomes(stateDir, jobs, goal, now = Date.now()) {
+  const g = goal && typeof goal === "object" ? goal : null;
+  if (g && ["running", "paused"].includes(g.status)) return { added: 0 };
+  const list = Array.isArray(jobs) ? jobs : [];
+  const recs = [];
+  const seen = new Set();
+  for (const j of list) {
+    const rec = outcomeOf(j, g);
+    if (!rec || seen.has(String(rec.id))) continue;
+    seen.add(String(rec.id));
+    recs.push(rec);
+  }
+  if (!recs.length) return { added: 0 };
+  const existing = new Map(readOutcomes(stateDir).map((o) => [String(o.id), o]));
+  const fresh = recs.filter((r) => {
+    const prev = existing.get(String(r.id));
+    return !prev || !sameOutcome(prev, r);
+  });
+  if (!fresh.length) return { added: 0 };
+  fs.mkdirSync(stateDir, { recursive: true });
+  const stamp = Number.isFinite(now) ? now : Date.now();
+  fs.appendFileSync(outcomesFile(stateDir), fresh.map((r) => JSON.stringify({ ...r, at: stamp }) + "\n").join(""));
+  return { added: fresh.length };
+}
+
+// An outcome line as a jobs.json-shaped entry the scoreboard can tally:
+// result -> status (accepted/sent back/failed), seconds -> startedAt so the
+// run time is finishedAt - startedAt, tokens -> { n }. Model stays absent
+// when unrecorded so the scoreboard's "unknown" row and notes apply.
+export function outcomeToJob(o) {
+  if (!o || o.id == null) return null;
+  const finishedAt = num(o.finishedAt);
+  const seconds = num(o.seconds);
+  return {
+    id: o.id,
+    agent: o.agent || "unknown",
+    model: o.model ?? undefined,
+    goal: o.goal ?? undefined,
+    finishedAt,
+    startedAt: finishedAt !== null && seconds !== null ? finishedAt - seconds * 1000 : undefined,
+    status: o.result === "accepted" ? "accepted" : o.result === "sent-back" ? "sent back" : "failed",
+    tokens: Number.isFinite(o.tokens) ? { n: o.tokens } : undefined,
+    fromOutcomes: true,
+  };
+}
+
+// -- rebuild: jobs finished before outcomes.jsonl existed -------------------
+// Only data that proves the job get entries; unproven fields stay absent.
+
+// Raw text of a state-dir file, cached by mtime+size so the scoreboard's
+// per-render reads don't re-parse an unchanged log.jsonl twice per range.
+const textCache = new Map(); // file -> { mtimeMs, size, text }
+function readText(file) {
+  let st;
+  try { st = fs.statSync(file); } catch { return null; }
+  const c = textCache.get(file);
+  if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c.text;
+  let text;
+  try { text = fs.readFileSync(file, "utf8"); } catch { return null; }
+  if (textCache.size > 16) textCache.clear();
+  textCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, text });
+  return text;
+}
+
+const statusToJobStatus = (result) => (result === "accepted" ? "accepted" : result === "sent-back" ? "sent back" : "failed");
+
+// Job-shaped entries for jobs that provably finished at or after `from`,
+// rebuilt from job-log.jsonl finish lines and log.jsonl review entries. Jobs
+// already in `exclude` (a Set of string ids — current jobs and recorded
+// outcomes) are skipped. Entries carry `recovered: true`; fields the sources
+// don't prove (tokens always, model/times for log-only jobs) stay absent.
+export function recoveredJobs(stateDir, from = 0, exclude = null) {
+  const skip = (id) => exclude && exclude.has(String(id));
+  const out = [];
+  const seen = new Set();
+  const add = (j) => {
+    if (!j || j.id == null || seen.has(String(j.id)) || skip(j.id)) return;
+    seen.add(String(j.id));
+    out.push(j);
+  };
+
+  // job-log.jsonl: launch record + folded finish line — real startedAt,
+  // finishedAt, agent, model ("unknown" means unrecorded -> absent) and the
+  // end status. Only records with a finish time count: a launch record alone
+  // proves the job started, not that it finished.
+  let records = [];
+  try { records = readJobLog(stateDir).records; } catch {}
+  for (const r of records) {
+    const id = r.id ?? r.jobId;   // an orphan finish line knows only jobId
+    const finishedAt = num(r.finishedAt);
+    if (id == null || finishedAt === null || finishedAt < from) continue;
+    const status = String(r.status || "");
+    if (["waiting", "running", "held"].includes(status)) continue;
+    const verdict = r.review && typeof r.review === "object" ? r.review.verdict : null;
+    const result = status === "accepted" || status === "merged" ? "accepted"
+      : status === "sent back" ? "sent-back"
+      : verdict === "accept" ? "accepted" : verdict === "send-back" ? "sent-back" : "failed";
+    add({
+      id,
+      agent: r.agent || "unknown",
+      model: r.model && r.model !== "unknown" ? r.model : undefined,
+      finishedAt,
+      startedAt: num(r.startedAt) ?? undefined,
+      status: statusToJobStatus(result),
+      recovered: true,
+    });
+  }
+
+  // log.jsonl fallback for jobs job-log never saw finish: a "review" entry
+  // proves the job id, its agent, the verdict and when the outcome was
+  // recorded. finishedAt is the review time — the earliest proven moment the
+  // job's end state was known; there is no proven start or run time, so
+  // startedAt/tokens/model stay absent (scoreboard notes say not available).
+  // Practice runs get a "practice" log entry and are never counted.
+  const text = readText(path.join(stateDir, LOG_FILE));
+  if (text !== null) {
+    const practiceIds = new Set();
+    const reviews = new Map(); // job id -> latest review entry in range
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let e;
+      try { e = JSON.parse(line); } catch { continue; }
+      if (!e || typeof e !== "object") continue;
+      if (e.kind === "practice" && e.job != null) practiceIds.add(String(e.job));
+      else if (e.kind === "review" && (e.verdict === "accept" || e.verdict === "send-back") && e.job != null) {
+        const at = num(e.at);
+        if (at === null || at < from) continue;
+        const k = String(e.job);
+        const prev = reviews.get(k);
+        if (!prev || at >= prev.at) reviews.set(k, { job: e.job, agent: e.agent, at, verdict: e.verdict });
+      }
+    }
+    for (const v of reviews.values()) {
+      if (practiceIds.has(String(v.job))) continue;
+      add({
+        id: v.job,
+        agent: v.agent || "unknown",
+        finishedAt: v.at,
+        status: v.verdict === "accept" ? "accepted" : "sent back",
+        recovered: true,
+      });
+    }
+  }
+  return out;
+}
