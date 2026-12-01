@@ -14,9 +14,11 @@
 //   pool, no resetNote anywhere.
 //
 // No real credential, CLI or endpoint is touched: HOME/XDG_* point into mkdtemp
-// dirs, PATH holds only stubs (secret-tool, agy), globalThis.fetch is replaced
-// by an --import preload answering from a per-test spec file, and the collect
-// run pre-seeds live-models.json fresh so `agy models` is never spawned.
+// dirs, PATH holds only stubs (secret-tool, agy, node and the Omarchy helpers),
+// a NODE_OPTIONS preload hides /usr/bin and /usr/local/bin executables from
+// collect.mjs's install check, globalThis.fetch is replaced by an --import
+// preload answering from a per-test spec file, and the collect run pre-seeds
+// live-models.json fresh so `agy models` is never spawned.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -42,6 +44,27 @@ writeStub("secret-tool", "exit 1");
 // agy: `agy models` is the login kick / live-models probe. Fresh token means it
 // should never run; if it does, succeed silently and offline.
 writeStub("agy", `echo kick >> "$STUB_AGY_LOG"\nexit 0`);
+writeStub("omarchy-agent-usage-update", "exit 0");
+writeStub("omarchy-agent-account-list", "echo '[]'");
+writeStub("notify-send", "exit 0");
+fs.symlinkSync(process.execPath, path.join(stubBin, "node"));
+
+// collect.mjs always appends /usr/local/bin and /usr/bin to its own PATH, so
+// this preload hides executables there from its install check; only stubs count.
+const fsGuard = path.join(tmp, "hide-system-executables.mjs");
+fs.writeFileSync(fsGuard, `import fs from "node:fs";
+const realAccessSync = fs.accessSync;
+fs.accessSync = function accessSync(p, mode) {
+  const file = String(p);
+  if (typeof mode === "number" && (mode & fs.constants.X_OK) && (file.startsWith("/usr/bin/") || file.startsWith("/usr/local/bin/"))) {
+    const e = new Error(\`ENOENT: no such file or directory, access '\${file}'\`);
+    e.code = "ENOENT";
+    throw e;
+  }
+  return realAccessSync.apply(this, arguments);
+};
+`);
+const FS_GUARD_IMPORT = pathToFileURL(fsGuard).href;
 
 // Fetch stub loaded via --import: replaces globalThis.fetch inside whatever
 // node process imports it (agy.mjs directly, and collect.mjs's ownScript child
@@ -154,7 +177,8 @@ const iso = (s) => new Date(s).toISOString();
 // ================================================================ 3. collect.mjs end to end, offline
 // Same fake home, but through the real orchestrator: ownScript spawns
 // `node agy.mjs` as a child, so NODE_OPTIONS carries the fetch-stub --import
-// into it. PATH is stubBin + system dirs only; live-models.json is pre-seeded
+// into it. PATH is stubBin only (collect.mjs's own system-dir append is
+// neutralized by the install-check preload); live-models.json is pre-seeded
 // fresh so `agy models` is never spawned. The antigravity tab in data.json must
 // keep both bars and the resetNote.
 {
@@ -162,18 +186,19 @@ const iso = (s) => new Date(s).toISOString();
     assist: { body: { cloudaicompanionProject: { id: "proj-free" }, paidTier: { id: "free-tier", name: "Antigravity Free" } } },
     quota: { body: FREE_QUOTA },
   });
-  const outDir = path.join(f.xdg, "state", "omarchy", "agent-usage-tabs");
+  const outDir = path.join(f.home, ".local", "state", "omarchy", "agent-usage-tabs");
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, "live-models.json"),
     JSON.stringify({ antigravity: { at: Date.now(), models: [{ id: "m", name: "M" }] } }));
 
   const env = {
     ...f.env,
-    PATH: `${stubBin}:/usr/bin:/bin`,
+    PATH: stubBin,
     CLAUDE_CONFIG_DIR: path.join(f.home, ".claude"),
     GROK_HOME: path.join(f.home, ".grok"),
-    NODE_OPTIONS: `--import ${FETCH_IMPORT}`,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import ${FETCH_IMPORT}`, `--import ${FS_GUARD_IMPORT}`].filter(Boolean).join(" "),
   };
+  delete env.XDG_STATE_HOME;
   fs.mkdirSync(env.CLAUDE_CONFIG_DIR, { recursive: true });
   const r = spawnSync(process.execPath, [collectScript], { encoding: "utf8", env, timeout: 240000 });
   assert.equal(r.status, 0, `collect.mjs failed:\n${r.stderr}\n${r.stdout}`);

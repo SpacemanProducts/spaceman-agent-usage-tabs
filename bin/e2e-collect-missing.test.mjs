@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 // End-to-end check of bin/collect.mjs in a fully fake HOME: first with every
 // agent's data missing, then again with the same files present but corrupt
@@ -13,10 +13,13 @@ import { fileURLToPath } from "node:url";
 // text — never a number the collector didn't actually read.
 //
 // Nothing real is touched:
-//   - HOME, XDG_STATE_HOME, XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME and
-//     XDG_RUNTIME_DIR all point inside a fresh fs.mkdtempSync dir.
-//   - PATH is a private stub dir first, then /usr/bin:/bin. The stubs shadow
-//     the real helpers collect.mjs shells out to, so the run is offline and
+//   - HOME points inside a fresh fs.mkdtempSync dir and XDG_STATE_HOME is
+//     unset, so collector state lands under the fake HOME. XDG_CONFIG_HOME,
+//     XDG_CACHE_HOME, XDG_DATA_HOME and XDG_RUNTIME_DIR also point inside it.
+//   - PATH is a private stub dir (plus a node symlink). The stubs shadow the
+//     real helpers collect.mjs shells out to, and a NODE_OPTIONS preload hides
+//     /usr/bin and /usr/local/bin executables from collect.mjs's install check
+//     (collect.mjs appends those dirs itself), so the run is offline and
 //     deterministic on any machine:
 //       agy                          -> exits 0 silently ("installed", no login,
 //                                      `agy models` never does real work)
@@ -49,7 +52,7 @@ function makeWorld(tag) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `e2e-collect-${tag}-`));
   const dirs = {
     home: path.join(tmp, "home"),
-    state: path.join(tmp, "xdg-state"),       // XDG_STATE_HOME -> <state>/omarchy/...
+    state: path.join(tmp, "home", ".local", "state"), // XDG_STATE_HOME is unset, so collector state lives under the fake HOME
     config: path.join(tmp, "xdg-config"),     // XDG_CONFIG_HOME
     cache: path.join(tmp, "xdg-cache"),       // XDG_CACHE_HOME
     data: path.join(tmp, "xdg-data"),         // XDG_DATA_HOME (kilo/opencode dbs)
@@ -61,15 +64,33 @@ function makeWorld(tag) {
     const p = path.join(dirs.stub, name);
     fs.writeFileSync(p, body, { mode: 0o755 });
   }
+  fs.symlinkSync(process.execPath, path.join(dirs.stub, "node"));
+
+  // collect.mjs always appends /usr/local/bin and /usr/bin to its own PATH, so
+  // this preload hides executables there from its install check; only stubs count.
+  const fsGuard = path.join(tmp, "hide-system-executables.mjs");
+  fs.writeFileSync(fsGuard, `import fs from "node:fs";
+const realAccessSync = fs.accessSync;
+fs.accessSync = function accessSync(p, mode) {
+  const file = String(p);
+  if (typeof mode === "number" && (mode & fs.constants.X_OK) && (file.startsWith("/usr/bin/") || file.startsWith("/usr/local/bin/"))) {
+    const e = new Error(\`ENOENT: no such file or directory, access '\${file}'\`);
+    e.code = "ENOENT";
+    throw e;
+  }
+  return realAccessSync.apply(this, arguments);
+};
+`);
+
   const env = {
     ...process.env,
     HOME: dirs.home,
-    XDG_STATE_HOME: dirs.state,
     XDG_CONFIG_HOME: dirs.config,
     XDG_CACHE_HOME: dirs.cache,
     XDG_DATA_HOME: dirs.data,
     XDG_RUNTIME_DIR: dirs.runtime,
-    PATH: `${dirs.stub}:/usr/bin:/bin`,
+    PATH: dirs.stub,
+    NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import ${pathToFileURL(fsGuard).href}`].filter(Boolean).join(" "),
     DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent",
     CLAUDE_CONFIG_DIR: path.join(dirs.home, ".claude"),
     GROK_HOME: path.join(dirs.home, ".grok"),
@@ -78,6 +99,7 @@ function makeWorld(tag) {
     DISPLAY: "",
     WAYLAND_DISPLAY: "",
   };
+  delete env.XDG_STATE_HOME;
   return { tmp, dirs, env };
 }
 
