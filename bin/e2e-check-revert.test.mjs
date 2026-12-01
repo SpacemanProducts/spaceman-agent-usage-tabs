@@ -40,6 +40,11 @@ function makeIter(name) {
   let settings = {};
   try { settings = JSON.parse(fs.readFileSync(settingsFile, "utf8")); } catch {}
   fs.writeFileSync(settingsFile, JSON.stringify({ ...settings, constanceAutoLand: false }));
+  // freshData() runs collect.mjs (~40 s) when data.json is missing or stale,
+  // which lets job 2's detached self-merge win before the sweep finishes.
+  // Seed a fresh one so the sweep never invokes the real collector.
+  fs.writeFileSync(path.join(path.dirname(constanceDir), "data.json"),
+    JSON.stringify({ generatedAt: Date.now(), agents: [] }));
   return { iter, home: path.join(iter, "home"), state: path.join(iter, "state"),
     config: path.join(iter, "config"), cache: path.join(iter, "cache"), constanceDir };
 }
