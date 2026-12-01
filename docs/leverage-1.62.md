@@ -41,6 +41,15 @@ figure (3.67M) is comparable to the ratio reports.
   `ratioReport()`/`saveReport()` writing `{kind:"ratio"}` rows to the state
   dir's `history.jsonl` at goal end.
 
+## This goal (1d12332c), read by the lead on the host
+
+Read with `C status --brief` (field `leverage`) at review step 53, 2026-12-01, after
+the last jobs merged: **382,301,741 free-worker tokens / 103% Session spent =
+3.71M per 1%** (target 5M in the brief, 10M in `TARGET_PER_PCT`). Same
+`statusPayload()` -> `leverageView()` path as above; the jobs could not read it
+from their sandbox, the lead can. Below the 5M target, about the same as goal
+4d893c99 (3.67M), so the `status --brief` cut has not yet been measured over a whole goal.
+
 ## What could not be measured, and why
 
 - **This goal (the one job 1493 belongs to).** Its state — `jobs.json`
