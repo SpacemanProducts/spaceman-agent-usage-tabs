@@ -55,6 +55,16 @@ export const HOME_RO = [".local/bin", ".local/share/mise", ".config/mise", ".con
 // resolve to inherited Object members and look like a profile.
 const profile = (agent) => (Object.hasOwn(PROFILES, agent) ? PROFILES[agent] : undefined);
 
+// The SANDBOX ACCESS switches in PanelSettings.qml, verbatim, so a skip
+// reason can name the exact switch the owner has to flip: the safer per-job
+// login (settings.json constanceKeyringLogin) first, then the whole-keyring
+// opt-in (constanceKeyringAgents). Keep in sync with the QML model lists.
+export const KEYRING_SWITCHES = {
+  antigravity: { name: "Antigravity", safer: "Antigravity: pass only its own login into the sandbox", keyring: "Antigravity may use the desktop keyring" },
+  copilot: { name: "Copilot", safer: "Copilot: pass only its own login into the sandbox", keyring: "Copilot may use the desktop keyring" },
+  cursor: { name: "Cursor", safer: "Cursor: pass only its own login into the sandbox", keyring: "Cursor may use the desktop keyring" },
+};
+
 // Why an agent can't be sandboxed, or "" when it can. `keyringAgents` is the
 // owner's list of agents allowed keyring access (settings.json). `login` is an
 // optional prepared keyring login ({ env, files } — constance-keyring-login.mjs
@@ -65,7 +75,12 @@ export function sandboxProblem(agent, keyringAgents = [], login = null) {
   const p = profile(agent);
   if (!p) return "no sandbox profile";
   const keyring = p.keyring && !login;
-  if (keyring && !keyringAgents.includes(agent)) return "its login is in the desktop keyring, which the sandbox keeps closed (allow it in settings: constanceKeyringAgents)";
+  if (keyring && !keyringAgents.includes(agent)) {
+    const sw = KEYRING_SWITCHES[agent];
+    return sw
+      ? `its login is in the desktop keyring, which the sandbox keeps closed. Turn on "${sw.safer}" (safer) or "${sw.keyring}" in Settings > Sandbox access`
+      : "its login is in the desktop keyring, which the sandbox keeps closed";
+  }
   if (keyring && !hasProxy()) return "xdg-dbus-proxy is missing, so its keyring login can't be reached sandboxed";
   return "";
 }

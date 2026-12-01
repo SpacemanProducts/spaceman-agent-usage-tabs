@@ -1,8 +1,8 @@
 // needsSetting: judge() flags an installed, signed-in agent whose only blocker
-// is a settings switch — { why, setting } — so the panel can show it outside
-// the collapsed "can't use" list with the exact switch name, instead of hiding
-// an agent the owner could fix in one click. Ordinary skip reasons (not
-// installed, at a limit, sign-in needed, a sandbox refusal that isn't the
+// is a settings switch — { why, setting, label } — so the panel can show it
+// outside the collapsed "can't use" list with the exact switch name, instead
+// of hiding an agent the owner could fix in one click. Ordinary skip reasons
+// (not installed, at a limit, sign-in needed, a sandbox refusal that isn't the
 // keyring opt-in) never carry the flag.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -16,6 +16,13 @@ const now = Date.UTC(2026, 10, 30, 12);
 const at = { now, generatedAt: now - 60e3 };
 const ag = (id, extra = {}) => ({ id, name: id, installed: true, signedIn: true, limits: [{ title: "Weekly", percent: 0.2 }], ...extra });
 const noSetting = (r) => assert.equal(r.needsSetting ?? null, null);
+// The exact SANDBOX ACCESS switch labels in PanelSettings.qml, spelled out here
+// (not imported) so a drift between the code and the panel fails this test.
+const SWITCHES = {
+  copilot: { safer: "Copilot: pass only its own login into the sandbox", keyring: "Copilot may use the desktop keyring" },
+  cursor: { safer: "Cursor: pass only its own login into the sandbox", keyring: "Cursor may use the desktop keyring" },
+  antigravity: { safer: "Antigravity: pass only its own login into the sandbox", keyring: "Antigravity may use the desktop keyring" },
+};
 
 // ---- Claude as a worker is one settings switch away (constanceClaudeWorker).
 {
@@ -34,17 +41,23 @@ const noSetting = (r) => assert.equal(r.needsSetting ?? null, null);
 // so the flagged reason is the one the panel actually sees.
 {
   for (const id of ["copilot", "cursor", "antigravity"]) {
+    const sw = SWITCHES[id];
     const r = judge(ag(id), { ...at, sandbox: (x) => sandboxProblem(x, []), keyringAgents: [] });
     assert.equal(r.available, false, `${id} can't run sandboxed without the opt-in`);
-    assert.match(r.reason, /constanceKeyringAgents/);
+    assert.match(r.reason, /its login is in the desktop keyring, which the sandbox keeps closed/);
+    assert.ok(r.reason.includes(`"${sw.safer}"`), `${id} reason names the safer switch verbatim`);
+    assert.ok(r.reason.includes(`"${sw.keyring}"`), `${id} reason names the keyring switch verbatim`);
+    assert.match(r.reason, /Settings > Sandbox access/);
     assert.equal(r.needsSetting?.setting, "constanceKeyringAgents", `${id} names the opt-in setting`);
-    assert.ok(typeof r.needsSetting?.why === "string" && r.needsSetting.why.length > 0);
+    assert.equal(r.needsSetting?.label, sw.safer, `${id} label is the exact safer switch`);
+    assert.equal(r.needsSetting?.why, "its login lives in the desktop keyring, which the sandbox keeps closed");
   }
   // judgeAll carries the flag through too (keyringAgents/pauses passed
   // explicitly so nothing reads the real home).
   const list = judgeAll({ generatedAt: now - 60e3, agents: [ag("copilot"), ag("grok")] }, now,
     { sandbox: (x) => sandboxProblem(x, []), keyringAgents: [], keyringLogin: {}, pauses: {} });
   assert.equal(list.find((a) => a.id === "copilot")?.needsSetting?.setting, "constanceKeyringAgents");
+  assert.equal(list.find((a) => a.id === "copilot")?.needsSetting?.label, SWITCHES.copilot.safer);
   noSetting(list.find((a) => a.id === "grok"));
 }
 
@@ -92,6 +105,7 @@ const noSetting = (r) => assert.equal(r.needsSetting ?? null, null);
     assert.equal(st.status, 0, "status exits clean: " + st.stderr);
     const byId = Object.fromEntries(JSON.parse(st.stdout).agents.map((a) => [a.id, a]));
     assert.equal(byId.copilot?.needsSetting?.setting, "constanceKeyringAgents", "the panel's agents carry the flag");
+    assert.equal(byId.copilot?.needsSetting?.label, SWITCHES.copilot.safer, "and the exact switch label");
     assert.equal(byId.claude?.needsSetting?.setting, "constanceClaudeWorker");
     noSetting(byId.grok);      // blocked by a limit, not a setting
     noSetting(byId.cursor);    // not installed
