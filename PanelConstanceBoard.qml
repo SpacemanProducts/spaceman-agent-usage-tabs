@@ -317,7 +317,7 @@ Column {
         required property var modelData
         required property int index
         width: parent.width
-        height: Math.max(qText.implicitHeight + qDir.implicitHeight + Style.space(2), qBtns.height)
+        height: Math.max(qText.implicitHeight + qDir.implicitHeight + (qWait.visible ? qWait.implicitHeight + Style.space(2) : 0) + Style.space(2), qBtns.height)
         Text {
           id: qNum
           anchors.left: parent.left
@@ -357,11 +357,26 @@ Column {
           font.family: root.fontFamily
           font.pixelSize: Style.font.caption
         }
+        Text {
+          id: qWait
+          anchors.left: qText.left
+          anchors.right: qText.right
+          anchors.top: qDir.bottom
+          anchors.topMargin: Style.space(2)
+          visible: modelData.needsApproval === true
+          textFormat: Text.PlainText
+          elide: Text.ElideRight
+          text: "waiting for your approval"
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+        }
         Row {
           id: qBtns
           anchors.right: parent.right
           anchors.top: parent.top
           spacing: Style.space(4)
+          MiniChip { visible: qRow.modelData.needsApproval === true; root: panelRoot; label: "Approve"; tip: "Let Constance start this goal"; onClicked: root.constanceGoals(["approve", qRow.modelData.id]) }
           MiniChip { root: panelRoot; label: "↑"; tip: "Move up"; opacity: qRow.index > 0 ? 1 : 0.35; onClicked: if (qRow.index > 0) root.constanceGoals(["move", qRow.modelData.id, "up"]) }
           MiniChip { root: panelRoot; label: "↓"; tip: "Move down"; opacity: qRow.index < root.constanceGoalQueue.goals.length - 1 ? 1 : 0.35; onClicked: if (qRow.index < root.constanceGoalQueue.goals.length - 1) root.constanceGoals(["move", qRow.modelData.id, "down"]) }
           MiniChip { root: panelRoot; label: "Edit"; tip: "Change its text or folder in the goal box"; on: root.constanceEditId === qRow.modelData.id; onClicked: root.editQueuedGoal(qRow.modelData) }
