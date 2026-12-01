@@ -39,6 +39,7 @@ const env = {
   GROK_HOME: path.join(home, ".grok"),
   AGY_DIR: path.join(tmp, "agy-home"),
   PATH: stubBin,
+  CONSTANCE_NO_SYSTEM_PATH: "1",
 };
 const r = spawnSync(process.execPath, [path.join(here, "collect.mjs")], { encoding: "utf8", env, timeout: 240000 });
 assert.equal(r.status, 0, `collect.mjs failed:\n${r.stderr}\n${r.stdout}`);
@@ -76,7 +77,7 @@ const collectUrl = new URL("./collect.mjs", import.meta.url).href;
 const probe = spawnSync(process.execPath, ["--input-type=module", "-e",
   `import(${JSON.stringify(collectUrl)}).then((m) => {` +
   `const stub = ${JSON.stringify(stubBin)};` +
-  `console.log(JSON.stringify({ scrubbed: m.pathDirs({ PATH: stub }), empty: m.pathDirs({ PATH: "" }) }));` +
+  `console.log(JSON.stringify({ scrubbed: m.pathDirs({ PATH: stub, CONSTANCE_NO_SYSTEM_PATH: "1" }), normal: m.pathDirs({ PATH: stub }), empty: m.pathDirs({ PATH: "" }) }));` +
   `});`],
   { encoding: "utf8", env, timeout: 240000 });
 assert.equal(probe.status, 0, `pathDirs probe failed:\n${probe.stderr}\n${probe.stdout}`);
@@ -84,6 +85,8 @@ const dirs = JSON.parse(probe.stdout.trim().split("\n").pop());
 assert.ok(dirs.scrubbed.includes(stubBin), "a scrubbed PATH is kept");
 assert.ok(!dirs.scrubbed.includes("/usr/bin") && !dirs.scrubbed.includes("/usr/local/bin"),
   `scrubbed PATH must not regain the system dirs: ${JSON.stringify(dirs.scrubbed)}`);
+assert.ok(dirs.normal.includes("/usr/bin") && dirs.normal.includes("/usr/local/bin"),
+  "without the test opt-out a short PATH still reaches the system dirs");
 assert.ok(dirs.empty.includes("/usr/bin") && dirs.empty.includes("/usr/local/bin"),
   "an unset/empty PATH still falls back to the system dirs");
 

@@ -68,6 +68,7 @@ process.env.CLAUDE_CONFIG_DIR = path.join(home, ".claude");
 process.env.GROK_HOME = path.join(home, ".grok");
 process.env.AGY_DIR = path.join(tmp, "agy-home");
 process.env.PATH = fakeBin;
+process.env.CONSTANCE_NO_SYSTEM_PATH = "1";
 
 // collect.mjs always appends /usr/local/bin and /usr/bin to its own PATH, so
 // hide executables there from its install check; only this test's stubs count.

@@ -13,6 +13,7 @@ they belong to. The full history, patch by patch, is in git (`git log`).
 - **Antigravity's catalog is past the 2026-11-30 removal date** (`model-catalog.json`): the announced date has passed, and per the live-list rule the entries stay exactly as long as `agy models` still lists them.
 - **Auto-landings queue instead of colliding** (`bin/constance-landing.mjs`): concurrent copies' landings line up so they can't merge over each other, and a landing that loses the rebase race retries on a short back-off instead of giving up.
 - **Flaky-test fixes and lead cost measurement**: the landing re-arm path, collector PATH stubs, keyring proofs, quota-pool probes and live-model-list refresh triggers all got real coverage; `docs/leverage-1.62.md` measures Lead Chef tokens per 1% of Session use.
+- **Fixed before release**: a short PATH still reaches `/usr/bin` and `/usr/local/bin` (tests opt out), a phone goal waiting for approval no longer stops a laptop goal from starting, a keyring login switch that is on with no saved login says so, and the keyring check gives up after 3 s.
 
 ## 1.61.0 - 2026-11-30
 

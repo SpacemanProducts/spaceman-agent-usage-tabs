@@ -230,6 +230,7 @@ function runCollect(name, { creds, fetchEnv = {}, seedData, makeFiles } = {}) {
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(tmp, "agy-empty"),
     PATH: bin,
+    CONSTANCE_NO_SYSTEM_PATH: "1",
     FAKE_FETCH_LOG: fetchLog,
     ...fetchEnv,
   };

@@ -220,6 +220,18 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
     // qualifies — a missing login is not "one setting away" — and only when the
     // reported problem IS the opt-in: boxed must equal sandboxProblem's own
     // verdict, so a missing bwrap or xdg-dbus-proxy never gets flagged.
+    // The per-job login switch is already on and the lookup found nothing:
+    // telling the owner to turn it on would send them in a circle.
+    try {
+      const sw = KEYRING_SWITCHES[a.id];
+      if (sw && keyringLogin?.[a.id] === true && keyringLoginOk?.[a.id] === false
+          && Array.isArray(keyringAgents) && boxed === sandboxProblem(a.id, keyringAgents)) {
+        const how = a.id === "copilot" ? 'run "copilot login"' : `sign in to ${a.name || a.id} again`;
+        const lost = no(`can't run sandboxed: its login is in the desktop keyring. "${sw.safer}" is on, but no saved login was found there: ${how}, or unlock the keyring`);
+        lost.needsSetting = { why: "no saved login in the keyring", setting: "constanceKeyringLogin", label: sw.safer };
+        return lost;
+      }
+    } catch {}
     try {
       if (a.signedIn !== false && Array.isArray(keyringAgents) && !keyringAgents.includes(a.id)
           && PROFILES[a.id] && PROFILES[a.id].keyring === true

@@ -92,6 +92,7 @@ fs.accessSync = function accessSync(p, mode) {
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(tmp, "agy"),
     PATH: bin,
+    CONSTANCE_NO_SYSTEM_PATH: "1",
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--import ${pathToFileURL(fsGuard).href}`].filter(Boolean).join(" "),
   };
   delete env.XDG_STATE_HOME;

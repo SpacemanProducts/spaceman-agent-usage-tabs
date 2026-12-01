@@ -77,6 +77,7 @@ function makeEnv(tag, { fakes = [] } = {}) {
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(dir, "agy-home"),
     PATH: fakeBin,
+    CONSTANCE_NO_SYSTEM_PATH: "1",
   };
   return { dir, home, xdg, fakeBin, outDir, builtinDir, env };
 }

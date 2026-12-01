@@ -56,14 +56,15 @@ const diag = createDiagnostics({ logFile: path.join(OUT_DIR, "collector.log"), s
 const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "..", "manifest.json"), "utf8")).version || ""; } catch { return ""; } })();
 const BUILTIN_DIR = path.join(STATE, "agents/usage");
 // PATH for spawned collectors: the caller's PATH plus the user's own bin dirs.
-// /usr/local/bin and /usr/bin are a fallback for when PATH is unset or empty —
-// a scrubbed test PATH must not still resolve the real agent CLIs there
-// (opencode in /usr/bin can hang a collect run).
+// /usr/local/bin and /usr/bin are always appended, so a short PATH still finds
+// node and the agent CLIs. Tests set CONSTANCE_NO_SYSTEM_PATH=1 so a stub-only
+// PATH never resolves the real CLIs there (opencode in /usr/bin can hang a run).
 export function pathDirs(env = process.env) {
   const home = env.HOME || os.homedir();
   const dirs = String(env.PATH || "").split(":").filter(Boolean);
   const own = [`${home}/.local/bin`, `${home}/.local/share/mise/shims`];
-  return dirs.length ? [...dirs, ...own] : [...own, "/usr/local/bin", "/usr/bin"];
+  const stubOnly = env.CONSTANCE_NO_SYSTEM_PATH === "1" && dirs.length > 0;
+  return [...dirs, ...own, ...(stubOnly ? [] : ["/usr/local/bin", "/usr/bin"])];
 }
 const PATH_DIRS = pathDirs();
 const ENV = { ...process.env, PATH: PATH_DIRS.join(":") };

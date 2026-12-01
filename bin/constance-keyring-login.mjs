@@ -68,11 +68,15 @@ const attrNames = (lookup) => lookup.map(([k]) => String(k)).join(", ");
 // Only the lookup attribute names/values go on argv — the secret itself is
 // never an argument; it comes back on stdout. Injected through deps.run so
 // tests use a fake and never touch the real keyring.
-export const defaultRun = (attrs) =>
+export const defaultRun = (attrs, timeout = 60000) =>
   execFileSync("secret-tool", ["lookup", ...attrs], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "ignore"],
+    timeout,
   });
+// The availability probe runs on every status read, so it gives up quickly
+// (a locked keyring waits on an unlock prompt).
+const PROBE_TIMEOUT_MS = 3000;
 
 // secret-tool prints the secret followed by a newline; drop one trailing newline.
 const cleanSecret = (out) => String(out ?? "").replace(/\r?\n$/, "");
@@ -107,7 +111,7 @@ function jobTmpProblem(jobTmp) {
 export function loginReadable(agent, deps = {}) {
   const entry = typeof agent === "string" ? AGENTS[agent] : null;
   if (!entry || entry.deliver == null || !Array.isArray(entry.lookup) || entry.lookup.length === 0) return false;
-  const run = typeof deps.run === "function" ? deps.run : defaultRun;
+  const run = typeof deps.run === "function" ? deps.run : (x) => defaultRun(x, PROBE_TIMEOUT_MS);
   const attrs = entry.lookup.flatMap(([k, v]) => [String(k), String(v)]);
   try {
     return cleanSecret(run(attrs)) !== "";

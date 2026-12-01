@@ -750,7 +750,7 @@ function goalsCmd() {
       // Nothing running: the owner adding a goal is the go-ahead, so start it now.
       const cur = store.read().goal, q = readGoalQueue(store.dir);
       if (!needsApproval && (!cur || !["running", "paused"].includes(cur.status))) {
-        if (!q.paused && !q.ownerPaused && q.goals.length === 1) return startNextNow();
+        if (!q.paused && !q.ownerPaused && q.goals.filter((x) => x.needsApproval !== true).length === 1) return startNextNow();
       }
       const wait = needsApproval ? " (waiting for your approval on the laptop)" : q.ownerPaused ? " (the queue is paused: it waits for Resume queue)" : "";
       return out(`Queued: ${g.text.split("\n")[0].slice(0, 100)}${wait}`);

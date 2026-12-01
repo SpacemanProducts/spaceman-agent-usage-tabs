@@ -103,6 +103,7 @@ exit 0
     GROK_HOME: path.join(home, ".grok"),
     AGY_DIR: path.join(tmp, "agy-home"),
     PATH: stubBin,
+    CONSTANCE_NO_SYSTEM_PATH: "1",
   };
   return { tmp, home, xdg, outDir, usageDir, notifyLog, updateLog, env };
 }
