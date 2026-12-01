@@ -160,18 +160,25 @@ const home = path.join(tmp, "home");
 fs.mkdirSync(home, { recursive: true });
 fs.mkdirSync(path.join(tmp, "xdg-runtime"), { recursive: true });
 
-// Stub PATH: only these resolve (plus the /usr/bin,/usr/local/bin collect.mjs
-// always appends - where only `agy`/`antigravity` exist, and agy.mjs exits
-// "Not signed in" immediately with a dead bus and empty AGY_DIR).
+// Stub PATH: a mktemp dir holding only the fakes a collect run can spawn,
+// plus a `node` symlink to process.execPath. collect.mjs still appends
+// ~/.local/bin, the mise shims dir, /usr/local/bin and /usr/bin to its PATH,
+// but every command it can launch by name is shadowed here first, so a real
+// agent CLI in /usr/bin can never run.
 const bin = path.join(tmp, "bin");
 fs.mkdirSync(bin);
 const stub = (name, body) => { const p = path.join(bin, name); fs.writeFileSync(p, `#!/bin/sh\n${body}\n`); fs.chmodSync(p, 0o755); };
+fs.symlinkSync(process.execPath, path.join(bin, "node"));   // ownScript() spawns `node` by name
 stub("claude", "exit 0");                                  // makes the claude tab "installed"
 stub("omarchy-agent-usage-update", "exit 0");
 stub("omarchy-agent-account-list", "echo '[]'");
 stub("secret-tool", "exit 1");                            // keyring can never answer
 const notifyLog = path.join(tmp, "notify.log");
 stub("notify-send", `printf '%s\\n' "$@" >> "${notifyLog}"`);   // captures, never shows
+// Agent CLIs collect.mjs or its own-script children can spawn by name
+// (live-models commands, agy/grok login kicks, `amp usage`, copilot's `gh`):
+// empty success, so the fake always wins over a real binary in /usr/bin.
+for (const c of ["agy", "grok", "opencode", "devin", "kiro-cli", "kilo", "codex", "amp", "gh"]) stub(c, "exit 0");
 
 // --import preload: replaces globalThis.fetch inside the collect process.
 // FAKE_FETCH_MODE: ok (FAKE_FETCH_BODY JSON) | badjson | throw; FAKE_FETCH_STATUS
