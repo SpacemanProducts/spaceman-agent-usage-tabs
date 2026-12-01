@@ -431,6 +431,16 @@ Column {
       onToggled: settingsView.toggleKeyringLogin(modelData.agent)
     }
   }
+  // Honest status: these logins were built from docs/binary reading
+  // (research job 1374), never exercised against a real keyring.
+  Text {
+    width: settingsView.width
+    wrapMode: Text.WordWrap
+    text: "Antigravity, Copilot and Cursor logins have never run against a real keyring."
+    color: settingsView.root.dim
+    font.family: settingsView.root.fontFamily
+    font.pixelSize: Style.font.caption
+  }
   Repeater {
     model: [
       { agent: "grok", label: "Grok brain may run outside the sandbox" },
