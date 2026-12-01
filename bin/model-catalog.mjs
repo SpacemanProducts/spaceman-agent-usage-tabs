@@ -17,9 +17,11 @@ const toMs = (now) => {
 
 // Names and ids compare the same way: lowercase, dashes/underscores/parens-effort and
 // dots-inside-numbers flattened, and a trailing effort word (-low/-medium/-high/-xhigh/
-// -max/-thinking, "(High)", "(Thinking)") ignored — so "gemini-4-hydrogen-high" and
-// "Gemini 4 Hydrogen (High)" both canon to "gemini 4 hydrogen".
-const EFFORT = "(?:low|medium|high|xhigh|max|thinking)";
+// -max/-thinking, "(High)", "(Thinking)", "(Extra)" — agy's name for the xhigh level on
+// Neon and Hydrogen per antigravity.google/docs/models, checked 2026-11-30) ignored —
+// so "gemini-4-hydrogen-high" and "Gemini 4 Hydrogen (High)" both canon to
+// "gemini 4 hydrogen".
+const EFFORT = "(?:low|medium|high|xhigh|max|thinking|extra)";
 const canon = (s) => String(s ?? "")
   .toLowerCase()
   .replace(new RegExp(`\\((?:${EFFORT})\\)`, "g"), " ")

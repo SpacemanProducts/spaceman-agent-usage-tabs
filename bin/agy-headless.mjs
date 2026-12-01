@@ -58,6 +58,27 @@ export function buildArgs({ prompt, model, effort, timeoutSec, jsonSchema, mode,
   return argv;
 }
 
+// The effort level baked into a model id ("gemini-4-hydrogen-xhigh") or a
+// display name ("Gemini 4 Hydrogen (High)"); null when neither carries one.
+// agy calls the xhigh level "Extra" on Neon and Hydrogen (models page,
+// checked 2026-11-30), so "extra" reads back as xhigh.
+const EFFORT_WORD = "(?:low|medium|high|xhigh|max|extra)";
+function effortOf(entry) {
+  const m = String(entry?.id ?? "").match(new RegExp(`-(${EFFORT_WORD})$`, "i")) ||
+    String(entry?.name ?? "").match(new RegExp(`\\((${EFFORT_WORD})\\)\\s*$`, "i"));
+  if (!m) return null;
+  const w = m[1].toLowerCase();
+  return w === "extra" ? "xhigh" : w;
+}
+
+// Pick order for fuzzy name matches: -high first (the lead runs --effort high),
+// then the stronger leftovers, then weaker; unknown effort sorts last.
+const EFFORT_PICK = ["high", "max", "xhigh", "medium", "low"];
+const effortRank = (entry) => {
+  const i = EFFORT_PICK.indexOf(effortOf(entry));
+  return i < 0 ? EFFORT_PICK.length : i;
+};
+
 // Parse `agy models` output: skip the "Fetching available models..." banner,
 // each model is "<id>\t<name>". Accepts an id or a display name, case-
 // insensitive; a name matches with or without its trailing "(...)" suffix
@@ -82,7 +103,12 @@ export function checkModel(model, modelsText) {
   const base = norm(want);
   const fuzzy = entries.filter((e) => norm(e.name) === base);
   if (fuzzy.length) {
-    return { ok: true, id: fuzzy[0].id, why: `name match "${fuzzy[0].name}"${fuzzy.length > 1 ? ` (${fuzzy.length} models share it, first taken)` : ""}` };
+    // Several effort variants can share one bare name ("Gemini 4 Hydrogen" is
+    // -low/-medium/-high/-xhigh). First-listed is not a pick: prefer the -high
+    // thinking level (the lead's default effort), then the stronger leftovers,
+    // then weaker; entries with no readable effort keep list order.
+    const pick = fuzzy.reduce((a, b) => (effortRank(b) < effortRank(a) ? b : a));
+    return { ok: true, id: pick.id, why: `name match "${pick.name}"${fuzzy.length > 1 ? ` (${fuzzy.length} models share it, picked "${pick.id}")` : ""}` };
   }
   return { ok: false, id: null, why: `"${want}" not in \`agy models\`` };
 }
