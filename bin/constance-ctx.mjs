@@ -259,15 +259,13 @@ export function dropJobTmp(j) {
 // but a crash between handOut's mkdtemp and the drop leaves orphans behind.
 // sweepOrphanJobTmps removes every constance-job-* folder in tmpDir that no
 // live job still references (j.tmp/j.tmpDir). A job in a terminal status does
-// not protect its tmp — dropJobTmp already had its chance. Instances A/B/C
-// share os.tmpdir() but keep separate jobs.json files, so the sibling stores
-// next to this one (<base>, <base>-b, <base>-c — constance-instances
-// .stateDir) are read too: a sweep that only knew this jobs.json would delete
-// another instance's running job's tmp, done file and all. Only real
+// not protect its tmp — dropJobTmp already had its chance. Constance instances
+// share os.tmpdir() but keep separate jobs.json files, so all constance-prefixed
+// stores next to this one are read too: a sweep that only knew this jobs.json
+// would delete another instance's running job's tmp, done file and all. Only real
 // directories owned by this user go — symlinks and foreign entries are left
-// alone — and nothing younger than minAgeMs is touched, so a handoff between
-// mkdtemp and its jobs.json update is never raced. Returns the removed paths.
-const JOB_TMP_DONE = new Set(["finished", "accepted", "sent back", "stopped", "conflict", "failed", "merged", "done"]);
+// alone — and nothing younger than minAgeMs is touched. Returns removed paths.
+const JOB_TMP_DONE = new Set(["finished", "accepted", "sent back", "stopped", "conflict", "failed", "merged", "done", "refused"]);
 const liveJobTmps = (jobs, into) => {
   for (const j of Array.isArray(jobs) ? jobs : []) {
     if (!j || typeof j !== "object" || JOB_TMP_DONE.has(j.status)) continue;
@@ -278,11 +276,13 @@ export function sweepOrphanJobTmps(store, { tmpDir = os.tmpdir(), minAgeMs = 60e
   const live = new Set();
   try { liveJobTmps(store.read().jobs, live); } catch {}
   if (typeof store.dir === "string") {
-    const base = store.dir.replace(/-[bc]$/, "");
-    for (const d of [base, `${base}-b`, `${base}-c`]) {
-      if (d === store.dir) continue;
+    const parent = path.dirname(store.dir);
+    let entries = [];
+    try { entries = fs.readdirSync(parent, { withFileTypes: true }); } catch {}
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith("constance")) continue;
       let jobs;
-      try { jobs = JSON.parse(fs.readFileSync(path.join(d, "jobs.json"), "utf8")).jobs; } catch { continue; }
+      try { jobs = JSON.parse(fs.readFileSync(path.join(parent, entry.name, "jobs.json"), "utf8")).jobs; } catch { continue; }
       liveJobTmps(jobs, live);
     }
   }

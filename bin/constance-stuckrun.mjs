@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { ENV, store, alive, cliOf, claudeOf, killGroup, readData, readSettings, practiceMode, boxProblem, runDir, jobDoneFile, fail, out } from "./constance-ctx.mjs";
 import { limitsFor, assessJob, activitySignature, observe, dueForCheck, CHECK_GAP_MS } from "./constance-stuck.mjs";
@@ -128,7 +129,11 @@ export function takeOver(id, { auto = false, reason = "" } = {}) {
   const logPath = j.log || path.join(store.dir, `job-${id}.log`);
   let child, tmp = j.tmp;
   try {
-    if (!tmp || !fs.existsSync(tmp)) tmp = fs.mkdtempSync(path.join(os.tmpdir(), `constance-job-${id}-`));
+    if (!tmp || !fs.existsSync(tmp)) {
+      tmp = path.join(os.tmpdir(), `constance-job-${id}-${randomBytes(8).toString("hex")}`);
+      store.update((s) => { const x = s.jobs.find((k) => k.id === id); if (x) x.tmp = tmp; });
+      fs.mkdirSync(tmp);
+    }
     // Same rule as a normal launch: jobs since 1.50.2 (doneInTmp) write their
     // done file in the sandbox tmp, since the worktree's .constance/ is read-only.
     const doneDir = j.doneInTmp || !j.worktree ? tmp : rd;
