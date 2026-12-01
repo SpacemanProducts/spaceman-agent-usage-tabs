@@ -152,8 +152,12 @@ notePids();
 // the goal ends done, the queue pauses on the reason and epsilon keeps waiting.
 writeData();
 assert.equal(run("goals", "add", "--goal", "owner-stop: needs a decision", "--dir", repo).status, 0);
-notePids();
 assert.equal(run("goals", "add", "--goal", "queue-epsilon: the later goal", "--dir", repo).status, 0);
+// notePids() must come only after epsilon is queued: under parallel load the
+// status/goals calls can stall long enough for owner-stop to finish and the
+// queue to stop before epsilon exists, which fails the "one goal still waits"
+// assert below.
+notePids();
 assert.ok(await until(() => { const g = status().goal; return g && g.text.includes("owner-stop") && g.status === "done"; }, 120000),
   "the owner-stop goal finished: " + JSON.stringify(status().goal));
 await until(() => status().board.goalQueue.paused !== "", 10000);
