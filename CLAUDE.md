@@ -144,3 +144,11 @@ keeps the developer in flow:
   hit. Red 100% only on a reported hit; an estimate never shows full.
 - **Gray "unsure" is only for out-of-date readings** (user rule, 2026-11-22). A bar Grok doesn't send a
   number for (Weekly on Free) is hidden, not shown as 0% or unsure.
+
+## Standing rules (from 1.61.0)
+
+- A feature is done only when a test drives it through the real command or sweep and fails without the change (1.61.0: a merge retry was tested alone and never called).
+- 'Passes N times' means run it N times and report the count.
+- A rule that detects something needs tests with ordinary text that must not trigger it.
+- A new early exit must not skip the guard.
+- In the final report mark every item done, partly or not done, name its test, and say what was never tested.
