@@ -19,7 +19,7 @@ import { kiloArgs, costCheck, pickFreeModel, KILO_DEFAULT_MODEL } from "./kilo-f
 import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
-import { sandboxProblem, PROFILES } from "./constance-sandbox.mjs";
+import { sandboxProblem, PROFILES, KEYRING_SWITCHES } from "./constance-sandbox.mjs";
 import { AGENTS as KEYRING_LOGINS, loginReadable as keyringLoginReadable } from "./constance-keyring-login.mjs";
 import { stateDir as constanceStateDir } from "./constance-jobs.mjs";
 import { activePauses } from "./constance-pauses.mjs";
@@ -150,7 +150,7 @@ function pausesNow(now) {
 }
 
 // { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle, needsSetting } for one agent.
-// needsSetting ({ why, setting }) is set only when a settings switch is the whole
+// needsSetting ({ why, setting, label? }) is set only when a settings switch is the whole
 // fix for the skip reason — the panel shows those agents outside "can't use" with
 // the exact switch name instead of making the owner dig through a collapsed list.
 // `account`/`accountId` name the login she would use ("" / null for a
@@ -224,7 +224,7 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
       if (a.signedIn !== false && Array.isArray(keyringAgents) && !keyringAgents.includes(a.id)
           && PROFILES[a.id] && PROFILES[a.id].keyring === true
           && boxed === sandboxProblem(a.id, keyringAgents))
-        r.needsSetting = { why: "its login lives in the desktop keyring, which the sandbox keeps closed", setting: "constanceKeyringAgents" };
+        r.needsSetting = { why: "its login lives in the desktop keyring, which the sandbox keeps closed", setting: "constanceKeyringAgents", label: KEYRING_SWITCHES[a.id]?.safer };
     } catch {}
     return r;
   }
