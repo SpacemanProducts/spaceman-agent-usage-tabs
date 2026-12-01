@@ -76,6 +76,7 @@ import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
 import { pauseAgent } from "./constance-pauses.mjs";
 import { judgeResult } from "./agy-headless.mjs";
+import { refreshModels } from "./refresh-models.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, landingRearmDue, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
 import { dispatch } from "./constance-commands.mjs";
@@ -166,7 +167,14 @@ function sweep() {
       if (refusalFail(j)) { dropJobTmp(j); continue; }
       commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
-    finally { store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
+    // A finished run's own log is the freshest evidence its agent's live model
+    // list went stale (the worker was handed a model the CLI rejected), so the
+    // last 64 KB goes to refreshModels(), which refetches only when the report
+    // says so or a catalog removal date passed. It sits in the finally so every
+    // finished job — including the early-continue failures above — gets it,
+    // and refreshFinishedModels swallows every error: it can never break the
+    // sweep or skip the guard, which already ran inside the try.
+    finally { refreshFinishedModels(j); store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x) delete x.settling; }); }
   }
   // Whoever's sweep sees the finish logs the return — status polls can beat `wait` to it.
   for (const j of changed) store.log({ kind: "returned", job: j.id, agent: j.agent, worker: j.worker, account: j.account?.label || "", text: j.summary + (j.commit ? ` (commit ${j.commit.slice(0, 9)})` : "") });
@@ -178,6 +186,16 @@ function sweep() {
   checkStuck();
   fillSlots();
   return changed;
+}
+
+// Hand one finished job's log tail to refresh-models.mjs: it forces a live
+// model-list refetch only when the report says the agent rejected the model it
+// was given, or a catalog removal date passed since the cached fetch. Agents
+// without a live list (and jobs with no log) return immediately. Every failure
+// is swallowed — a model refresh is a nicety, never a reason to break a sweep.
+function refreshFinishedModels(j) {
+  try { refreshModels(j.agent, { report: tailFile(j.log, 65536), env: ENV }); }
+  catch {}
 }
 
 // ---------------------------------------------------------------- full-suite watchdog
