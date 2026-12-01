@@ -3,9 +3,10 @@
   "checkedOn": "2026-11-27",
   "agents": {
     "antigravity": {
-      "checkedOn": "2026-11-27",
+      "checkedOn": "2026-11-30",
       "sources": [
         "agy CLI model list and usage reports",
+        "antigravity.google/docs/models check 2026-11-30",
         "owner check 2026-11-27"
       ],
       "plans": [
@@ -62,7 +63,7 @@
           "pool": "claude-gpt",
           "tier": "lead",
           "removal": null,
-          "note": "Lead model."
+          "note": "On Google AI Pro and Ultra as a thinking model per antigravity.google/docs/models (checked 2026-11-30); not on Free/AI Plus. Lead model."
         },
         {
           "name": "Gemini 4 Neon",
@@ -72,7 +73,7 @@
           "pool": "gemini",
           "tier": "lead",
           "removal": null,
-          "note": "Lead fallback."
+          "note": "On Google AI Pro and Ultra per antigravity.google/docs/models (checked 2026-11-30); not on Free/AI Plus. Thinking levels Low/Medium/High plus Extra (CLI xhigh). Lead fallback."
         },
         {
           "name": "Orchestrator",
@@ -82,7 +83,7 @@
           "pool": null,
           "tier": "lead",
           "removal": null,
-          "note": "Pickable lead. Quota pool not checked yet."
+          "note": "On Google AI Pro and Ultra per antigravity.google/docs/models (checked 2026-11-30). Pickable lead. Quota pool not checked yet."
         },
         {
           "name": "Claude Sonnet 5.5",
@@ -92,7 +93,7 @@
           "pool": "claude-gpt",
           "tier": "hard",
           "removal": null,
-          "note": null
+          "note": "On Google AI Pro and Ultra as a thinking model per antigravity.google/docs/models (checked 2026-11-30); not on Free/AI Plus."
         },
         {
           "name": "Gemini 4 Hydrogen",
@@ -107,7 +108,7 @@
           "pool": "gemini",
           "tier": "routine",
           "removal": null,
-          "note": null
+          "note": "The only model on Free and Google AI Plus (the default there); also on Pro and Ultra. Thinking levels Low/Medium/High plus Extra (CLI xhigh) per antigravity.google/docs/models (checked 2026-11-30)."
         },
         {
           "name": "Gemini 4 Carbon",
@@ -117,7 +118,7 @@
           "pool": "gemini",
           "tier": "routine",
           "removal": null,
-          "note": "Tier not verified."
+          "note": "On Google AI Pro and Ultra per antigravity.google/docs/models (checked 2026-11-30); not on Free/AI Plus."
         },
         {
           "name": "Orchestrator Carbon",
@@ -127,7 +128,7 @@
           "pool": null,
           "tier": "routine",
           "removal": null,
-          "note": "Tier not verified. Quota pool not checked yet."
+          "note": "Not named on antigravity.google/docs/models as of 2026-11-30 (the page lists 'Orchestrator' for Pro and Ultra); paid-tier. Quota pool not checked yet."
         },
         {
           "name": "Gemini 4 Argon",
@@ -136,8 +137,8 @@
           "version": "4",
           "pool": "gemini",
           "tier": "routine",
-          "removal": "2026-11-30",
-          "note": "Removal announced 2026-11-30."
+          "removal": null,
+          "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
         },
         {
           "name": "Gemini 3.8 Flash",
@@ -150,8 +151,38 @@
           "version": "3.8",
           "pool": "gemini",
           "tier": "routine",
-          "removal": "2026-11-30",
-          "note": "Removal announced 2026-11-30."
+          "removal": null,
+          "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
+        },
+        {
+          "name": "Gemini 3.7 Flash",
+          "ids": [],
+          "family": "gemini",
+          "version": "3.7",
+          "pool": "gemini",
+          "tier": "routine",
+          "removal": null,
+          "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
+        },
+        {
+          "name": "Gemini 3.6 Flash",
+          "ids": [],
+          "family": "gemini",
+          "version": "3.6",
+          "pool": "gemini",
+          "tier": "routine",
+          "removal": null,
+          "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30); Gemini API retirement was 2026-11-19 and it is absent from agy's live list."
+        },
+        {
+          "name": "Gemini 3.1 Pro",
+          "ids": [],
+          "family": "gemini",
+          "version": "3.1",
+          "pool": "gemini",
+          "tier": "hard",
+          "removal": null,
+          "note": "Enterprise-only per antigravity.google/docs/models (checked 2026-11-30)."
         },
         {
           "name": "Claude Sonnet 4.6",
@@ -163,7 +194,7 @@
           "pool": "claude-gpt",
           "tier": "routine",
           "removal": "2026-11-30",
-          "note": "Removal announced 2026-11-30."
+          "note": "No longer listed on antigravity.google/docs/models as of 2026-11-30; agy's live list decides."
         },
         {
           "name": "Claude Opus 4.6",
@@ -175,7 +206,7 @@
           "pool": "claude-gpt",
           "tier": "routine",
           "removal": "2026-11-30",
-          "note": "Removal announced 2026-11-30."
+          "note": "No longer listed on antigravity.google/docs/models as of 2026-11-30; agy's live list decides."
         },
         {
           "name": "GPT-OSS 120B",
@@ -187,7 +218,7 @@
           "pool": "claude-gpt",
           "tier": "cheap",
           "removal": "2026-11-30",
-          "note": "Removal announced 2026-11-30."
+          "note": "No longer listed on antigravity.google/docs/models as of 2026-11-30; agy's live list decides."
         }
       ],
       "preference": {
