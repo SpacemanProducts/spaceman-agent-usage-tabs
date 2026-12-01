@@ -77,7 +77,7 @@ try {
   const q = await post("retrieveUserQuotaSummary", typeof project === "string" && project.trim() ? { project: project.trim() } : {});
   const groups = quotaGroups(q);
   // Diagnostics: AGY_DEBUG_RAW=1 prints what Google reported per pool (names and bucket windows only), to see which pools a plan has.
-  if (process.env.AGY_DEBUG_RAW) console.error(JSON.stringify(groups.map((g) => ({ pool: g.displayName, buckets: (g.buckets || []).map((b) => ({ id: b.bucketId, window: b.window, remaining: b.remainingFraction ?? b.remaining_fraction, disabled: b.disabled, reset: b.resetTime || b.reset_time })) })), null, 1));
+  if (process.env.AGY_DEBUG_RAW) console.error(JSON.stringify(groups.map((g) => ({ pool: g.displayName, buckets: (Array.isArray(g.buckets) ? g.buckets : []).map((b) => ({ id: b?.bucketId, window: b?.window, remaining: b?.remainingFraction ?? b?.remaining_fraction, disabled: b?.disabled, reset: b?.resetTime || b?.reset_time })) })), null, 1));
   const limits = parseQuota(q);
   const hasGemini = limits.some((l) => l.title.startsWith("Gemini"));
   out({ limits, plan: tierOf(assist), status: !limits.length ? "Antigravity reported no quota windows." : hasGemini ? "" : "Google reports no Gemini limit for this plan." });
