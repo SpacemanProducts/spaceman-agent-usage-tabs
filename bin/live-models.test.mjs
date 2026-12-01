@@ -30,4 +30,23 @@ const failing = () => { calls++; return "garbage"; };
 assert.equal(liveModels("antigravity", { stateDir: dir, env: {}, now: 1000 + 7 * 3600e3, run: failing }).length, 3, "failure keeps last good list"); assert.equal(calls, 2);
 assert.equal(liveModels("grok", { stateDir: dir, env: {}, run: failing }), null, "failure with no cache -> no live list");
 fs.rmSync(dir, { recursive: true });
+
+// force: bypasses a fresh cache and re-runs the CLI; a failed forced run
+// still serves the last good list.
+{
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "lm-force-"));
+  let calls = 0;
+  const run = () => { calls++; return agy; };
+  liveModels("antigravity", { stateDir: dir2, env: {}, now: 5000, run });
+  assert.equal(calls, 1);
+  liveModels("antigravity", { stateDir: dir2, env: {}, now: 5000 + 1000, run });
+  assert.equal(calls, 1, "fresh cache is served without force");
+  liveModels("antigravity", { stateDir: dir2, env: {}, now: 5000 + 2000, run, force: true });
+  assert.equal(calls, 2, "force refetches even inside the 6h TTL");
+  const bad = () => { calls++; return "garbage"; };
+  const kept = liveModels("antigravity", { stateDir: dir2, env: {}, now: 5000 + 3000, run: bad, force: true });
+  assert.equal(kept.length, 3, "a failed forced run keeps the last good list");
+  assert.equal(calls, 3);
+  fs.rmSync(dir2, { recursive: true });
+}
 console.log("live-models: all tests passed");
