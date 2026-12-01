@@ -19,7 +19,7 @@ import { kiloArgs, costCheck, pickFreeModel, KILO_DEFAULT_MODEL } from "./kilo-f
 import { buildArgs as agyArgs } from "./agy-headless.mjs";
 import { stripAds } from "./freebuff-ads.mjs";
 import { scoreRows } from "./constance-scorecard.mjs";
-import { sandboxProblem } from "./constance-sandbox.mjs";
+import { sandboxProblem, PROFILES } from "./constance-sandbox.mjs";
 import { AGENTS as KEYRING_LOGINS } from "./constance-keyring-login.mjs";
 import { stateDir as constanceStateDir } from "./constance-jobs.mjs";
 import { activePauses } from "./constance-pauses.mjs";
@@ -149,7 +149,10 @@ function pausesNow(now) {
   try { return activePauses(pausesDir(), now); } catch { return {}; }
 }
 
-// { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle } for one agent.
+// { id, name, account, accountId, available, reason, worst, resetsAt, blockTitle, needsSetting } for one agent.
+// needsSetting ({ why, setting }) is set only when a settings switch is the whole
+// fix for the skip reason — the panel shows those agents outside "can't use" with
+// the exact switch name instead of making the owner dig through a collapsed list.
 // `account`/`accountId` name the login she would use ("" / null for a
 // single-account agent, so those look exactly as before). `keyringAgents` is
 // settings.json constanceKeyringAgents and `keyringLogin` its
@@ -167,7 +170,13 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // keyring refusal; appended to whatever reason judge() ends with.
   let keyringNote = "";
   const no = (reason) => ({ ...base, reason: reason + keyringNote });
-  if (a.id === "claude" && claudeWorker !== true) return no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
+  if (a.id === "claude" && claudeWorker !== true) {
+    const r = no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
+    // Same rule as the keyring flag below: only an installed, signed-in agent is
+    // "one setting away" (this check runs before those rules, so gate by hand).
+    if (a.installed !== false && a.signedIn !== false) r.needsSetting = { why: "Claude is Constance's Lead Chef; it can also take worker jobs", setting: "constanceClaudeWorker" };
+    return r;
+  }
   if (a.installed === false) return no("not installed");
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
   if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)");
@@ -198,7 +207,21 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
       } catch {}
     }
   }
-  if (boxed && !keyringNote) return no(`can't run sandboxed: ${boxed}`);
+  if (boxed && !keyringNote) {
+    const r = no(`can't run sandboxed: ${boxed}`);
+    // The desktop-keyring opt-in is the one sandbox refusal a settings switch
+    // fixes outright, so flag it for the panel. Only a signed-in agent
+    // qualifies — a missing login is not "one setting away" — and only when the
+    // reported problem IS the opt-in: boxed must equal sandboxProblem's own
+    // verdict, so a missing bwrap or xdg-dbus-proxy never gets flagged.
+    try {
+      if (a.signedIn !== false && Array.isArray(keyringAgents) && !keyringAgents.includes(a.id)
+          && PROFILES[a.id] && PROFILES[a.id].keyring === true
+          && boxed === sandboxProblem(a.id, keyringAgents))
+        r.needsSetting = { why: "its login lives in the desktop keyring, which the sandbox keeps closed", setting: "constanceKeyringAgents" };
+    } catch {}
+    return r;
+  }
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
   if (a.id === "devin") {
     if (dp) { if (dp.on !== true) return no(dp.why || "Devin is off"); }
