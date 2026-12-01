@@ -13,6 +13,19 @@ Column {
   readonly property var panelRoot: root
   property var keyCatcher
   property var goalArea
+  // judge() flags an installed, signed-in agent whose only blocker is a settings
+  // switch with needsSetting {why, setting}: those stay visible under NEEDS A
+  // SETTING instead of the collapsed CAN'T USE list (constanceGroups.cant minus them).
+  readonly property var constanceSettingRows: {
+    var out = [], cant = root.constanceGroups ? root.constanceGroups.cant : []
+    for (var i = 0; i < cant.length; i++) if (cant[i] && cant[i].needsSetting) out.push(cant[i])
+    return out
+  }
+  readonly property var constanceCantRows: {
+    var out = [], cant = root.constanceGroups ? root.constanceGroups.cant : []
+    for (var i = 0; i < cant.length; i++) if (!cant[i] || !cant[i].needsSetting) out.push(cant[i])
+    return out
+  }
   width: parent.width
   spacing: Style.space(14)
 
@@ -140,6 +153,7 @@ Column {
         : (modelData.available ? "free: " : "")
           + (modelData.resetsAt ? (modelData.blockTitle ? modelData.blockTitle + ": " : "") + modelData.reason + " · " + root.countdown(modelData.resetsAt)
                                 : modelData.reason)
+          + (modelData.needsSetting && modelData.needsSetting.setting ? " · needs " + modelData.needsSetting.setting + " in settings" : "")
       color: job ? root.foreground : root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
@@ -1103,13 +1117,28 @@ Column {
       font.pixelSize: Style.font.caption
     }
 
+    PanelSectionHeader { width: parent.width; text: "NEEDS A SETTING" }
+    Repeater {
+      model: constanceSettingRows
+      ConstanceAgentRow { }
+    }
+    Text {
+      visible: constanceSettingRows.length === 0
+      width: parent.width
+      textFormat: Text.PlainText
+      text: "none"
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+
     Item {
       width: parent.width
       height: cantHead.implicitHeight + Style.space(4)
       Text {
         id: cantHead
         textFormat: Text.PlainText
-        text: "CAN'T USE (" + root.constanceGroups.cant.length + ") " + (root.constanceCantOpen ? "▾" : "▸")
+        text: "CAN'T USE (" + constanceCantRows.length + ") " + (root.constanceCantOpen ? "▾" : "▸")
         color: Qt.darker(root.foreground, 1.4)
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
@@ -1124,11 +1153,11 @@ Column {
       }
     }
     Column {
-      visible: root.constanceCantOpen && root.constanceGroups.cant.length > 0
+      visible: root.constanceCantOpen && constanceCantRows.length > 0
       width: parent.width
       spacing: Style.space(4)
       Repeater {
-        model: root.constanceGroups.cant
+        model: constanceCantRows
         ConstanceAgentRow { }
       }
     }
