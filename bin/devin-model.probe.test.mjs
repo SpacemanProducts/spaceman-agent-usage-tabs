@@ -6,6 +6,8 @@
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 let fakeHome;
 try {
@@ -18,6 +20,8 @@ delete process.env.XDG_STATE_HOME;
 fs.mkdirSync(fakeHome, { recursive: true });
 
 const { pickDevinModelProbed } = await import("./devin-model.mjs");
+const { launchCommand } = await import("./constance-agents.mjs");
+const { PROBE_PROMPT } = await import("./constance-modelprobe.mjs");
 
 // The catalog shape model-catalog.json uses: agents.devin.freeWindows. At
 // 2026-12-01 both windows are open and the later one (SWE-2.1) wins, so the
@@ -106,6 +110,86 @@ const base = { catalog: CATALOG, liveModels: LISTING, now: NOW };
   const r = await pickDevinModelProbed({ ...base, lastWorking: "swe-2-flash-medium", probe });
   assert.equal(r.model, "swe-2-flash-medium");
   assert.match(r.reason, /stayed on swe-2-flash-medium: swe-2-1 failed a test \(probe error: cli missing\)/);
+}
+
+// --- the real probe runs sandboxed ----------------------------------------
+// No `probe` injected: pickDevinModelProbed falls back to the default, which
+// runs `devin` through probeModel -> devinProbeRun -> sandboxLaunch -> bwrap.
+// A fake `devin` and a fake `bwrap` on PATH record their argv, so the test
+// sees the real launch shape without a real CLI, home, keyring or sandbox.
+// The env vars that carry the log paths use the CONSTANCE_ prefix so they
+// survive sandboxEnv's allowlist into the fake bwrap's environment.
+{
+  const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), "devin-model-probe-bin-"));
+  const bwrapLog = path.join(fakeBin, "bwrap.argv");
+  const devinLog = path.join(fakeBin, "devin.log");
+  fs.writeFileSync(path.join(fakeBin, "bwrap"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$CONSTANCE_PROBE_BWRAP_LOG"
+dir=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--chdir" ] && dir="$a"
+  prev="$a"
+done
+[ -n "$dir" ] && cd "$dir" 2>/dev/null
+while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
+[ "$1" = "--" ] && shift
+[ $# -gt 0 ] && exec "$@"
+exit 0
+`);
+  fs.writeFileSync(path.join(fakeBin, "devin"), `#!/bin/sh
+{
+  echo "cwd=$(pwd)"
+  echo "files=$(ls -A)"
+  echo "args=$*"
+} >> "$CONSTANCE_PROBE_DEVIN_LOG"
+echo OK
+`);
+  fs.chmodSync(path.join(fakeBin, "bwrap"), 0o755);
+  fs.chmodSync(path.join(fakeBin, "devin"), 0o755);
+
+  const oldPath = process.env.PATH;
+  const oldBw = process.env.CONSTANCE_PROBE_BWRAP_LOG;
+  const oldDv = process.env.CONSTANCE_PROBE_DEVIN_LOG;
+  process.env.PATH = `${fakeBin}:${oldPath}`;
+  process.env.CONSTANCE_PROBE_BWRAP_LOG = bwrapLog;
+  process.env.CONSTANCE_PROBE_DEVIN_LOG = devinLog;
+  let r;
+  try {
+    r = await pickDevinModelProbed({ ...base, lastWorking: "swe-2-flash-medium" });
+  } finally {
+    process.env.PATH = oldPath;
+    if (oldBw === undefined) delete process.env.CONSTANCE_PROBE_BWRAP_LOG; else process.env.CONSTANCE_PROBE_BWRAP_LOG = oldBw;
+    if (oldDv === undefined) delete process.env.CONSTANCE_PROBE_DEVIN_LOG; else process.env.CONSTANCE_PROBE_DEVIN_LOG = oldDv;
+  }
+  assert.equal(r.model, "swe-2-1", "the sandboxed probe passed, so Devin switched");
+
+  const bwLines = fs.existsSync(bwrapLog) ? fs.readFileSync(bwrapLog, "utf8").split("\n").filter(Boolean) : [];
+  const launchLine = bwLines.find((l) => l.includes("--chdir") && l.includes("devin"));
+  assert.ok(launchLine, "the probe went through the sandbox: a bwrap argv with --chdir and devin was recorded");
+  for (const flag of ["--ro-bind", "--tmpfs", "--unshare-pid", "--die-with-parent"]) {
+    assert.ok(launchLine.includes(flag), `the sandbox argv carries ${flag}`);
+  }
+  const tokens = launchLine.split(" ");
+  const chdir = tokens[tokens.indexOf("--chdir") + 1];
+  assert.ok(chdir && chdir.startsWith(os.tmpdir()), "the probe project folder is a fresh temp dir");
+  assert.equal(fs.existsSync(chdir), false, "the temp project folder is removed afterwards");
+  const tmpBind = tokens[tokens.indexOf("--bind") + 1];
+  assert.ok(tmpBind && tmpBind.startsWith(os.tmpdir()) && fs.existsSync(tmpBind) === false,
+    "the job tmp is a second fresh temp dir, removed afterwards");
+
+  const dlines = fs.existsSync(devinLog) ? fs.readFileSync(devinLog, "utf8").split("\n").filter(Boolean) : [];
+  const field = (k) => dlines.find((l) => l.startsWith(`${k}=`))?.slice(k.length + 1);
+  assert.equal(field("cwd"), chdir, "devin ran with the temp project dir as its cwd");
+  // protectedBinds makes <proj>/.constance read-only before launch; nothing
+  // else may be in the fresh project dir.
+  const files = String(field("files") ?? "").split(" ").filter(Boolean);
+  assert.ok(files.every((f) => f === ".constance"), `the project dir held only .constance, got: ${field("files")}`);
+  const expected = launchCommand("devin", PROBE_PROMPT, { model: "swe-2-1" });
+  assert.equal(field("args"), expected.slice(1).join(" "),
+    "devin got exactly a Devin job's argv — no extra permission flags");
+
+  fs.rmSync(fakeBin, { recursive: true, force: true });
 }
 
 fs.rmSync(fakeHome, { recursive: true, force: true });
