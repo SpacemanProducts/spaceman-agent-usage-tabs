@@ -172,18 +172,32 @@ yet — edit `settings.json` by hand.
 ## 7. The keyring opt-in
 
 Keyring-login agents (Copilot, Cursor, Antigravity) keep their login in the
-Linux keyring, which the sandbox normally cannot see. Naming one in
-`constanceKeyringAgents` (settings.json) lets it run sandboxed through a
-filtered D-Bus proxy that passes `org.freedesktop.secrets` — and needs
-`xdg-dbus-proxy` installed.
+Linux keyring, which the sandbox normally cannot see. Two opt-ins in
+`settings.json` let them run sandboxed:
 
-Warning: the Linux keyring has no per-app rules, so such an agent can read
-**every** secret in it, not just its own login. Only list agents you trust
-with that. `constanceKeyringAgents` is also required before `constanceBrain`
-can be `antigravity` or `copilot`. Grok and Codex brains instead need
-`constanceBrainUnsandboxed` — they run her brain steps on the host, outside
-bubblewrap, with no sandbox guarantees; without the entry she silently stays
-on Claude Code.
+- **`constanceKeyringLogin`** (the safer one, per agent, off by default): the
+  host reads only that agent's secret and hands it into the sandbox as an env
+  var (Copilot's `COPILOT_GITHUB_TOKEN`, Cursor's `CURSOR_AUTH_TOKEN`) or a
+  0600 file bound read-only (Antigravity's
+  `~/.gemini/antigravity-cli/antigravity-oauth-token`). The value is masked
+  anywhere it could be printed, never goes on a command line, and the file is
+  wiped when the job ends. Example:
+  `"constanceKeyringLogin": {"copilot": true}`.
+- **`constanceKeyringAgents`**: names agents that may reach the keyring
+  through a filtered D-Bus proxy that passes `org.freedesktop.secrets` — and
+  needs `xdg-dbus-proxy` installed.
+
+Warning: the Linux keyring has no per-app rules, so an agent on the bus proxy
+can read **every** secret in it, not just its own login — prefer
+`constanceKeyringLogin` where it works. `constanceKeyringAgents` is also
+required before `constanceBrain` can be `antigravity` or `copilot`. Grok and
+Codex brains instead need `constanceBrainUnsandboxed` — they run her brain
+steps on the host, outside bubblewrap, with no sandbox guarantees; without
+the entry she silently stays on Claude Code.
+
+Honest caveat: the per-agent handoff has only ever run with `secret-tool`
+faked and inside a scratch home — never against a real keyring (see *Not
+tested yet* below).
 
 ## 8. Practice mode
 
@@ -193,7 +207,23 @@ turns it on. In practice she plans and logs every handoff prompt (with the
 copy's real worktree and done file) but launches nothing and changes nothing;
 a practice job is born finished. Missing or unreadable settings means OFF.
 
-## 9. Where state lives
+## 9. Phone control (optional, off by default)
+
+`"constancePhone": true` in `settings.json` starts a tiny loopback-only
+control server (`bin/constance-phone.mjs`, `127.0.0.1:8765`, bearer token in a
+0600 file in the state dir). From the phone you can view her status, add a
+goal, and pause or resume the queue — nothing else. A goal added from the
+phone waits for approval on the laptop before it runs, and the status it
+shows strips paths and emails first.
+
+Reach it only through a channel you set up — Tailscale Serve (safest) or an
+SSH local port forward; never bind it to the LAN or a public tunnel. The full
+owner's guide, with the options compared, is
+[docs/remote-control.md](docs/remote-control.md). Note: the approval flow is
+tested over loopback HTTP but has never run on a real phone (see *Not tested
+yet* below).
+
+## 10. Where state lives
 
 Everything the plugin keeps is in
 `~/.local/state/omarchy/agent-usage-tabs/`:
@@ -213,7 +243,7 @@ Outside the state folder: Constance's copy worktrees under
 line in `AGENTS.md`, in the repo you work in), and
 `~/.config/omarchy/defaults/agent` (the default-agent link).
 
-## 10. Run the tests
+## 11. Run the tests
 
 Offline, with a fake home so nothing touches your real one:
 
@@ -226,7 +256,7 @@ One check (`omarchy-default-agent`) needs an Omarchy machine and skips itself
 elsewhere, or with `SKIP_OMARCHY=1`. A GitHub Action runs the same suite on
 every push.
 
-## 11. Reset or uninstall
+## 12. Reset or uninstall
 
 `bin/constance-uninstall.mjs` lists everything first and removes nothing
 unless you pass `--yes`:
@@ -247,3 +277,16 @@ Remove the plugin itself with:
 omarchy plugin disable spaceman.agent-usage-tabs
 omarchy plugin remove spaceman.agent-usage-tabs --yes
 ```
+
+## Not tested yet
+
+Three 1.62.0 pieces are covered by tests with fakes only, never the real thing:
+
+- **Keyring logins** (Copilot, Cursor, Antigravity): the per-agent handoff has
+  only run with `secret-tool` faked and in a scratch home — never against a
+  real desktop keyring.
+- **Phone control on a real phone**: approval and status redaction are tested
+  on loopback HTTP; the phone page has never run through Tailscale Serve or
+  an SSH tunnel on an actual phone.
+- **The landing lock after a real crash**: the one-hour wait and stale-lock
+  takeover are tested with simulated locks, not after a real crash.
