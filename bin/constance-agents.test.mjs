@@ -103,7 +103,15 @@ assert.match(judge(ag("devin"), { now: DEVIN_FREE_UNTIL, generatedAt: DEVIN_FREE
 assert.equal(judgeAll({ generatedAt: now, agents: [ag("grok")] }, now)[0].available, true);
 
 // Launches: the prompt is passed whole, Devin runs its free model, and the skip flags match bin/agent-here.sh.
-for (const id of Object.keys(LAUNCH)) assert.ok(launchCommand(id, "do it; rm -rf x").includes("do it; rm -rf x"), `${id} gets the prompt as one argument`);
+for (const id of Object.keys(LAUNCH)) {
+  const cmd = launchCommand(id, "do it; rm -rf x");
+  if (id === "antigravity") {
+    assert.equal(cmd.at(-1), "--print=do it; rm -rf x", `${id} gets the prompt attached to --print`);
+    assert.ok(!cmd.includes("--print"), `${id} does not use a bare --print`);
+  } else {
+    assert.ok(cmd.includes("do it; rm -rf x"), `${id} gets the prompt as one argument`);
+  }
+}
 assert.ok(launchCommand("devin", "x").includes("swe-2-flash-medium"));
 const here = fs.readFileSync(new URL("./agent-here.sh", import.meta.url), "utf8");
 for (const [id, l] of Object.entries(LAUNCH)) {

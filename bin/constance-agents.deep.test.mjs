@@ -192,7 +192,12 @@ const ag = (id, extra = {}) => ({ id, name: id, installed: true, signedIn: true,
   // Every launch ends with the prompt as the final argument.
   for (const id of Object.keys(LAUNCH)) {
     const cmd = launchCommand(id, "PROMPT");
-    assert.equal(cmd[cmd.length - 1], "PROMPT", `${id} prompt is last`);
+    if (id === "antigravity") {
+      assert.equal(cmd.at(-1), "--print=PROMPT", `${id} prompt is attached and last`);
+      assert.ok(!cmd.includes("--print"), `${id} does not use a bare --print`);
+    } else {
+      assert.equal(cmd[cmd.length - 1], "PROMPT", `${id} prompt is last`);
+    }
     assert.equal(typeof cmd[0], "string");
   }
   // grok's permission flag is a single "--permission-mode bypassPermissions" pair.
@@ -288,7 +293,8 @@ const ag = (id, extra = {}) => ({ id, name: id, installed: true, signedIn: true,
   assert.ok(devin.includes("swe-2-flash-medium") && devin.includes("dangerous"));
   // Prompt is never split: a prompt with spaces/semicolons stays one element.
   const tricky = launchCommand("antigravity", "a b; rm -rf ~ `x`");
-  assert.equal(tricky[tricky.length - 1], "a b; rm -rf ~ `x`");
+  assert.equal(tricky.at(-1), "--print=a b; rm -rf ~ `x`");
+  assert.ok(!tricky.includes("--print"), "antigravity does not use a bare --print");
 }
 
 // ============================================================================
