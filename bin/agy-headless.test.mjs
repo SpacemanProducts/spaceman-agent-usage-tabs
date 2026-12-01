@@ -90,6 +90,44 @@ assert.equal(r.ok, false);
 assert.equal(r.id, null);
 assert.ok(r.why.includes("not in `agy models`"), `why was: ${r.why}`);
 
+// 8b. Only Hydrogen effort variants listed, low first: a bare "Gemini 4
+//     Hydrogen" pick must take -high, not the first entry. Any order gives
+//     the same pick, and -high wins even when -xhigh is present.
+const HYDROGEN = [
+  "Fetching available models...",
+  "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+  "gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)",
+  "gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)",
+  "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (Extra)",
+].join("\n");
+r = checkModel("Gemini 4 Hydrogen", HYDROGEN);
+assert.equal(r.ok, true);
+assert.equal(r.id, "gemini-4-hydrogen-high", `why was: ${r.why}`);
+assert.ok(r.why.includes("4 models share it"), `why was: ${r.why}`);
+// Same list reversed: still -high, never first-listed.
+const HYDROGEN_REV = HYDROGEN.split("\n").slice(1).reverse().join("\n");
+r = checkModel("gemini 4 hydrogen", HYDROGEN_REV);
+assert.equal(r.ok, true);
+assert.equal(r.id, "gemini-4-hydrogen-high");
+// With no -high on the list the strongest leftover wins over -low.
+r = checkModel("Gemini 4 Hydrogen", [
+  "gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)",
+  "gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (Extra)",
+].join("\n"));
+assert.equal(r.id, "gemini-4-hydrogen-xhigh");
+// Effort can also come from the display name alone ("(High)" suffix), and
+// agy's "(Extra)" label is the xhigh level.
+r = checkModel("Gemini 4 Hydrogen", [
+  "gemini-4-hydrogen-a\tGemini 4 Hydrogen (Low)",
+  "gemini-4-hydrogen-b\tGemini 4 Hydrogen (High)",
+].join("\n"));
+assert.equal(r.id, "gemini-4-hydrogen-b");
+r = checkModel("Gemini 4 Neon", [
+  "gemini-4-neon-low\tGemini 4 Neon (Low)",
+  "gemini-4-neon-x\tGemini 4 Neon (Extra)",
+].join("\n"));
+assert.equal(r.id, "gemini-4-neon-x", "(Extra) counts as the xhigh effort");
+
 // --- judgeResult ---
 
 // 9. Success JSON after log lines on stdout: last object wins, usage fields
