@@ -39,8 +39,9 @@ assert.equal(revMeter({ running: 1, slots: 10 }).grade, "warming up");
 assert.equal(revMeter({ running: 3, lanes: 2, slots: 10 }).grade, "cooking");
 assert.equal(revMeter({ running: 7, lanes: 2, slots: 10 }).grade, "redline");
 assert.equal(revMeter({ running: 9, slots: 10, perPct: 1e6 }).grade, "cooking", "busy but poor return is not redline");
+assert.equal(TARGET_PER_PCT, 10e6, "the Rev Meter's target is leverage's 10M per 1%");
 const m = revMeter({ running: 1, slots: 2, perPct: 5e6, workerTokens: 10e6, leadTokens: 2e6 });
-assert.equal(m.score, 5e6 / TARGET_PER_PCT); assert.ok(Math.abs(m.share - 1 / 6) < 1e-9);
+assert.equal(m.score, 0.5); assert.ok(Math.abs(m.share - 1 / 6) < 1e-9);
 assert.equal(revMeter({ perPct: NaN }).score, null);
 assert.equal(revMeter({ workerTokens: null, leadTokens: 5 }).share, null, "never half a guess");
 

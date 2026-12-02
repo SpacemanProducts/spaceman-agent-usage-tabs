@@ -9,17 +9,18 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { CANT_TELL, fmtTokens } from "./constance-tokens.mjs";
+import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 
 const pct = (n) => (Number.isFinite(n) ? String(+n.toFixed(1)) : "?");
 
-// "Workers 42M · 4.2M per 1% of session (target 5M) · 9 copies running · session 62%".
+// "Workers 42M · 4.2M per 1% of session (target 10M) · 9 copies running · session 62%".
 // perPct = workerTokens / max(0.1, sessionUsedPct - sessionStartPct): the 0.1
 // floor keeps a barely-moved window from producing a silly number, and a
 // non-positive delta (nothing spent yet, or the window just reset) says so
 // instead of dividing. Unknown tokens are "can't tell", never a guess.
 // workerTokens is the total across all free workers; devinTokens is the old
 // name, still accepted when workerTokens is absent.
-export function progressLine({ workerTokens, devinTokens, sessionUsedPct, sessionStartPct, copiesRunning = 0, target = 5e6 } = {}) {
+export function progressLine({ workerTokens, devinTokens, sessionUsedPct, sessionStartPct, copiesRunning = 0, target = TARGET_PER_PCT } = {}) {
   const rawTokens = workerTokens ?? devinTokens;
   const tokens = Number.isFinite(rawTokens) ? rawTokens : null;
   const goal = Number.isFinite(target) ? target : null;
