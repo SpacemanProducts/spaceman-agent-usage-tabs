@@ -6,6 +6,9 @@
 //   checklist  yellow  items are being worked
 //   review     green   every item is done or every job is back; she is checking and reporting
 //   done       green
+import { TARGET_PER_PCT } from "./constance-leverage.mjs";
+
+export { TARGET_PER_PCT };
 export const STAGES = ["preparing", "checklist", "review", "done"];
 export const STAGE_HUE = { preparing: 0, checklist: 55, review: 120, done: 120 };
 // Where each stage starts and ends on the whole bar.
@@ -49,7 +52,6 @@ export function stageProgress({ goal, items = [], jobs = [], steps = 0, prepHist
 //   score   `perPct` (free-agent tokens per 1% of the lead's session, constance-leverage.mjs)
 //           against the target; null when it can't be measured
 //   share   the lead's measured share of this goal's tokens (the slider's underline), or null
-export const TARGET_PER_PCT = 5e6;
 const known = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
 export function revMeter({ running = 0, lanes = 0, slots = 0, perPct = null, workerTokens = null, leadTokens = null } = {}) {
   const busy = running + lanes;

@@ -31,7 +31,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fmtTokens } from "./constance-tokens.mjs";
 import { took } from "./constance-board.mjs";
-import { sessionSpent, readSamples, leverage } from "./constance-leverage.mjs";
+import { sessionSpent, readSamples, leverage, TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { ratioReport } from "./constance-ratio-report.mjs";
 import { PUBLISHED_MAX } from "./constance-ramp.mjs";
 
@@ -40,10 +40,10 @@ export const COMPARE_GOALS = 5;
 export const TOP_FIXES = 3;
 export const MAX_FOLLOW_UPS = 6;
 export const MAX_IDLE_CAUSES = 4;
-// The agreed baseline the copies block is read against, and the tokens-per-1%
-// target. (constance-leverage's TARGET_PER_PCT is a different, lower bar.)
+// The agreed baseline the copies block is read against. TARGET_PER_PCT —
+// the tokens-per-1% target — is constance-leverage's, re-exported for callers.
 export const BASELINE = { filledPct: 24, avgRunning: 2.4, slots: 10, perPct: 1.5e6 };
-export const TARGET_PER_PCT = 10e6;
+export { TARGET_PER_PCT };
 
 const NA = "not available";
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
