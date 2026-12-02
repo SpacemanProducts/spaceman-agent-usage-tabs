@@ -1,0 +1,11 @@
+[Unit]
+Description=Constance phone control (127.0.0.1:8765)
+After=default.target
+
+[Service]
+WorkingDirectory=%h/.config/omarchy/plugins/spaceman.agent-usage-tabs
+ExecStart=/usr/bin/node bin/constance-phone.mjs serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

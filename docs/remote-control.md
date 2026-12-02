@@ -250,32 +250,27 @@ node bin/constance-phone.mjs token
 **4. Point the phone at it** using one of the channels in §2 (Tailscale Serve
 or the SSH forward).
 
-### Optional: a systemd --user unit *(shown, not installed; unverified)*
+### Run it without a terminal tab (optional)
 
-To have the server start at login and restart on crash, save this as
-`~/.config/systemd/user/constance-phone.service` — adjust `WorkingDirectory`
-if your plugin folder lives somewhere else:
-
-```ini
-[Unit]
-Description=Constance phone control (127.0.0.1:8765)
-After=default.target
-
-[Service]
-WorkingDirectory=%h/.config/omarchy/plugins/spaceman.agent-usage-tabs
-ExecStart=/usr/bin/node bin/constance-phone.mjs serve
-Restart=on-failure
-
-[Install]
-WantedBy=default.target
-```
-
-Then:
+To start the server at login and restart it on failure, copy the supplied unit
+from the plugin folder. It assumes the installed plugin is at
+`~/.config/omarchy/plugins/spaceman.agent-usage-tabs`; edit `WorkingDirectory`
+in the unit first if yours is elsewhere.
 
 ```sh
-systemctl --user daemon-reload          # (unverified)
-systemctl --user enable --now constance-phone   # (unverified)
-systemctl --user status constance-phone        # (unverified)
+mkdir -p ~/.config/systemd/user
+cp systemd/constance-phone.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now constance-phone.service
+```
+
+See its logs with `journalctl --user -u constance-phone` (add `-f` to follow
+them). To stop and remove the unit:
+
+```sh
+systemctl --user disable --now constance-phone.service
+rm ~/.config/systemd/user/constance-phone.service
+systemctl --user daemon-reload
 ```
 
 ---
