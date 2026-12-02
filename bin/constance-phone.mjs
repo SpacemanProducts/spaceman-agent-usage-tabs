@@ -14,9 +14,14 @@
 //     when missing, and is never logged or printed except by the `token` command.
 //     The file is re-read on every request, so deleting or editing it revokes
 //     the old token at once; a file that is not exactly 0600 is refused.
-//   - The Host header must be 127.0.0.1 or localhost on this port, so a DNS
-//     rebinding page can't reach the API. Requests with no Authorization header
-//     (favicon, probes) get 401 but never count toward the lockout.
+//   - The Host header must be 127.0.0.1 or localhost on this port, plus any
+//     exact *.ts.net names in settings.json constancePhoneHosts (or the
+//     CONSTANCE_PHONE_HOSTS env var, comma-separated, which overrides the
+//     setting) — Tailscale Serve forwards requests under the tailnet name.
+//     Anything else (a DNS-rebinding name, an unlisted host, a wrong port, no
+//     Host at all) is refused, so a rebinding page can't reach the API.
+//     Requests with no Authorization header (favicon, probes) get 401 but
+//     never count toward the lockout.
 //   - After 5 bad tokens in 60 s from any client, every protected request gets
 //     429 for 60 s.
 //   - Bodies are capped at 16 KB, JSON only; no CORS; Cache-Control no-store;
@@ -49,6 +54,33 @@ const BAD_WINDOW_MS = 60_000;
 const BLOCK_MS = 60_000;
 const GOAL_MIN = 1;
 const GOAL_MAX = 4000;
+
+// Extra Host names the phone may use, for Tailscale Serve: exact *.ts.net
+// hostnames only — no port, no wildcard, no other domain. One DNS label is
+// [a-z0-9] with inner hyphens; at least one label must precede "ts.net".
+const TS_NET_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+const PHONE_HOST_RE = new RegExp(`^(?:${TS_NET_LABEL}\\.)+ts\\.net$`);
+
+export function isPhoneHost(name) {
+  return PHONE_HOST_RE.test(String(name ?? "").trim().toLowerCase());
+}
+
+// The allowed extra hosts, read once at startup: the CONSTANCE_PHONE_HOSTS
+// env var (comma-separated) wins over settings.constancePhoneHosts (an
+// array) whenever it is set to a non-blank value. Entries that are not exact
+// *.ts.net names are ignored, and the result is deduplicated lower-case.
+export function phoneHostList(settings, env) {
+  const envSet = env !== undefined && String(env).trim() !== "";
+  const items = envSet
+    ? String(env).split(",")
+    : Array.isArray(settings && settings.constancePhoneHosts) ? settings.constancePhoneHosts : [];
+  const out = [];
+  for (const x of items) {
+    const n = String(x ?? "").trim().toLowerCase();
+    if (isPhoneHost(n) && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
 
 export function tokenFile(stateDir) {
   return path.join(stateDir, "phone-token");
@@ -255,7 +287,12 @@ function hasHiddenSegment(p, root) {
 function resolveGoalDir(dir, { home, lastDir }) {
   let target = dir;
   if (target === undefined || target === null || target === "") target = lastDir;
-  if (target === undefined || target === null || target === "") throw bad("a folder is required");
+  if (target === undefined || target === null || target === "") {
+    // The one validation message the phone is allowed to see verbatim.
+    const e = bad("pick a folder");
+    e.expose = true;
+    throw e;
+  }
   const raw = String(target);
   if (!path.isAbsolute(raw)) throw bad("the folder must be an absolute path");
   const abs = path.resolve(raw);
@@ -330,7 +367,7 @@ const PAGE = `<!doctype html>
   function auth() { return { Authorization: "Bearer " + TOKEN }; }
   function post(url, body) {
     return fetch(url, { method: "POST", headers: Object.assign(auth(), { "Content-Type": "application/json" }), body: JSON.stringify(body || {}), cache: "no-store" })
-      .then(function (r) { if (!r.ok) throw new Error(url + " " + r.status); return r.json().catch(function () { return {}; }); });
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || (url + " " + r.status)); return j; }); });
   }
   $("save").onclick = function () {
     TOKEN = $("token").value.trim();
@@ -350,15 +387,16 @@ const PAGE = `<!doctype html>
 </script>
 </body></html>`;
 
-// The Host header must name loopback on this server's port — anything else
-// (a DNS-rebinding domain, another port, no Host at all) is refused before
-// any route runs. A missing port in the header is accepted: the name is what
+// The Host header must name loopback on this server's port, or one of the
+// configured *.ts.net names (ctx.extraHosts, a Set) — anything else (a
+// DNS-rebinding domain, another port, no Host at all) is refused before any
+// route runs. A missing port in the header is accepted: the name is what
 // matters, and HTTP/1.0 clients may omit it.
-function hostAllowed(hostHeader, port) {
+function hostAllowed(hostHeader, port, extraHosts) {
   const m = /^([^:\s]+)(?::(\d+))?$/.exec(String(hostHeader || "").trim());
   if (!m) return false;
   const name = m[1].toLowerCase();
-  if (name !== "127.0.0.1" && name !== "localhost") return false;
+  if (name !== "127.0.0.1" && name !== "localhost" && !(extraHosts && extraHosts.has(name))) return false;
   return port === undefined || m[2] === undefined || Number(m[2]) === port;
 }
 
@@ -371,7 +409,7 @@ export function createHandler(ctx) {
     let pathname = "/";
     try { pathname = new URL(req.url, `http://${LOOPBACK}`).pathname; } catch { pathname = "/"; }
 
-    if (!hostAllowed(req.headers.host, ctx.port)) return sendJson(res, 403, { error: "forbidden host" });
+    if (!hostAllowed(req.headers.host, ctx.port, ctx.extraHosts)) return sendJson(res, 403, { error: "forbidden host" });
 
     // The bootstrap page is the only open route: it carries no data, and the
     // phone can't send a token it hasn't been given yet.
@@ -426,7 +464,7 @@ export function createHandler(ctx) {
       // Fixed plain messages only — an internal error's text (paths, stacks)
       // must never reach the phone.
       const code = e && e.code === 413 ? 413 : e && e.code === 415 ? 415 : 400;
-      const msg = code === 413 ? "body too large" : code === 415 ? "JSON only" : "bad request";
+      const msg = code === 413 ? "body too large" : code === 415 ? "JSON only" : e && e.expose ? String(e.message) : "bad request";
       return sendJson(res, code, { error: msg });
     }
   };
@@ -442,11 +480,15 @@ function makeCtx({ stateDir, settings, deps = {}, token }) {
     ...deps,
   };
   const lastDir = typeof d.lastDir === "function" ? d.lastDir() : d.lastDir ?? null;
+  // Allowed Host names beyond loopback, from settings.json
+  // constancePhoneHosts or the CONSTANCE_PHONE_HOSTS env override — read
+  // once here, at startup.
+  const extraHosts = new Set(phoneHostList(settings, process.env.CONSTANCE_PHONE_HOSTS));
   // Create the token file once at startup if it's missing; after that the
   // handler re-reads it per request via currentToken (an injected ctx.token
   // still wins, for tests that drive createHandler directly).
   readToken(stateDir);
-  const ctx = { deps: d, stateDir, blockedUntil: 0, badTimes: [], lastDir };
+  const ctx = { deps: d, stateDir, blockedUntil: 0, badTimes: [], lastDir, extraHosts };
   if (token !== undefined) ctx.token = token;
   return ctx;
 }

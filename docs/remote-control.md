@@ -106,6 +106,9 @@ sudo pacman -S --needed tailscale
 sudo systemctl enable --now tailscaled
 # bring the laptop onto your tailnet; this prints a login URL to open once (unverified)
 sudo tailscale up
+# let your user run `tailscale serve` without sudo — newer Tailscale refuses
+# serve from a non-operator user, so this is needed once (unverified)
+sudo tailscale set --operator=$USER
 # publish the phone server, tailnet-only, over HTTPS on 443 (unverified)
 tailscale serve --bg --https=443 http://127.0.0.1:8765
 ```
@@ -219,6 +222,24 @@ node bin/constance-phone.mjs serve
 It prints `phone control on 127.0.0.1:8765` and stays in the foreground —
 leave it running (a terminal tab, tmux, or the unit below). If
 `constancePhone` is not `true` it prints `phone control is off …` and exits.
+
+**Tailscale Serve changes the Host header.** Through Serve the request
+arrives with `Host: <laptop>.<tailnet>.ts.net`, not `127.0.0.1`, and the
+server refuses unknown hosts (that check is what stops DNS-rebinding pages).
+List your tailnet name once, as an exact `*.ts.net` hostname — no port, no
+wildcards:
+
+```sh
+node bin/settings-set.mjs constancePhoneHosts <laptop>.<tailnet>.ts.net
+# several names: comma-separated
+node bin/settings-set.mjs constancePhoneHosts desk.tail123.ts.net,laptop.tail123.ts.net
+```
+
+The `CONSTANCE_PHONE_HOSTS` env var (same comma-separated form) overrides the
+setting entirely when set — handy for a one-off serve on a different name.
+The server reads either **once at startup**, so restart `serve` after
+changing them. The SSH-tunnel path in §2b keeps `Host: 127.0.0.1` and needs
+nothing here; every other hostname stays refused.
 
 **3. Get the token** (any time, in another shell):
 

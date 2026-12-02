@@ -14,6 +14,7 @@
 //        |   settings-set.mjs constanceSelfMerge|constanceAutoLand <true|false>
 //        |   settings-set.mjs constanceLaneCost <0.01-0.5>   |   settings-set.mjs constanceMaxLanes <0-10>
 //        |   settings-set.mjs constanceBrainEffort|constanceWorkerEffort <low|medium|high|xhigh|max|empty>
+//        |   settings-set.mjs constancePhoneHosts <host.ts.net[,host2.ts.net]|empty>
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +22,7 @@ import { catalogIds } from "./catalog.mjs";
 import { BRAINS } from "./constance-brain.mjs";
 import { CAPS } from "./constance-ramp.mjs";
 import { EFFORTS } from "./agy-headless.mjs";
+import { isPhoneHost } from "./constance-phone.mjs";
 
 export const ALLOWED = ["hideUninstalledAgents", "showUnusedModels", "resetAnimation", "resetSound", "autoOpenOnReset", "handoffNote", "angryRobot", "skipPermissions", "constancePractice", "constanceUseItOrLoseIt", "welcomeDismissed", "constanceFirstRunDone", "constanceClaudeWorker", "constanceDevinPlanQuota", "constanceSelfMerge", "constanceAutoLand", "constancePhone"];
 export const CORE_IDS = ["claude", "antigravity", "grok", "codex", "copilot", "cursor", "opencode", "kimi", "kiro", "devin", "amp"];
@@ -202,6 +204,22 @@ export function applyEffort(current, key, value) {
   return out;
 }
 
+// Constance's phone-control Host allowlist (bin/constance-phone.mjs reads
+// constancePhoneHosts at startup): a comma-separated list of exact *.ts.net
+// names — no ports, no wildcards, nothing else. Duplicates and case fold to
+// one lower-case entry; an empty value deletes the key.
+export function applyPhoneHosts(current, value) {
+  const items = String(value ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  const bad = items.find((x) => !isPhoneHost(x));
+  if (bad !== undefined) throw new Error(`constancePhoneHosts must be exact *.ts.net hostnames, comma-separated: ${bad}`);
+  const base = current && typeof current === "object" && !Array.isArray(current) ? current : {};
+  const out = { ...base };
+  const hosts = [...new Set(items.map((x) => x.toLowerCase()))];
+  if (hosts.length) out.constancePhoneHosts = hosts;
+  else delete out.constancePhoneHosts;
+  return out;
+}
+
 // A tab the user hides stays hidden (by agent id) until they unhide it, even
 // across uninstall/reinstall. Hiding an id twice, or unhiding one never hidden,
 // is harmless.
@@ -331,6 +349,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       : process.argv[2] === "constanceLaneCost" ? applyLaneCost(current, process.argv[3])
       : process.argv[2] === "constanceMaxLanes" ? applyMaxLanes(current, process.argv[3])
       : process.argv[2] === "constanceBrainEffort" || process.argv[2] === "constanceWorkerEffort" ? applyEffort(current, process.argv[2], process.argv[3])
+      : process.argv[2] === "constancePhoneHosts" ? applyPhoneHosts(current, process.argv[3])
       : applySetting(current, process.argv[2], process.argv[3]);
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next) + "\n", { mode: 0o600 });

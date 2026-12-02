@@ -217,11 +217,15 @@ phone waits for approval on the laptop before it runs, and the status it
 shows strips paths and emails first.
 
 Reach it only through a channel you set up — Tailscale Serve (safest) or an
-SSH local port forward; never bind it to the LAN or a public tunnel. The full
-owner's guide, with the options compared, is
-[docs/remote-control.md](docs/remote-control.md). Note: the approval flow is
-tested over loopback HTTP but has never run on a real phone (see *Not tested
-yet* below).
+SSH local port forward; never bind it to the LAN or a public tunnel. Through
+Serve the Host header is your `*.ts.net` name, so list it once with
+`node bin/settings-set.mjs constancePhoneHosts <laptop>.<tailnet>.ts.net`
+(exact names, comma-separated; the `CONSTANCE_PHONE_HOSTS` env var overrides
+the setting), and run `sudo tailscale set --operator=$USER` once so
+`tailscale serve` works without sudo. The full owner's guide, with the
+options compared, is [docs/remote-control.md](docs/remote-control.md). Note:
+the approval flow is tested over loopback HTTP but has never run on a real
+phone (see *Not tested yet* below).
 
 ## 10. Where state lives
 
