@@ -142,6 +142,48 @@ function pausesDir() {
   return INSTANCES.includes(inst) ? instanceStateDir(inst, base) : base;
 }
 
+// The keyring probe (loginReadable -> secret-tool) runs on every status read,
+// and each status read is a separate CLI process, so its 60 s cache is a small
+// JSON file in the Constance state dir — the same place jobs.json lives. The
+// cache key carries the agent id and BOTH keyring settings
+// (constanceKeyringLogin, constanceKeyringAgents), so any change to either
+// misses and re-probes. An injected keyringRun gets a per-process id so a
+// test's fake lookup never shares an entry with the real secret-tool or with
+// a different fake; in production there is no keyringRun and every process
+// shares the "default" key.
+export const KEYRING_PROBE_TTL_MS = 60 * 1000;
+const KEYRING_PROBE_CACHE = "keyring-probe-cache.json";
+const probeRunIds = new WeakMap();
+let probeRunSeq = 0;
+const probeRunKey = (run) => {
+  if (typeof run !== "function") return "default";
+  if (!probeRunIds.has(run)) probeRunIds.set(run, ++probeRunSeq);
+  return `run:${process.pid}:${probeRunIds.get(run)}`;
+};
+const probeSettingsKey = (keyringLogin, keyringAgents) => {
+  try { return JSON.stringify([keyringLogin ?? null, Array.isArray(keyringAgents) ? keyringAgents : null]) ?? ""; }
+  catch { return ""; }
+};
+function readProbeCache(file) {
+  try {
+    const d = JSON.parse(fs.readFileSync(file, "utf8"));
+    return d && typeof d === "object" && !Array.isArray(d) ? d : {};
+  } catch { return {}; }
+}
+function writeProbeCache(file, cache, now) {
+  try {
+    // Drop stale entries so the file stays small; an expired entry is simply
+    // re-probed on the next read.
+    for (const [k, e] of Object.entries(cache)) {
+      if (!e || typeof e !== "object" || !Number.isFinite(e.at) || now - e.at < 0 || now - e.at >= KEYRING_PROBE_TTL_MS) delete cache[k];
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(cache) + "\n");
+    fs.renameSync(tmp, file);
+  } catch {}
+}
+
 // The agent pauses still in force at `now` (agent-pauses.json via
 // constance-pauses.mjs): expired entries are already dropped — and pruned
 // from the file — so an agent whose retry time passed is un-paused here.
@@ -288,27 +330,46 @@ export function judgeAll(data, now = Date.now(), { sandbox = null, devinPick = n
     if (keyringAgents === undefined) keyringAgents = s.agents;
     if (keyringLogin === undefined) keyringLogin = s.login;
   }
-  // Probe each opted-in keyring agent's real login lookup ONCE per judgeAll —
-  // never per judge() call, which stays pure. loginReadable runs the agent's
+  // Probe each opted-in keyring agent's real login lookup — never per
+  // judge() call, which stays pure. loginReadable runs the agent's
   // secret-tool lookup and returns only a boolean; the secret is discarded
   // inside constance-keyring-login.mjs and never reaches judge() or a result.
   // Only agents being judged, opted in (constanceKeyringLogin[id] === true)
   // and able to receive a per-job login (deliver != null) are probed;
   // `keyringRun` lets tests inject a fake lookup so the real keyring is never
-  // touched. With no sandbox callback the probe can't matter — judge() only
-  // consults keyringLoginOk when boxed — so it is skipped entirely.
+  // touched. Results are cached for KEYRING_PROBE_TTL_MS in the Constance
+  // state dir (see above) so the separate CLI processes behind each status
+  // read don't each run secret-tool; judgeAll's `now` is the clock.
+  // With no sandbox callback the probe can't matter — judge() only consults
+  // keyringLoginOk when boxed — so it is skipped entirely.
   const keyringLoginOk = {};
   if (typeof sandbox === "function" && keyringLogin && typeof keyringLogin === "object") {
     const deps = typeof keyringRun === "function" ? { run: keyringRun } : {};
+    const cacheFile = path.join(constanceStateDir(), KEYRING_PROBE_CACHE);
+    const cache = readProbeCache(cacheFile);
+    const settingsKey = probeSettingsKey(keyringLogin, keyringAgents);
+    const runKey = probeRunKey(keyringRun);
     const probed = new Set();
+    let dirty = false;
     for (const a of agents) {
       const id = a && typeof a === "object" ? a.id : null;
       if (typeof id !== "string" || probed.has(id) || keyringLogin[id] !== true) continue;
       probed.add(id);
       const kr = KEYRING_LOGINS[id];
       if (!kr || kr.deliver == null) continue;
-      keyringLoginOk[id] = keyringLoginReadable(id, deps);
+      const ckey = `${id} ${settingsKey} ${runKey}`;
+      const hit = cache[ckey];
+      if (hit && typeof hit === "object" && typeof hit.ok === "boolean" && Number.isFinite(hit.at)
+          && hit.at <= now && now - hit.at < KEYRING_PROBE_TTL_MS) {
+        keyringLoginOk[id] = hit.ok;
+        continue;
+      }
+      const ok = keyringLoginReadable(id, deps);
+      keyringLoginOk[id] = ok;
+      cache[ckey] = { at: now, ok };
+      dirty = true;
     }
+    if (dirty) writeProbeCache(cacheFile, cache, now);
   }
   // Pauses are state-dir IO like settings.json: read once here so judge()
   // stays pure. A caller may pass the map explicitly; undefined reads
