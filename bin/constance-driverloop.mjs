@@ -35,7 +35,7 @@ import { readLessons, lessonsBlock, rulesBlock, readProjectRules } from "./const
 import { nextModel, modelName } from "./constance-model.mjs";
 import { canResume, keptGoing, readKeepGoing, keepGoingFile, STOP_AT } from "./constance-pace.mjs";
 import { resumePlan } from "./constance-resume.mjs";
-import { writeWall, wallFile, wallLifted, clock } from "./constance-wall.mjs";
+import { writeWall, wallFile, wallLifted, wallClock, wallForBrain } from "./constance-wall.mjs";
 import { brainCommand, brainWall } from "./constance-brain.mjs";
 import { brainEnv } from "./constance-takeover.mjs";
 import { judgeResult, REVIEW_SCHEMA } from "./agy-headless.mjs";
@@ -49,7 +49,7 @@ import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
 import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
 import { insidePluginsDir } from "./scratch-root.mjs";
-import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots, sweepOrphanJobTmps } from "./constance-ctx.mjs";
+import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots, sweepOrphanJobTmps, agentOf } from "./constance-ctx.mjs";
 
 // The pieces of the driver loop that stayed in constance.mjs: sweep,
 // releaseHeld, fillSlots and renderHandoffNow (the per-tick work and the
@@ -682,6 +682,16 @@ export function agyRunTokens(tokens) {
   return parts.length ? parts.reduce((a, b) => a + b, 0) : null;
 }
 
+// The pause reason a standing wall gives right now: the wall's own brain name
+// and its reset shown with the date once it is more than a day out
+// (constance-wall's wallClock). It keeps the "<Brain> said it hit its limit"
+// prefix resumePlan() watches for, so a rewritten reason never unlatches the
+// wall pause.
+const wallPauseWhy = (w, d) => {
+  const name = brainName(d, w && typeof w.brain === "string" && w.brain ? { id: w.brain } : brainNow());
+  return `${name} said it hit its limit; paused until ${w.stated ? wallClock(w.until) : `${wallClock(w.until)} (no reset time given), then the readings decide`}.`;
+};
+
 // The driver's loop: run her brain one step at a time (constance-steps.mjs
 // decides which), sweeping jobs and filling slots while workers work, and
 // following a goal that hits her own limit wall to its reset. The helpers it
@@ -689,13 +699,15 @@ export function agyRunTokens(tokens) {
 export async function drive() {
   const { sweep, releaseHeld, fillSlots, renderHandoffNow } = hooks;
   try { sweepOrphanJobTmps(store); } catch {}
-  let pausedLogged = false, failures = 0;
+  let failures = 0;
   for (;;) {
     const g = store.read().goal;
     if (!g || !["running", "paused"].includes(g.status)) return;
     const dNow = freshData();
+    // wall.json belongs to the brain that hit it: another brain's stale wall is
+    // ignored and removed before the wall-lifted check or resumePlan see it.
+    const hit = wallForBrain(store.dir, wallJson()), lead = hit && brainOf(dNow);
     // An early limit reset ends the wall, and any Keep going pressed for the old window.
-    const hit = wallJson(), lead = hit && brainOf(dNow);
     if (hit && wallLifted(hit, lead, lead?.limitsFetchedAt || dNow.generatedAt)) {
       fs.rmSync(wallFile(store.dir), { force: true });
       const kg = readKeepGoing(store.dir);
@@ -708,16 +720,25 @@ export async function drive() {
     // resumes her — no owner ask and no fresh reading required. The raw file
     // is read (not readWall, which expires at `until`) so the grace still
     // counts in the minute after the reset.
-    const wallPlan = g.status === "paused" ? resumePlan({ wall: wallJson(), now: Date.now(), goalStatus: g }) : null;
-    if (wallPlan?.action === "wait") { await sleep(60e3); continue; }
+    const wallPlan = g.status === "paused" ? resumePlan({ wall: hit, now: Date.now(), goalStatus: g }) : null;
+    if (wallPlan?.action === "wait") {
+      // Every paused cycle rewrites the reason to the current one, so an old
+      // cause never stays; 'paused' is logged only when the text changes.
+      const why = wallPauseWhy(hit, dNow);
+      if (g.pauseReason !== why) { store.update((s) => { if (s.goal) s.goal.pauseReason = why; }); store.log({ kind: "paused", text: why }); }
+      await sleep(60e3); continue;
+    }
     if (wallPlan?.action === "resume") {
       store.update((s) => { s.goal.status = "running"; delete s.goal.pauseReason; });
       store.log({ kind: "resumed", text: "The wall's stated reset plus a minute has passed; picking the goal up again." });
       g.status = "running"; delete g.pauseReason;
-      pausedLogged = false;
     } else if (p.mode === "stop") {
-      store.update((s) => { s.goal.status = "paused"; s.goal.pauseReason = p.reason; });
-      if (!pausedLogged) { store.log({ kind: "paused", text: p.reason }); pausedLogged = true; }
+      // A standing wall's stop is said with the date-aware wall reason; any
+      // other stop keeps pace()'s own words. The stored reason is rewritten
+      // every cycle and 'paused' is logged only when the text changes.
+      const why = /said it hit its limit/.test(p.reason) && hit ? wallPauseWhy(hit, dNow) : p.reason;
+      store.update((s) => { s.goal.status = "paused"; s.goal.pauseReason = why; });
+      if (g.pauseReason !== why) store.log({ kind: "paused", text: why });
       await sleep(60e3); continue;
     }
     if (g.status === "paused") {
@@ -725,14 +746,15 @@ export async function drive() {
       // limit is gone (Keep going is the owner's own call and doesn't need one).
       const kept = keptGoing(p);
       if (!canResume(p, brainOf(readData()))) {
-        const why = `Waiting for a current reading of ${brainName(readData(), brainNow())}'s limits before picking the goal up again.`;
+        const dRead = readData(), bRead = brainNow();
+        const signIn = bRead.id === "claude" && agentOf(dRead, "claude")?.loginExpired === true;
+        const why = signIn ? "Claude sign-in expired: open Claude Code once"
+          : `Waiting for a current reading of ${brainName(dRead, bRead)}'s limits before picking the goal up again.`;
         if (g.pauseReason !== why) { store.update((s) => { s.goal.pauseReason = why; }); store.log({ kind: "paused", text: why }); }
-        pausedLogged = true;
         await sleep(60e3); continue;
       }
       store.update((s) => { s.goal.status = "running"; delete s.goal.pauseReason; });
       store.log({ kind: "resumed", text: kept ? "You chose Keep going; picking the goal up again." : "Back under her limits; picking the goal up again." });
-      pausedLogged = false;
     }
     // After a restart the previous brain run may still be going: adopt it rather than start a second one.
     const cli = brainCli(g.brainId);
@@ -778,7 +800,7 @@ export async function drive() {
       logStepTotals();
       store.log({ kind: "report", text: report.slice(-4000) || "(no report)" });
       try { renderHandoffNow(); } catch {}
-      if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
+      if (afterGoal()) { failures = 0; continue; }
       return;
     }
     // The brain is picked fresh at every step: the owner can flip
@@ -889,15 +911,14 @@ export async function drive() {
     const wall = brainWall(b.id, report, Date.now(), hitLimits)
       || (judged?.wall ? { until: Date.now() + 60 * 60e3, stated: false, text: (judged.text || judged.why || "agy reported a limit").slice(0, 200) } : null);
     if (wall && (code !== 0 || report.length < 400)) {
-      writeWall(store.dir, { ...wall, seen: hitLimits.map((l) => ({ title: l.title, percent: Number(l.percent) })) });
+      writeWall(store.dir, { ...wall, brain: b.id, seen: hitLimits.map((l) => ({ title: l.title, percent: Number(l.percent) })) });
       close("her limit wall");
       // The pause reason must name the wall even when its stated reset already
       // passed (the readings then show "on pace"): resumePlan only follows
       // wall.json for a pause whose reason starts "<Brain> said it hit its limit".
-      const wallReason = `${brainName(freshData(), b)} said it hit its limit; paused until ${clock(wall.until)}.`;
+      const wallReason = wallPauseWhy({ ...wall, brain: b.id }, freshData());
       store.update((s) => { if (s.goal) { s.goal.status = "paused"; s.goal.pauseReason = wallReason; } });
       store.log({ kind: "paused", text: wallReason });
-      pausedLogged = true;
       continue;
     }
     // Opus (or whatever she is on) isn't allowed on this Claude plan: drop to the
@@ -923,7 +944,7 @@ export async function drive() {
       store.log({ kind: "failed", text: reason });
       try { renderHandoffNow(); } catch {}
       // A failed goal is a note, not a stop: afterGoal() starts the next queued goal.
-      if (afterGoal()) { pausedLogged = false; failures = 0; continue; }
+      if (afterGoal()) { failures = 0; continue; }
       return;
     }
     store.log({ kind: "note", text: judged

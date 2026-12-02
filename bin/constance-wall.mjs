@@ -74,13 +74,38 @@ export function writeWall(dir, wall, now = Date.now()) {
   fs.mkdirSync(dir, { recursive: true });
   const file = wallFile(dir), tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ until: wall.until, stated: !!wall.stated, text: wall.text || "", at: now,
+    ...(typeof wall.brain === "string" && wall.brain ? { brain: wall.brain } : {}),
     ...(wall.seen ? { seen: wall.seen } : {}) }) + "\n");
   try { fs.renameSync(tmp, file); } catch (e) { try { fs.unlinkSync(tmp); } catch {} throw e; }
+}
+// The goal's current brain id from jobs.json beside wall.json ("" when there is
+// none — a wall then can't be proven another brain's and is kept).
+function goalBrain(dir) {
+  try {
+    const b = JSON.parse(fs.readFileSync(path.join(dir, "jobs.json"), "utf8"))?.goal?.brainId;
+    return typeof b === "string" && b ? b : "";
+  } catch { return ""; }
+}
+
+// wall.json belongs to the brain that hit it (`brain`, recorded since the field
+// existed). One whose brain differs from the goal's current brainId is ignored
+// and deleted, so pace() and the resume plan stop seeing it; a wall with no
+// brain field (the old format) counts as the current brain's.
+export function wallForBrain(dir, wall) {
+  if (!wall || typeof wall !== "object") return wall ?? null;
+  const wb = typeof wall.brain === "string" && wall.brain ? wall.brain : "";
+  if (!wb) return wall;
+  const gb = goalBrain(dir);
+  if (gb && wb !== gb) {
+    try { fs.rmSync(wallFile(dir), { force: true }); } catch {}
+    return null;
+  }
+  return wall;
 }
 // The wall still standing at `now`, or null.
 export function readWall(dir, now = Date.now()) {
   try {
-    const w = JSON.parse(fs.readFileSync(wallFile(dir), "utf8"));
+    const w = wallForBrain(dir, JSON.parse(fs.readFileSync(wallFile(dir), "utf8")));
     return w && Number.isFinite(w.until) && now < w.until ? w : null;
   } catch { return null; }
 }
@@ -97,3 +122,13 @@ export function wallLifted(wall, agent, readAt) {
 }
 
 export const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// A wall's reset time as she says it: just the clock while it is within a day,
+// with the date once it is further out ("Sat 5 Dec, 5:00 PM").
+export function wallClock(ms, now = Date.now()) {
+  if (!Number.isFinite(ms) || ms - now <= 24 * 3600e3) return clock(ms);
+  const d = new Date(ms);
+  return `${DAY_NAMES[d.getDay()]} ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}, ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+}

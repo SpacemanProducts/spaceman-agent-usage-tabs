@@ -24,6 +24,14 @@ export function resumePlan(options) {
   const g = typeof goalStatus === "string" ? { status: goalStatus } : goalStatus || {};
   if (g.status !== "paused" || !WALL_REASON.test(String(g.pauseReason || "")))
     return { action: "none", until: null, why: "the goal isn't paused by the wall" };
+  // The wall belongs to the brain that hit it (wall.json's `brain`): one
+  // recorded under another brainId is ignored — the driver deletes the file;
+  // this is the same check for a caller already holding the parsed wall. No
+  // brain field (the old format) counts as the current brain's.
+  const wb = typeof wall?.brain === "string" && wall.brain ? wall.brain : "";
+  const gb = typeof g.brainId === "string" && g.brainId ? g.brainId : "";
+  if (wb && gb && wb !== gb)
+    return { action: "none", until: null, why: "the wall belongs to another brain" };
   const until = wall && Number(wall.until);
   if (!Number.isFinite(until))
     return { action: "none", until: null, why: "the wall has no readable reset time" };
