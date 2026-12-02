@@ -25,6 +25,7 @@ import { preferOrder } from "./constance-agents.mjs";
 import { handOut } from "./constance-handouts.mjs";
 import { riskOf, reviewPrompt, parseVerdict, route } from "./constance-firstreview.mjs";
 import { batches, batchPrompt, parseVerdicts, applyVerdicts } from "./constance-batchreview.mjs";
+import { insidePluginsDir } from "./scratch-root.mjs";
 import { keepTokens } from "./constance-statusview.mjs";
 
 // The pieces of the landing code that stayed in constance.mjs: sweep()
@@ -339,6 +340,7 @@ export async function runSelfMerge(id) {
   if (!j) return;
   try {
     if (j.status !== "finished" || j.selfMerging !== true || j.guardViolation?.length || !j.guardChecked || !j.worktree || !j.branch) return;
+    if (refusePluginDirMerge(j)) return;
     if (!branchDiffOk(j)) return;
     const commands = testCommands(j.dir);
     const checks = { guard: true, diff: true };
@@ -414,12 +416,34 @@ export function withMergeLock(fn, opts = {}) {
   return withLock(path.join(store.dir, "merge.lock"), fn, opts);
 }
 
+// A job whose repo is the live plugin folder must never merge into it: the
+// shell's watcher reloads on any write there. resolveDir() refuses the folder
+// now; this is the backstop for goals and jobs saved before that (job 1550:
+// an old goal's dir was the plugin folder and its jobs merged into it). The
+// job is marked "conflict" — the status that already means "left for the
+// owner, nothing forced" — with mergeError carrying the reason, and a
+// needs-you line is logged. Returns true when it refused.
+function refusePluginDirMerge(j) {
+  if (!j || typeof j.dir !== "string" || !j.dir || !insidePluginsDir(j.dir)) return false;
+  const reason = `${j.dir} is the live plugin folder; nothing was merged`;
+  let marked = false;
+  try {
+    store.update((s) => {
+      const x = s.jobs.find((k) => k.id === j.id);
+      if (x && x.status === "finished") { x.status = "conflict"; x.mergeError = reason; marked = true; }
+    });
+  } catch {}
+  if (marked) store.log({ kind: "needs-you", job: j.id, agent: j.agent, worker: j.worker, text: `Job ${j.id}: merge refused — ${j.dir} is the live plugin folder.` });
+  return true;
+}
+
 // Accept means the copy's branch merges into the repo's current branch, then
 // its worktree and branch are cleaned up. A conflict aborts the merge, marks the
 // job "conflict", keeps the worktree/branch for the owner, and reports — never
 // forces anything.
 export function mergeAccepted(j) {
   if (!j.worktree || !j.branch) return { ok: true };
+  if (refusePluginDirMerge(j)) return { ok: false, output: `${j.dir} is the live plugin folder; nothing was merged` };
   keepTokens(true);
   const m = mergeBranch(j.dir, j.branch);
   if (!m.ok) {
