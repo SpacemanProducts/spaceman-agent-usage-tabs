@@ -126,9 +126,9 @@ assert.equal(mPaused.stage.stage, "checklist"); assert.equal(mPaused.stage.activ
 // No goal: no stage at all (the panel hides the bar), but rev still reports.
 assert.equal(meters({}).stage, null);
 assert.equal(meters({}).rev.grade, "idle");
-// Rev with measurable tokens: score against the 5M target and the lead's share.
+// Rev with measurable tokens: score against the 10M target and the lead's share.
 const mRev = meters({ goal: mGoal, jobs: mJobs, now: mNow, running: 3, lanes: 1, slots: 8, perPct: 5e6, workerTokens: 9e6, leadTokens: 1e6 });
-assert.equal(mRev.rev.score, 1); assert.equal(mRev.rev.share, 0.1); assert.equal(mRev.rev.grade, "cooking");
+assert.equal(mRev.rev.score, 0.5); assert.equal(mRev.rev.share, 0.1); assert.equal(mRev.rev.grade, "cooking");
 assert.equal(mRev.rev.needle, 0.5);
 // Rev without measurable tokens: score and share stay null — the panel shows nothing for them.
 const mCold = meters({ goal: mGoal, jobs: mJobs, now: mNow, running: 1, slots: 4 });
