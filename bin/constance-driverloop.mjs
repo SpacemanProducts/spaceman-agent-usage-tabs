@@ -48,6 +48,7 @@ import { tick as progressTick } from "./constance-progress.mjs";
 import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
 import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
+import { insidePluginsDir } from "./scratch-root.mjs";
 import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots, sweepOrphanJobTmps } from "./constance-ctx.mjs";
 
 // The pieces of the driver loop that stayed in constance.mjs: sweep,
@@ -563,6 +564,13 @@ function readSpare() { try { const d = JSON.parse(fs.readFileSync(spareFile(), "
 export function startSpareGoal(g, improveTask = "") {
   const { beginGoal, spawnWatcher } = hooks;
   if (!g?.dir || !useItOrLoseItOn(readSettings())) return false;
+  // A goal saved with the live plugin folder as its project never gets a
+  // spare goal: resolveDir refuses it now, and this is the backstop for old
+  // state (job 1550).
+  if (typeof g.dir === "string" && insidePluginsDir(g.dir)) {
+    store.log({ kind: "note", text: `Use it or lose it: not started — ${g.dir} is the live plugin folder.` });
+    return false;
+  }
   let plan;
   try { plan = sparePlan(g.dir); } catch { return false; }
   const seen = readSpare().used;

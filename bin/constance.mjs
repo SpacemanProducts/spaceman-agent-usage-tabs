@@ -93,6 +93,7 @@ import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
 import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
+import { insidePluginsDir } from "./scratch-root.mjs";
 
 // constance-atomic.test.mjs imports this file for writeAtomic/alive.
 export { writeAtomic, alive };
@@ -645,6 +646,10 @@ function resolveDir(dirArg, fresh) {
     }
   }
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No such folder: ${dir}`);
+  // The live plugin folder is never a project: a job there merges into the
+  // shell's watched code (job 1550 — an old goal's dir was the plugin folder
+  // and its jobs merged into it). A checkout such as ~/constance-work is.
+  if (insidePluginsDir(dir)) throw new Error("That folder is the live plugin; use a checkout such as ~/constance-work.");
   // Never the home folder itself (or anything above it): she and her agents run
   // with permission prompts skipped, so the project folder is their whole world.
   const home = path.resolve(process.env.HOME || "/");
