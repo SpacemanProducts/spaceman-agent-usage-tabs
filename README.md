@@ -352,7 +352,7 @@ Her work is split into small helpers (`bin/constance-*.mjs`), each with its own 
   exist.
 - **Auto-retry** (`constance-retry`): a job that failed on its own gets one automatic redo carrying the tail of its error output, still
   bound by the second-try rule.
-- **Progress ping** (`constance-progress`): one line on what the free workers burned, what that buys per 1% of her session, and how
+- **Progress ping** (`constance-progress`): one line on what the free workers burned, what that buys per 1% of her session (target 10M free-agent tokens per 1%, the single `TARGET_PER_PCT` constant in `bin/constance-leverage.mjs`), and how
   many copies are running, plus a throttled desktop notification.
 - **Ratio report** (`constance-ratio-report`): after a goal, one honest look at free-agent tokens per point of her session spent, Opus
   routing, slot idleness and top fixes.
@@ -365,6 +365,10 @@ are reviewed in batches of five (`C batchreview --apply` confirms or reverts eac
 read-only first look first and a clean pass accepts them outright), and a finished goal writes its
 ratio report into her history. `C split` and `C spec` turn a goal or a task into handoff-ready pieces, and `C route STEP` names the
 model her own step runs on.
+
+The Lead Chef's leverage target is one number everywhere: **10M free-agent tokens per 1% of her session**, defined once as the
+`TARGET_PER_PCT` constant in `bin/constance-leverage.mjs` and shared by `constance-meters.mjs`, `constance-progress.mjs` and
+`constance-prodreport.mjs`. Each finished goal's tokens per 1% is recorded in outcomes and shown as a trend in the panel.
 
 ### The agent catalog
 

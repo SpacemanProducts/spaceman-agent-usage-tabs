@@ -101,7 +101,7 @@ not repeated here.)
 - `constance-landsuite.mjs` — watchdog that runs the whole suite every N landings; on red it bisects to the culprit merge and plans a revert.
 - `constance-lanes.mjs` — read-only sandboxed "lead" jobs, each working one real backlog item and handing back a `FIX: files :: what` report.
 - `constance-lessons.mjs` — the learning layer: lessons file in her state dir, per-project `.constance/rules.md`, guardrail text in every handoff.
-- `constance-leverage.mjs` — the leverage meter: free-agent goal tokens per 1% of her own session window spent (target 5M per 1%).
+- `constance-leverage.mjs` — the leverage meter: free-agent goal tokens per 1% of her own session window spent. The target is one number everywhere — 10M free-agent tokens per 1% of the Lead Chef's session — defined once as `TARGET_PER_PCT` in this module and shared by `constance-meters.mjs`, `constance-progress.mjs` and `constance-prodreport.mjs`. Each finished goal's tokens per 1% is recorded in outcomes and shown as a trend in the panel.
 - `constance-logtext.mjs` — the log as plain text for the panel's "Copy all": every log.jsonl entry, oldest first, with headings.
 - `constance-mergelock.mjs` — the merge lock: every merge into a project's branch runs one at a time across her separate processes.
 - `constance-meters.mjs` — what the panel's moving parts read: the goal's stage bar and the Rev Meter, pure functions driven by real events.
