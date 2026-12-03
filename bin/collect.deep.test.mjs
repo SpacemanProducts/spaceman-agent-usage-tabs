@@ -337,7 +337,7 @@ try {
     assert.equal(r.status, 0, `collect.mjs failed:\n${r.stderr}\n${r.stdout}`);
     claude = agentOf(readData(e.outDir), "claude");
     assert.equal(claude.limits.length, 1, "expired sign-in falls back to last-known limits");
-    assert.match(claude.status, /^Sign-in expired/, claude.status);
+    assert.match(claude.status, /^Claude sign-in expired/, claude.status);
   }
 
   // ------------------------------------------------------- 5. concurrent runs
