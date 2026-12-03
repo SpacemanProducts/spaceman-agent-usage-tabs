@@ -2,13 +2,16 @@
 // ~/.config/omarchy/plugins/ with inotify and reloads every plugin (closing open
 // panels) on any write inside it, except .git and top-level hidden entries — so
 // `.constance/` done files and `handoff/HANDOFF.md` in this folder used to close
-// Constance's own panel. This test puts a clone of this project where the shell
-// keeps plugins (<fakehome>/.config/omarchy/plugins/spaceman.agent-usage-tabs),
-// runs a real goal in it with fake agents (a Devin copy that self-merges, a
-// read-only Grok job, review, done files, and a direct handoff.mjs check), then
-// snapshots every file under the plugins folder before and after. Nothing may
-// be created, changed or deleted there except under .git, a top-level hidden
-// entry, or a file a job was told to edit.
+// Constance's own panel. Since job 1551 resolveDir refuses a project dir inside
+// the plugins folder, so with a fake plugins folder
+// (<fakehome>/.config/omarchy/plugins/spaceman.agent-usage-tabs) this test does
+// two things: `constance start --dir` on it must exit non-zero with the refusal
+// and write nothing, and a real goal on a checkout OUTSIDE the plugins folder
+// (fake agents: a Devin copy that self-merges, a read-only Grok job, review,
+// done files, and a direct handoff.mjs check) must still write nothing inside
+// the plugins folder. Every file under the plugins folder is snapshotted
+// before and after: nothing may be created, changed or deleted there except
+// under .git or a top-level hidden entry.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -60,6 +63,17 @@ fs.mkdirSync(path.join(plugin, ".constance"), { recursive: true });
 fs.writeFileSync(path.join(plugin, ".constance", "rules.md"), "test: true\n");
 gitC("add", "-A"); gitC("add", "-f", ".constance/rules.md");
 gitC("commit", "-qm", "drop the test suite for the e2e clone; trivial test rule");
+
+// The goal itself runs on a checkout OUTSIDE the plugins folder (resolveDir
+// refuses the plugins folder since job 1551): the clone above is only the
+// refused "live plugin" stand-in. Cloning it carries the same committed
+// test-drop and rules.
+const checkout = path.join(root, "checkout");
+execFileSync("git", ["clone", "-q", plugin, checkout]);
+// A clone doesn't inherit the source repo's local identity config; the job's
+// own commit in its worktree needs it (worktrees share the repo's config).
+execFileSync("git", ["-C", checkout, "config", "user.email", "t@t"]);
+execFileSync("git", ["-C", checkout, "config", "user.name", "t"]);
 
 // Fake agents, same shape as bin/constance.test.mjs. Devin does the editing copy
 // job (own worktree, reports its tests passed so it self-merges); Grok takes a
@@ -146,29 +160,37 @@ const snapshot = (dir) => {
 const exempt = (rel) => rel.split("/").includes(".git") || rel.startsWith(".");
 
 const before = snapshot(plugins);
-const jobFiles = new Set();   // filled in after the goal, from the jobs' file lists
 try {
-  assert.equal(run("start", "--dir", plugin, "--goal", "add a file inside the plugin folder").status, 0);
+  // Job 1551: the plugins folder is never a project dir. start must refuse it
+  // before anything runs — non-zero exit, the reason on stderr, and not one
+  // write inside the plugins folder.
+  const refused = run("start", "--dir", plugin, "--goal", "add a file inside the plugin folder");
+  assert.notEqual(refused.status, 0, `start on the plugins folder exits non-zero: ${refused.status} ${refused.stdout} ${refused.stderr}`);
+  assert.match(refused.stderr, /That folder is the live plugin; use a checkout such as ~\/constance-work\./);
+  assert.deepEqual(snapshot(plugins), before, "the refused start wrote nothing inside the plugins folder");
+
+  // The same kind of goal on a checkout outside the plugins folder runs the
+  // full pipeline — and still must not write inside it.
+  assert.equal(run("start", "--dir", checkout, "--goal", "add a file and take a read-only look").status, 0);
   assert.ok(await until(() => status().goal && status().goal.status === "done", 90000), "the goal finishes: " + JSON.stringify(status().goal));
   // Wait for every job to reach a terminal state so a still-running self-merge
   // can't land a write after the snapshot.
   assert.ok(await until(() => { const s = status(); return s.jobs.length >= 2 && s.jobs.every((j) => ["accepted", "sent back", "conflict", "stopped"].includes(j.status)); }, 60000), "all jobs are reviewed: " + JSON.stringify(status().jobs.map((j) => [j.id, j.status])));
   const s = status();
-  for (const j of s.jobs) for (const f of j.files || []) jobFiles.add(`spaceman.agent-usage-tabs/${String(f).replace(/^\.\//, "")}`);
 
   // The copy job really ran the self-merge path: its branch merged itself before
-  // her review confirmed it, and its file is the only plugin-folder write a job
-  // may make.
+  // her review confirmed it, and its file landed in the checkout — the only
+  // place a job may write.
   const dj = s.jobs.find((j) => j.agent === "devin");
   assert.ok(dj && dj.status === "accepted", "the copy job was reviewed: " + JSON.stringify(dj && [dj.id, dj.status]));
-  assert.ok(s.log.some((l) => l.kind === "merge" && /self-merged constance\/job-/.test(l.text)), "the copy self-merged: " + JSON.stringify(s.log.filter((l) => l.kind === "merge")));
-  assert.equal(fs.readFileSync(path.join(plugin, "e2e-copy-a.txt"), "utf8"), "devin e2e-copy-a.txt\n", "the merged file landed in the plugin folder");
+  assert.ok(s.log.some((l) => l.kind === "merge" && /self-merged constance\/job-/.test(l.text)), "the copy self-merged: " + JSON.stringify(s.log));
+  assert.equal(fs.readFileSync(path.join(checkout, "e2e-copy-a.txt"), "utf8"), "devin e2e-copy-a.txt\n", "the merged file landed in the checkout");
   const gj = s.jobs.find((j) => j.agent === "grok");
   assert.ok(gj && gj.status === "accepted" && (gj.files || []).length === 0, "the read-only job changed nothing");
 
-  // handoff.mjs must refuse to write inside the plugins folder: no HANDOFF.md,
-  // no AGENTS.md line, no pending file — for both the direct write and the
-  // collector's maybeWriteHandoff path.
+  // handoff.mjs must still refuse to write inside the plugins folder: no
+  // HANDOFF.md, no AGENTS.md line, no pending file — for both the direct write
+  // and the collector's maybeWriteHandoff path.
   const trig = { agent: "Test", percent: 0.9, title: "Session", resetsIn: "", level: "warn" };
   assert.deepEqual(writeHandoff(plugin, trig, Date.now(), env), { file: "", addedLine: false });
   const squadDir = path.join(root, "squad-dir"); fs.writeFileSync(squadDir, plugin + "\n");
@@ -181,11 +203,11 @@ try {
   const after = snapshot(plugins);
   const bad = [];
   for (const [rel, v] of after) {
-    if (before.get(rel) === v || exempt(rel) || jobFiles.has(rel)) continue;
+    if (before.get(rel) === v || exempt(rel)) continue;
     bad.push(`${before.has(rel) ? "modified" : "created"} ${rel}`);
   }
   for (const rel of before.keys()) if (!after.has(rel) && !exempt(rel)) bad.push(`deleted ${rel}`);
-  assert.deepEqual(bad, [], "writes inside the plugins folder reload every plugin — only .git, top-level hidden entries and the job's own files may change");
+  assert.deepEqual(bad, [], "writes inside the plugins folder reload every plugin — only .git and top-level hidden entries may change");
 } finally {
   try { run("stop"); } catch {}
   fs.rmSync(root, { recursive: true, force: true });
