@@ -3,6 +3,15 @@
 One short entry per feature release, newest first; small fix versions are folded into the release
 they belong to. The full history, patch by patch, is in git (`git log`).
 
+## 1.64.0 - 2026-12-02
+
+- **Claude sign-in expiry is shown in the panel and as a goal pause reason** (`bin/claude-login.mjs`, `bin/collect.mjs`): an expired Claude login now surfaces calmly — the tab says the sign-in lapsed instead of showing stale meters, and a goal paused on it names the expiry in its reason.
+- **Stale wall notes and far-off reset dates are honest** (`bin/constance-wall.mjs`): limit notes written by another brain no longer leak into this one's pause reason; when a wall's reset is more than a day away the note shows the date instead of a bare clock time.
+- **A paused goal's reason is rewritten every driver cycle** (`bin/constance-driverloop.mjs`): the pause reason stays current — it tracks the live wall rather than freezing at whatever stopped it first.
+- **10M tokens per 1% is the single Lead Chef target, with a per-goal trend** (`bin/constance-outcomes.mjs`, `PanelConstance.qml`): the leverage meter reads tokens-per-1%-of-Session at one consistent target, each finished goal records its own tokens-per-1% in outcomes, and the panel shows the trend across goals.
+- **The plugin folder is never offered as a project folder** (`PanelPickersLogic.qml`): folder candidates and saved goals pointing at it are filtered out, and a saved goal that does point there gets a calm warning instead of silently launching inside the plugin.
+- **Optional systemd user unit for the phone server, documented but not installed** (`systemd/constance-phone.service`, `docs/remote-control.md`): one user unit runs `constance phone` under systemd --user with setup/log/stop/restart commands; it ships as an option for the owner to install, nothing changes by default.
+
 ## 1.62.0 - 2026-12-01
 
 - **Phone-added goals wait for laptop approval** (`bin/constance-phone.mjs`, `PanelConstanceBoard.qml`): a goal sent from the phone lands in the queue but does not run until approved on the laptop (`goals add --source phone`); the phone status still strips paths and emails before anything leaves the machine, and the phone server now rejects a Host header that isn't localhost.
