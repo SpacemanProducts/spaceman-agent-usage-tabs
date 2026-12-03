@@ -74,6 +74,53 @@ Item {
   function isConstanceWorktree(folder) {
     return typeof folder === "string" && (folder === "/var/tmp/constance-worktrees" || folder.indexOf("/var/tmp/constance-worktrees/") === 0)
   }
+  // The live plugin folder is never a project folder: a Constance job there
+  // merges into the shell's watched code (job 1550 — an old goal's dir was the
+  // plugin folder). Same rule as bin/scratch-root.mjs insidePluginsDir and
+  // constance.mjs resolveDir: the plugin dir itself or anything under a
+  // plugins dir (~/.config/omarchy/plugins, $XDG_CONFIG_HOME/omarchy/plugins,
+  // or the plugins dir this plugin runs from).
+  function isPluginFolder(folder) {
+    if (typeof folder !== "string" || folder.charAt(0) !== "/") return false
+    var norm = folder.replace(/\/+$/, "") || "/"
+    if (/(^|\/)\.config\/omarchy\/plugins(\/|$)/.test(norm)) return true
+    var roots = []
+    var pd = String(root.pluginDir || "").replace(/\/+$/, "")
+    if (pd !== "") {
+      roots.push(pd)
+      var parent = pd.substring(0, pd.lastIndexOf("/"))
+      if (/(^|\/)plugins$/.test(parent)) roots.push(parent)
+    }
+    var home = String(root.home || "")
+    if (home !== "") roots.push(home + "/.config/omarchy/plugins")
+    var xdg = typeof Quickshell !== "undefined" && Quickshell.env ? String(Quickshell.env("XDG_CONFIG_HOME") || "") : ""
+    if (xdg !== "") roots.push(xdg.replace(/\/+$/, "") + "/omarchy/plugins")
+    for (var i = 0; i < roots.length; i++) {
+      var r = roots[i]
+      if (norm === r || norm.indexOf(r + "/") === 0) return true
+    }
+    return false
+  }
+  // bin/list-repos.sh's stdout as a clean list: trimmed, no empties, and never
+  // the plugin folder (it is a git repo, so it can land in the recent list).
+  function recentRepoList(text) {
+    return String(text).split("\n").map(function(l) { return l.trim() }).filter(function(l) { return l !== "" && !isPluginFolder(l) })
+  }
+  // folder-picker.py scan's JSON as the picker's entry state: the plugin
+  // folder (passed as --keep so it isn't folded into ~/.config) is dropped
+  // here, so no list built on folderPickerEntries can ever offer it.
+  function pickerScanEntries(data) {
+    var entries = [], byFolder = ({}), groups = ({})
+    if (data && Array.isArray(data.folders)) data.folders.forEach(function(entry) {
+      if (!entry || typeof entry.folder !== "string" || entry.folder.charAt(0) !== "/") return
+      if (isPluginFolder(entry.folder)) return
+      entries.push(entry)
+      byFolder[entry.folder] = entry
+      groups[entry.folder] = entry.folder
+      ;(entry.sources || []).forEach(function(source) { if (typeof source === "string") groups[source] = entry.folder })
+    })
+    return { entries: entries, byFolder: byFolder, groups: groups }
+  }
   function folderDefaultHidden(entry) {
     if (!entry) return true
     if (entry.keep) return false
@@ -82,9 +129,9 @@ Item {
   }
   function folderEntryVisible(entry) { return !!entry && !isConstanceWorktree(entry.folder) && !folderManualHidden(entry) && !folderDefaultHidden(entry) }
   function folderCandidates() {
-    var folders = squadRepos.filter(function(folder) { return !isConstanceWorktree(folder) })
+    var folders = squadRepos.filter(function(folder) { return !isConstanceWorktree(folder) && !isPluginFolder(folder) })
     function add(folder) {
-      if (typeof folder === "string" && folder.charAt(0) === "/" && !isConstanceWorktree(folder) && folders.indexOf(folder) < 0) folders.push(folder)
+      if (typeof folder === "string" && folder.charAt(0) === "/" && !isConstanceWorktree(folder) && !isPluginFolder(folder) && folders.indexOf(folder) < 0) folders.push(folder)
     }
     Object.keys(folderActivityByPath()).forEach(add)
     folderUsageRecords.forEach(function(record) { if (record && typeof record === "object") add(record.folder) })
@@ -106,6 +153,7 @@ Item {
     folderPickerScan.running = true
   }
   function ensureVisibleStartFolder() {
+    if (isPluginFolder(squadRepo)) squadRepo = ""
     if (!agentHereOpen || squadNewName !== "" || squadRepo === root.home) return
     if (squadRepo !== "" && (squadRepos.indexOf(squadRepo) >= 0 || folderPickerByFolder[squadRepo])) return
     var folders = startFolderRepos()
@@ -249,8 +297,9 @@ Item {
     command: ["bash", root.pluginDir + "/bin/list-repos.sh"]
     stdout: StdioCollector {
       onStreamFinished: {
-        var list = String(text).split("\n").filter(function(l) { return l.trim() !== "" })
+        var list = pickersLogic.recentRepoList(text)
         root.squadRepos = list
+        if (pickersLogic.isPluginFolder(root.squadRepo)) root.squadRepo = ""
         if (root.squadRepo === "" && root.squadNewName === "" && list.length > 0) root.squadRepo = list[0]   // the last one used
         root.refreshFolderPickerScan(true)
         root.ensureVisibleStartFolder()
@@ -346,17 +395,10 @@ Item {
         try {
           var data = JSON.parse(String(folderPickerScanOut.text || ""))
           if (!data || !Array.isArray(data.folders)) throw new Error("invalid folder picker scan")
-          var entries = [], byFolder = ({}), groups = ({})
-          data.folders.forEach(function(entry) {
-            if (!entry || typeof entry.folder !== "string" || entry.folder.charAt(0) !== "/") return
-            entries.push(entry)
-            byFolder[entry.folder] = entry
-            groups[entry.folder] = entry.folder
-            ;(entry.sources || []).forEach(function(source) { if (typeof source === "string") groups[source] = entry.folder })
-          })
-          root.folderPickerEntries = entries
-          root.folderPickerByFolder = byFolder
-          root.folderPickerGroups = groups
+          var scanned = pickersLogic.pickerScanEntries(data)
+          root.folderPickerEntries = scanned.entries
+          root.folderPickerByFolder = scanned.byFolder
+          root.folderPickerGroups = scanned.groups
           root.folderPickerReady = true
           root.folderActionError = ""
           root.ensureVisibleStartFolder()
@@ -396,6 +438,7 @@ Item {
     command: ["zenity", "--file-selection", "--directory", "--title=Choose a folder", "--filename=" + root.home + "/Projects/"]
     // A folder picked here joins the list (selected, with its check mark), so the pick is visible and Start/Run are ready.
     stdout: StdioCollector { onStreamFinished: { var p = String(text).trim(); if (p !== "") {
+      if (pickersLogic.isPluginFolder(p)) { root.folderActionError = "That folder is the live plugin; pick a project folder instead."; return }
       if (root.squadRepos.indexOf(p) < 0) root.squadRepos = [p].concat(root.squadRepos)
       root.squadRepo = p; root.squadNewName = ""
       root.refreshFolderPickerScan(true)

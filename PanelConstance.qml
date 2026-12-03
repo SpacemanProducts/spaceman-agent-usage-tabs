@@ -1,5 +1,7 @@
 import QtQuick
 import QtQuick.Controls
+import Quickshell
+import Quickshell.Io
 import qs.Commons
 import qs.Ui
 import "panel/widgets"
@@ -32,6 +34,76 @@ Column {
   property alias goalArea: goalArea
   property alias constanceInstanceSwitcher: constanceInstanceSwitcher
   property alias milkArea: milkArea
+
+  // A goal whose folder is the live plugin folder can never start:
+  // constance.mjs resolveDir refuses it. bin/constance-pluginwarn.mjs scans
+  // every Constance instance's saved and queued goals; the Process below feeds
+  // the calm warning line; the
+  // folder picker itself never offers the plugin folder (PanelPickersLogic's
+  // isPluginFolder), and if one is picked anyway the Start button hides behind
+  // the same warning.
+  property var pluginDirGoalRows: []
+  // The same rule as PanelPickersLogic.qml's isPluginFolder / bin/scratch-root.mjs
+  // insidePluginsDir: the plugin dir itself or anything under a plugins dir.
+  function isPluginFolder(folder) {
+    if (typeof folder !== "string" || folder.charAt(0) !== "/") return false
+    var norm = folder.replace(/\/+$/, "") || "/"
+    if (/(^|\/)\.config\/omarchy\/plugins(\/|$)/.test(norm)) return true
+    var roots = []
+    var pd = String(root.pluginDir || "").replace(/\/+$/, "")
+    if (pd !== "") {
+      roots.push(pd)
+      var parent = pd.substring(0, pd.lastIndexOf("/"))
+      if (/(^|\/)plugins$/.test(parent)) roots.push(parent)
+    }
+    var home = String(root.home || "")
+    if (home !== "") roots.push(home + "/.config/omarchy/plugins")
+    var xdg = Quickshell.env("XDG_CONFIG_HOME") || ""
+    if (xdg !== "") roots.push(String(xdg).replace(/\/+$/, "") + "/omarchy/plugins")
+    for (var i = 0; i < roots.length; i++) {
+      var r = roots[i]
+      if (norm === r || norm.indexOf(r + "/") === 0) return true
+    }
+    return false
+  }
+  function pickedFolderIsPlugin() {
+    if (root.squadNewName !== "") return false
+    return isPluginFolder(root.squadRepo !== "" ? root.squadRepo : root.home)
+  }
+  function pluginWarnText(row) {
+    var what = row && row.kind === "queue" ? "Queued goal" : "Goal"
+    var inst = row && row.instance ? String(row.instance) : ""
+    return what + " in Constance " + inst + " points at the plugin folder; it won't start. Pick a project folder."
+  }
+  readonly property string pluginDirGoalWarning: {
+    if (pluginDirGoalRows.length > 0) {
+      var t = pluginWarnText(pluginDirGoalRows[0])
+      if (pluginDirGoalRows.length > 1) t += " (+" + (pluginDirGoalRows.length - 1) + " more)"
+      return t
+    }
+    return pickedFolderIsPlugin() ? "That folder is the live plugin; it won't start. Pick a project folder." : ""
+  }
+  Process {
+    id: pluginWarnRunner
+    command: ["node", root.pluginDir + "/bin/constance-pluginwarn.mjs", "--json"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          var rows = JSON.parse(String(text || ""))
+          constancePanel.pluginDirGoalRows = Array.isArray(rows) ? rows : []
+        } catch (e) { constancePanel.pluginDirGoalRows = [] }
+      }
+    }
+  }
+  // Re-scan while her screen is open so a goal added or removed elsewhere
+  // doesn't leave a stale warning.
+  Timer {
+    interval: 15000
+    repeat: true
+    running: root.constanceOpen
+    triggeredOnStart: true
+    onTriggered: if (!pluginWarnRunner.running) pluginWarnRunner.running = true
+  }
 
   Row {
     id: constanceHead
@@ -232,6 +304,7 @@ Column {
         spacing: Style.space(10)
         Rectangle {
           id: goTile
+          visible: !constancePanel.pickedFolderIsPlugin()
           readonly property bool ready: goalArea.text.trim() !== "" && !constanceStarter.running && !constanceGoalsRunner.running
           width: parent.width - practiceToggle.width - parent.spacing
           height: goLabel.implicitHeight + Style.space(20)
@@ -324,6 +397,16 @@ Column {
       maximumLineCount: 1
       text: root.constanceReadError
       color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    Text {
+      visible: constancePanel.pluginDirGoalWarning !== ""
+      width: parent.width
+      textFormat: Text.PlainText
+      wrapMode: Text.WordWrap
+      text: constancePanel.pluginDirGoalWarning
+      color: root.amber
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
     }
