@@ -34,6 +34,7 @@ import { addInstance } from "./constance-addinstance.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
 import { findStuck, clearStuck, stuckReason } from "./constance-unreserve.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
+import { pluginDirGoals } from "./constance-pluginwarn.mjs";
 import { store, arg, out, fail, freshData, judged, paceNow, sparePlan, readData, readHistory, asAccepted, readSettings, STATE, writeAtomic } from "./constance-ctx.mjs";
 
 // reviews.json / remote-status.txt live in her state dir; both were one-line
@@ -280,7 +281,18 @@ function unreserveCmd() {
   out("Run `unreserve --yes` to stop them and free their files.");
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|unreserve|stop|recover";
+// `plugin-dir-goals [--json]`: every Constance instance's saved or queued
+// goals whose folder is the live plugin folder (constance-pluginwarn.mjs).
+// They can never start — resolveDir refuses them — so the panel warns instead
+// of offering a start. Read-only, and instance-free: it scans A, B and C.
+function pluginDirGoalsCmd() {
+  const rows = pluginDirGoals();
+  if (process.argv.includes("--json")) { out(rows); return; }
+  if (!rows.length) { out("No goals point at the plugin folder."); return; }
+  out(rows.map((r) => `Constance ${r.instance}: ${r.kind === "queue" ? "queued goal" : "goal"} ${r.id} — ${r.dir}`).join("\n"));
+}
+
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|unreserve|plugin-dir-goals|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -333,6 +345,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "recover") h("recover")();
   else if (cmd === "levels") levelsCmd();
   else if (cmd === "unreserve") unreserveCmd();
+  else if (cmd === "plugin-dir-goals") pluginDirGoalsCmd();
   else fail(USAGE);
 }
 
