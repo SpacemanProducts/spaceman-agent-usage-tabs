@@ -884,7 +884,7 @@ Column {
     PanelSectionHeader { width: parent.width; visible: root.constanceActive || root.constanceLastOpen; text: "REPORTS" }
 
     // The big leverage tile: free-worker tokens per 1% of her session,
-    // colored against the 5M target; "—" until the meter can measure.
+    // colored against the 10M target; "—" until the meter can measure.
     Rectangle {
       visible: root.constanceActive || root.constanceLastOpen
       width: parent.width
@@ -915,7 +915,7 @@ Column {
         anchors.top: levNum.bottom
         anchors.topMargin: Style.space(2)
         textFormat: Text.PlainText
-        text: "Devin tokens per 1% of session · target 5M"
+        text: "Devin tokens per 1% of session · target 10M"
         color: root.dim
         font.family: root.fontFamily
         font.pixelSize: Style.font.caption
