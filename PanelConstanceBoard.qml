@@ -13,6 +13,22 @@ Column {
   readonly property var panelRoot: root
   property var keyCatcher
   property var goalArea
+  // The tokens-per-1% trend across finished goals (status.goalTrend — the
+  // kind:"goal" records bin/constance-outcomes.mjs appends): the last ~10
+  // measurable goals as "4.1M -> 6.3M", the 10M target appended. Empty until a
+  // goal's leverage could be measured.
+  readonly property string goalTrendText: {
+    var t = root.constance && root.constance.goalTrend
+    var vals = t && Array.isArray(t.perPct) ? t.perPct : []
+    var parts = []
+    for (var i = 0; i < vals.length; i++) {
+      var n = Number(vals[i])
+      if (isFinite(n)) parts.push(root.fmtTokens(n))
+    }
+    if (parts.length === 0) return ""
+    var target = t && isFinite(Number(t.target)) ? ", target " + root.fmtTokens(Number(t.target)) : ""
+    return "Tokens per 1%: " + parts.join(" -> ") + target
+  }
   // judge() flags an installed, signed-in agent whose only blocker is a settings
   // switch with needsSetting {why, setting}: those stay visible under NEEDS A
   // SETTING instead of the collapsed CAN'T USE list (constanceGroups.cant minus them).
@@ -861,6 +877,19 @@ Column {
       }
       PanelToolTip { visible: sbTotalsArea.containsMouse && sbTotals.tipText !== ""; text: sbTotals.tipText; fontFamily: root.fontFamily }
     }
+  }
+
+  // The tokens-per-1% trend across finished goals: one small calm line, hidden
+  // until at least one goal's leverage could be measured.
+  Text {
+    visible: goalTrendText !== ""
+    width: parent.width
+    textFormat: Text.PlainText
+    wrapMode: Text.WordWrap
+    text: goalTrendText
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
   }
 
   // History: past goals over the days, newest first.

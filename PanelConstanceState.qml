@@ -313,7 +313,7 @@ Item {
     return Number(l.vsTarget) >= 1 ? root.green : root.amber
   }
   // The big leverage tile under Now: free-worker tokens per 1% of her session,
-  // colored against the 5M target (green >= 5M, amber >= 2.5M, red below; gray "—" until measurable).
+  // colored against the 10M target (green >= 10M, amber >= 5M, red below; gray "—" until measurable).
   readonly property string constanceLeverageTileText: {
     var p = root.constanceLeverage ? Number(root.constanceLeverage.perPct) : NaN
     return isFinite(p) ? root.fmtTokens(p) : "—"
@@ -321,8 +321,8 @@ Item {
   readonly property color constanceLeverageTileColor: {
     var p = root.constanceLeverage ? Number(root.constanceLeverage.perPct) : NaN
     if (!isFinite(p)) return root.dim
-    if (p >= 5e6) return root.green
-    if (p >= 2.5e6) return root.amber
+    if (p >= 10e6) return root.green
+    if (p >= 5e6) return root.amber
     return root.red
   }
   // The Milk Opus slider (settings.json constanceMilk, 0..100 snapping to the five

@@ -10,6 +10,12 @@
 // including jobs still waiting on a review when the goal ended). seconds,
 // tokens and model stay null when the job never recorded them.
 //
+// A finished goal also leaves one kind:"goal" line — { kind, goalId, finishedAt,
+// perPct, tokens, sessionPct, at } — the free agents' tokens per 1% of the
+// Lead Chef's session window (goalOutcome below), appended once per goal. Goal
+// lines carry no job `id`, so readOutcomes, outcomeToJob and the scoreboard
+// never see them as jobs; readGoalOutcomes is their reader.
+//
 // recordOutcomes is idempotent by job id: a job already logged with the same
 // outcome is skipped; a job whose outcome changed gets a newer line appended
 // (the log is append-only) and readOutcomes keeps the latest line per id.
@@ -26,6 +32,8 @@ import path from "node:path";
 import { readLog as readJobLog } from "./constance-joblog.mjs";
 import { stateDir as jobsStateDir } from "./constance-jobs.mjs";
 import { INSTANCES, stateDir as instStateDir } from "./constance-instances.mjs";
+import { sessionSpent, readSamples, leverage } from "./constance-leverage.mjs";
+import { tokenMeter } from "./constance-tokens.mjs";
 
 export const OUTCOMES_FILE = "outcomes.jsonl";
 export const outcomesFile = (stateDir) => path.join(stateDir, OUTCOMES_FILE);
@@ -94,7 +102,8 @@ function readLines(file) {
 
 // Every outcome on record, one per job id — the latest line wins, so a job
 // whose status changed after its first record reads back with the newest
-// result. Missing/unreadable file is an empty log, not an error.
+// result. Missing/unreadable file is an empty log, not an error. Goal records
+// (kind:"goal", no job id) are skipped here — readGoalOutcomes reads those.
 export function readOutcomes(stateDir) {
   const byId = new Map();
   for (const r of readLines(outcomesFile(stateDir))) {
@@ -104,10 +113,56 @@ export function readOutcomes(stateDir) {
   return [...byId.values()];
 }
 
+// Every goal record on file, one per goalId — the latest line wins, same rule
+// as readOutcomes, ordered by finishedAt for the panel's trend line.
+export function readGoalOutcomes(stateDir) {
+  const byId = new Map();
+  for (const r of readLines(outcomesFile(stateDir))) {
+    if (!r || r.kind !== "goal" || r.goalId == null) continue;
+    byId.set(String(r.goalId), r);
+  }
+  return [...byId.values()].sort((a, b) => (num(a.finishedAt) ?? 0) - (num(b.finishedAt) ?? 0));
+}
+
+// The samples file the live leverage meter writes — the same one statusview's
+// leverageFile()/leverageView() reads, so a finished goal's perPct is computed
+// from exactly the readings the panel showed while it ran.
+const LEVERAGE_SAMPLES = "leverage.jsonl";
+
+// The goal-level line for one ended goal, or null when there is nothing honest
+// to record: no id, no finish time (a goal that never really ended), already on
+// record, or a practice run (every job a "(practice run" dry run — the
+// scoreboard never counts those either). perPct is the free agents' tokens per
+// 1% of the Lead Chef's session spent inside the goal's own [startedAt,
+// finishedAt] window, computed exactly like the live leverage meter
+// (constance-leverage.mjs sessionSpent/readSamples/leverage); it stays null
+// when too little of her session was spent to measure. tokens stays null when
+// every launched job's count is unknown — the same rule boardView applies.
+function goalOutcome(stateDir, g, jobs) {
+  if (!g || g.id == null) return null;
+  const finishedAt = firstNum(g.finishedAt, g.endedAt, g.stoppedAt);
+  if (finishedAt === null) return null;
+  const mine = (Array.isArray(jobs) ? jobs : []).filter((j) => j && j.goal === g.id);
+  if (mine.length && mine.every(isPractice)) return null;
+  for (const r of readLines(outcomesFile(stateDir))) {
+    if (r && r.kind === "goal" && String(r.goalId) === String(g.id)) return null;
+  }
+  const gm = tokenMeter({ jobs, goal: g, records: [] }).goal;
+  const tokens = gm && (gm.total > 0 || gm.cantTell === 0) ? gm.total : null;
+  const since = num(g.startedAt);
+  const samples = readSamples(path.join(stateDir, LEVERAGE_SAMPLES), since)
+    .filter((s) => { const at = num(s && s.at); return at !== null && at <= finishedAt; });
+  const sessionPct = sessionSpent(samples);
+  const perPct = leverage({ tokens, spentPct: sessionPct }).perPct;
+  return { kind: "goal", goalId: g.id, finishedAt, perPct, tokens, sessionPct };
+}
+
 // Append one outcome line per finished job in `jobs` that isn't already logged
-// with the same outcome. `goal` is the goal those jobs belonged to (its id is
-// stamped on lines whose job doesn't carry one); a still-running/paused goal
-// records nothing — its jobs aren't final yet. Returns { added }.
+// with the same outcome, plus — once per ended goal — its kind:"goal" record
+// (goalOutcome). `goal` is the goal those jobs belonged to (its id is stamped
+// on lines whose job doesn't carry one); a still-running/paused goal records
+// nothing — its jobs aren't final yet. Returns { added }: every line appended,
+// the goal record counting as one.
 export function recordOutcomes(stateDir, jobs, goal, now = Date.now()) {
   const g = goal && typeof goal === "object" ? goal : null;
   if (g && ["running", "paused"].includes(g.status)) return { added: 0 };
@@ -120,17 +175,19 @@ export function recordOutcomes(stateDir, jobs, goal, now = Date.now()) {
     seen.add(String(rec.id));
     recs.push(rec);
   }
-  if (!recs.length) return { added: 0 };
+  const stamp = Number.isFinite(now) ? now : Date.now();
   const existing = new Map(readOutcomes(stateDir).map((o) => [String(o.id), o]));
   const fresh = recs.filter((r) => {
     const prev = existing.get(String(r.id));
     return !prev || !sameOutcome(prev, r);
   });
-  if (!fresh.length) return { added: 0 };
+  const goalLine = goalOutcome(stateDir, g, list);
+  if (!fresh.length && !goalLine) return { added: 0 };
   fs.mkdirSync(stateDir, { recursive: true });
-  const stamp = Number.isFinite(now) ? now : Date.now();
-  fs.appendFileSync(outcomesFile(stateDir), fresh.map((r) => JSON.stringify({ ...r, at: stamp }) + "\n").join(""));
-  return { added: fresh.length };
+  const lines = fresh.map((r) => JSON.stringify({ ...r, at: stamp }) + "\n");
+  if (goalLine) lines.push(JSON.stringify({ ...goalLine, at: stamp }) + "\n");
+  fs.appendFileSync(outcomesFile(stateDir), lines.join(""));
+  return { added: fresh.length + (goalLine ? 1 : 0) };
 }
 
 // An outcome line as a jobs.json-shaped entry the scoreboard can tally:
@@ -138,7 +195,7 @@ export function recordOutcomes(stateDir, jobs, goal, now = Date.now()) {
 // run time is finishedAt - startedAt, tokens -> { n }. Model stays absent
 // when unrecorded so the scoreboard's "unknown" row and notes apply.
 export function outcomeToJob(o) {
-  if (!o || o.id == null) return null;
+  if (!o || o.id == null || o.kind === "goal") return null;
   const finishedAt = num(o.finishedAt);
   const seconds = num(o.seconds);
   return {

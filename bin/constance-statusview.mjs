@@ -22,6 +22,7 @@ import { memoryOf } from "./constance-handoff.mjs";
 import { readWeekState, writeWeekState, weekStatus } from "./constance-weekwire.mjs";
 import { scoreRows, readScorecard, sizeHint, scoreLine } from "./constance-scorecard.mjs";
 import { scoreboard, RANGES, RANGE_LABELS } from "./constance-scoreboard.mjs";
+import { readGoalOutcomes } from "./constance-outcomes.mjs";
 import { useItOrLoseItOn } from "./constance-spare.mjs";
 import { addSample, readSamples, sessionSpent, leverage, TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { readMilk, milkPolicy, milkStep, MILK_STEPS } from "./constance-milk.mjs";
@@ -261,6 +262,18 @@ export function leverageView(s, tokens) {
   return leverage({ tokens: tokens ?? null, spentPct: sessionSpent(readSamples(leverageFile(), s.goal?.startedAt)) });
 }
 
+// The per-goal leverage trend for the board's calm line: the last ~10 finished
+// goals' free-agent tokens per 1% of her session (the kind:"goal" records
+// constance-outcomes.mjs appends), plus the 10M target. Only goals whose perPct
+// could be measured appear — an unmeasurable goal has no number to trend. A
+// missing or broken outcomes file yields an empty trend, never a thrown status.
+function goalTrendView() {
+  try {
+    const goals = readGoalOutcomes(store.dir).slice(-10);
+    return { perPct: goals.map((g) => g.perPct).filter((n) => Number.isFinite(n)), target: TARGET_PER_PCT };
+  } catch { return { perPct: [], target: TARGET_PER_PCT }; }
+}
+
 // wall.json as stored, expiry ignored: resumePlan needs the stated reset time
 // even in the minute after it (readWall returns null there).
 export function wallJson() {
@@ -430,7 +443,7 @@ export function statusPayload() {
   try { hostLevels = hostLevelsView(readSettings()); }
   catch (e) { hostLevelsError = String(e?.message || e); }
   return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
-    leverage: leverageView(s, tv.goal?.total ?? null), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
+    leverage: leverageView(s, tv.goal?.total ?? null), goalTrend: goalTrendView(), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
     hostLevels, hostLevelsError,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
 }
