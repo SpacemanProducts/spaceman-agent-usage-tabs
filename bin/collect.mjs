@@ -43,6 +43,7 @@ import { readDshUsage } from "./dsh-usage.mjs";
 import { readMcodeUsage } from "./mcode-usage.mjs";
 import { readKiloUsage } from "./kilo-usage.mjs";
 import { readFreebuffUsage } from "./freebuff-usage.mjs";
+import { resolveLogin as resolveClaudeLogin, LOGIN_EXPIRED_STATUS } from "./claude-login.mjs";
 import { detectAll } from "./plan-signals.mjs";
 import { needsRecheck, applyPick } from "./plan-detect.mjs";
 import { loadCatalog as loadModelCatalog } from "./model-catalog.mjs";
@@ -201,14 +202,39 @@ function claudeTranscripts() {
 }
 
 const CLAUDE_MIN_INTERVAL_MS = 5 * 60 * 1000;
+// The Claude login is claude's own. We only read .credentials.json; when its
+// expiresAt has passed and the reading is stale we let the CLI renew it by
+// running the smallest headless call (`claude auth status` only reports and
+// `auth login` is interactive; `--max-turns` does not exist). Throttled to
+// once per 10 minutes via a stamp file in the collector's state dir.
+const CLAUDE_CREDS = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), ".credentials.json");
+const CLAUDE_RENEW_FILE = path.join(OUT_DIR, "claude-login.json");
+const claudeRenewState = {
+  get() { try { return Number(JSON.parse(fs.readFileSync(CLAUDE_RENEW_FILE, "utf8")).at) || 0; } catch { return 0; } },
+  set(ms) { try { fs.mkdirSync(OUT_DIR, { recursive: true }); fs.writeFileSync(CLAUDE_RENEW_FILE, JSON.stringify({ at: ms })); } catch {} },
+};
+function kickClaudeLogin() {
+  const env = { ...ENV };
+  delete env.DISPLAY; delete env.WAYLAND_DISPLAY;
+  spawnSync("claude", ["-p", "ok", "--model", "haiku"], { env, stdio: "ignore", timeout: 45000 });
+}
+const readClaudeOAuth = () => {
+  const c = readJson(CLAUDE_CREDS())?.claudeAiOauth;
+  return c?.accessToken ? { accessToken: c.accessToken, expiresMs: Number(c.expiresAt) } : null;
+};
 async function claudeLimits(previous) {
   // Anthropic rate-limits this endpoint; panel opens must not each hit it.
   // (A cached window whose reset time has passed is stale: fetch again.)
   if (previous?.limitsFetchedAt && Date.now() - previous.limitsFetchedAt < CLAUDE_MIN_INTERVAL_MS && (previous.limits || []).length && !anyPassed(previous.limits))
     return { limits: previous.limits, plan: previous.plan || "", resets: previous.resets || null, status: "", fetchedAt: previous.limitsFetchedAt };
-  const creds = readJson(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), ".credentials.json"))?.claudeAiOauth;
+  let creds = readJson(CLAUDE_CREDS())?.claudeAiOauth;
   if (!creds?.accessToken) return { status: "Not signed in — run `claude` to log in." };
-  if (creds.expiresAt && creds.expiresAt < Date.now()) return { ...stale(previous), status: "Sign-in expired — open Claude Code once to refresh." };
+  if (creds.expiresAt && creds.expiresAt < Date.now()) {
+    const resolved = resolveClaudeLogin({ read: readClaudeOAuth, kick: kickClaudeLogin, state: claudeRenewState });
+    creds = readJson(CLAUDE_CREDS())?.claudeAiOauth;
+    if (resolved.expired || !creds?.accessToken || (creds.expiresAt && creds.expiresAt < Date.now()))
+      return { ...stale(previous), loginExpired: true, status: LOGIN_EXPIRED_STATUS };
+  }
   try {
     const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
       headers: { Authorization: `Bearer ${creds.accessToken}`, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "agent-usage-tabs" },
@@ -307,7 +333,7 @@ for (const a of AGENTS) {
   if (a.id === "claude") {
     const { byModel, byDay } = claudeTranscripts();
     const lim = await claudeLimits(prevAgent("claude"));
-    Object.assign(out, { plan: lim.plan || "", limits: lim.limits || [], status: lim.status || "", models: modelRows(byModel), modelScope: "last 7 days", days: daysFrom(byDay), limitsFetchedAt: lim.fetchedAt || 0, resets: lim.resets || null,
+    Object.assign(out, { plan: lim.plan || "", limits: lim.limits || [], status: lim.status || "", models: modelRows(byModel), modelScope: "last 7 days", days: daysFrom(byDay), limitsFetchedAt: lim.fetchedAt || 0, resets: lim.resets || null, loginExpired: lim.loginExpired === true,
       signedIn: fs.existsSync(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), ".credentials.json")) });
     // Used here but no plan login we can read (an API-key login, or credentials kept elsewhere): say that, not "not signed in".
     if (!out.limits.length && /^Not signed in/.test(out.status) && Object.keys(byModel).length)
