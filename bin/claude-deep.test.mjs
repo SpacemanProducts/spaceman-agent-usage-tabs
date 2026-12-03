@@ -301,7 +301,7 @@ const prevData = (limits, fetchedAt, extra = {}) => ({
 // ---- E2E 3: expired token -> early return, fetch never happens
 {
   const { claude, fetchCalls } = runCollect("expired", { creds: goodCreds({ expiresAt: Date.now() - 1000 }) });
-  assert.equal(claude.status, "Sign-in expired — open Claude Code once to refresh.");
+  assert.equal(claude.status, "Claude sign-in expired: open Claude Code once");
   assert.deepEqual(claude.limits, []);
   assert.equal(claude.signedIn, true);
   assert.equal(usageCalls(fetchCalls).length, 0, "expired creds return before fetch");

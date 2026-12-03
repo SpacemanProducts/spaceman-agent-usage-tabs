@@ -61,7 +61,7 @@ stub("secret-tool", "exit 1");
 for (const c of ["notify-send", "omarchy-agent-usage-update", "agy", "grok", "opencode", "devin", "kiro-cli", "kilo", "codex", "amp", "gh"]) stub(c);
 const r = spawnSync(process.execPath, [path.join(here, "collect.mjs"), "--volume", "0", "--notify", "100"], {
   encoding: "utf8", timeout: 60000,
-  env: { PATH: stubBin, HOME: tmp, XDG_STATE_HOME: path.join(tmp, "state"), XDG_CONFIG_HOME: path.join(tmp, "config") },
+  env: { PATH: stubBin, HOME: tmp, XDG_STATE_HOME: path.join(tmp, "state"), XDG_CONFIG_HOME: path.join(tmp, "config"), CONSTANCE_NO_SYSTEM_PATH: "1" },
 });
 const dataFile = path.join(tmp, "state/omarchy/agent-usage-tabs/data.json");
 assert.ok(fs.existsSync(dataFile), "the collector wrote data.json: " + String(r.stderr || r.error).slice(0, 300));
