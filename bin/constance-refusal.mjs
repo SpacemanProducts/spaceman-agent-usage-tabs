@@ -18,6 +18,8 @@
 // the provider's wording. Those error-event payloads are scanned first, ahead
 // of the raw log, so the API's own sentence wins over anything else on screen.
 
+import { braceDepth } from "./brace-depth.mjs";
+
 const MIN = 60e3, HOUR = 60 * MIN, DAY = 24 * HOUR;
 
 // First match wins inside each group; groups are tried in this order, so a
@@ -76,22 +78,6 @@ function statedUntil(text, now) {
   m = /\bretry[- ]after\b[^\d]{0,20}(\d+)/i.exec(s);
   if (m) return now + (+m[1]) * 1000;
   return null;
-}
-
-// Depth of a JSON fragment's open {/[ brackets, ignoring string contents —
-// same tolerant-doc trick as bin/kilo-free.mjs costCheck().
-function braceDepth(s) {
-  let depth = 0, str = false, esc = false;
-  for (const ch of s) {
-    if (str) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') str = false;
-    } else if (ch === '"') str = true;
-    else if (ch === "{" || ch === "[") depth++;
-    else if (ch === "}" || ch === "]") depth--;
-  }
-  return str ? null : depth;
 }
 
 function* records(obj) {
