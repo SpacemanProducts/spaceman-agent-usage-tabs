@@ -209,14 +209,47 @@ const CLAUDE_MIN_INTERVAL_MS = 5 * 60 * 1000;
 // once per 10 minutes via a stamp file in the collector's state dir.
 const CLAUDE_CREDS = () => path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), ".credentials.json");
 const CLAUDE_RENEW_FILE = path.join(OUT_DIR, "claude-login.json");
+const CLAUDE_ATTEMPT_RESULTS = new Set(["renewed", "still-expired", "failed", "no-cli"]);
+const readRenewFile = () => {
+  try { const j = JSON.parse(fs.readFileSync(CLAUDE_RENEW_FILE, "utf8")); return j && typeof j === "object" ? j : null; } catch { return null; }
+};
+// The throttle is measured from the last real attempt, not from the last
+// decision: fresh/no-login records carry the previous attempt forward as
+// lastAttempt, and cooldown records point at it too.
 const claudeRenewState = {
-  get() { try { return Number(JSON.parse(fs.readFileSync(CLAUDE_RENEW_FILE, "utf8")).at) || 0; } catch { return 0; } },
+  get() {
+    const j = readRenewFile();
+    if (!j) return 0;
+    if (j.result === "cooldown" || j.result === "fresh" || j.result === "no-login")
+      return Number(j.lastAttempt?.at) || 0;
+    return Number(j.at) || 0; // attempt outcomes, and bare in-flight stamps
+  },
   set(ms) { try { fs.mkdirSync(OUT_DIR, { recursive: true }); fs.writeFileSync(CLAUDE_RENEW_FILE, JSON.stringify({ at: ms })); } catch {} },
 };
+// Every renewal decision is recorded as {at, result, detail} (plus lastAttempt
+// when an earlier attempt is still the most recent one) so doctor and the
+// panel can read the outcome; credentials themselves stay read-only.
+function recordLoginRenew(result, detail = "") {
+  const prev = readRenewFile();
+  const lastAttempt = prev && (CLAUDE_ATTEMPT_RESULTS.has(prev.result)
+    ? { at: prev.at, result: prev.result, detail: prev.detail || "" }
+    : prev.lastAttempt || null);
+  const rec = { at: Date.now(), result, detail: String(detail || "").slice(0, 200) };
+  if (lastAttempt) rec.lastAttempt = lastAttempt;
+  try { fs.mkdirSync(OUT_DIR, { recursive: true }); fs.writeFileSync(CLAUDE_RENEW_FILE, JSON.stringify(rec)); } catch {}
+  return rec;
+}
 function kickClaudeLogin() {
   const env = { ...ENV };
   delete env.DISPLAY; delete env.WAYLAND_DISPLAY;
-  spawnSync("claude", ["-p", "ok", "--model", "haiku"], { env, stdio: "ignore", timeout: 45000 });
+  const r = spawnSync("claude", ["-p", "ok", "--model", "haiku"], { env, stdio: "ignore", timeout: 45000 });
+  if (r.error) {
+    if (r.error.code === "ENOENT") return { ok: false, noCli: true, detail: "claude is not on PATH" };
+    const msg = String(r.error.message || r.error);
+    return { ok: false, detail: /timed out/i.test(msg) ? "claude run timed out" : msg.slice(0, 120) };
+  }
+  if (r.status !== 0) return { ok: false, detail: r.signal ? `claude killed by ${r.signal}` : `claude exited ${r.status}` };
+  return { ok: true };
 }
 const readClaudeOAuth = () => {
   const c = readJson(CLAUDE_CREDS())?.claudeAiOauth;
@@ -226,14 +259,24 @@ async function claudeLimits(previous) {
   // Anthropic rate-limits this endpoint; panel opens must not each hit it.
   // (A cached window whose reset time has passed is stale: fetch again.)
   if (previous?.limitsFetchedAt && Date.now() - previous.limitsFetchedAt < CLAUDE_MIN_INTERVAL_MS && (previous.limits || []).length && !anyPassed(previous.limits))
-    return { limits: previous.limits, plan: previous.plan || "", resets: previous.resets || null, status: "", fetchedAt: previous.limitsFetchedAt };
+    return { limits: previous.limits, plan: previous.plan || "", resets: previous.resets || null, status: "", fetchedAt: previous.limitsFetchedAt, loginRenew: readRenewFile() };
   let creds = readJson(CLAUDE_CREDS())?.claudeAiOauth;
-  if (!creds?.accessToken) return { status: "Not signed in — run `claude` to log in." };
+  let loginRenew = null;
+  if (!creds?.accessToken) {
+    const resolved = resolveClaudeLogin({ read: readClaudeOAuth, kick: kickClaudeLogin, state: claudeRenewState });
+    loginRenew = recordLoginRenew(resolved.result || "no-login",
+      fs.existsSync(CLAUDE_CREDS()) ? "credentials file has no access token" : "no .credentials.json");
+    return { status: "Not signed in — run `claude` to log in.", loginRenew };
+  }
   if (creds.expiresAt && creds.expiresAt < Date.now()) {
     const resolved = resolveClaudeLogin({ read: readClaudeOAuth, kick: kickClaudeLogin, state: claudeRenewState });
     creds = readJson(CLAUDE_CREDS())?.claudeAiOauth;
+    loginRenew = recordLoginRenew(resolved.result || "failed",
+      resolved.detail || (resolved.result === "cooldown" ? "last attempt under 10 minutes ago" : ""));
     if (resolved.expired || !creds?.accessToken || (creds.expiresAt && creds.expiresAt < Date.now()))
-      return { ...stale(previous), loginExpired: true, status: LOGIN_EXPIRED_STATUS };
+      return { ...stale(previous), loginExpired: true, status: LOGIN_EXPIRED_STATUS, loginRenew };
+  } else {
+    loginRenew = recordLoginRenew("fresh");
   }
   try {
     const res = await fetch("https://api.anthropic.com/api/oauth/usage", {
@@ -242,15 +285,15 @@ async function claudeLimits(previous) {
     });
     if (!res.ok) {
       if (res.status !== 429) diag.add("claude", `usage endpoint returned HTTP ${res.status}`, { status: res.status });
-      return { ...stale(previous), status: res.status === 429 ? "Rate limited — showing last known limits." : `Limits unavailable (HTTP ${res.status}).` };
+      return { ...stale(previous), status: res.status === 429 ? "Rate limited — showing last known limits." : `Limits unavailable (HTTP ${res.status}).`, loginRenew };
     }
     let j;
-    try { j = await res.json(); } catch (e) { diag.add("claude", "usage response was not valid JSON", { error: String(e.message || e) }); return { ...stale(previous), status: "Limits unavailable." }; }
+    try { j = await res.json(); } catch (e) { diag.add("claude", "usage response was not valid JSON", { error: String(e.message || e) }); return { ...stale(previous), status: "Limits unavailable.", loginRenew }; }
     const limits = parseClaudeLimits(j);
     if (!limits.length) diag.add("claude", "usage response had no session or weekly window", { keys: Object.keys(j || {}).slice(0, 20) });
     const plan = creds.subscriptionType ? creds.subscriptionType[0].toUpperCase() + creds.subscriptionType.slice(1) : "";
-    return { limits, plan, resets: parseClaudeResets(j), status: limits.length ? "" : "Limits unavailable.", fetchedAt: limits.length ? Date.now() : 0 };
-  } catch (e) { return { ...stale(previous), status: "Limits unavailable (network)." }; }
+    return { limits, plan, resets: parseClaudeResets(j), status: limits.length ? "" : "Limits unavailable.", fetchedAt: limits.length ? Date.now() : 0, loginRenew };
+  } catch (e) { return { ...stale(previous), status: "Limits unavailable (network).", loginRenew }; }
 }
 const stale = (prev) => (prev ? { limits: prev.limits || [], plan: prev.plan || "", resets: prev.resets || null, fetchedAt: prev.limitsFetchedAt || 0 } : {});
 
@@ -333,7 +376,7 @@ for (const a of AGENTS) {
   if (a.id === "claude") {
     const { byModel, byDay } = claudeTranscripts();
     const lim = await claudeLimits(prevAgent("claude"));
-    Object.assign(out, { plan: lim.plan || "", limits: lim.limits || [], status: lim.status || "", models: modelRows(byModel), modelScope: "last 7 days", days: daysFrom(byDay), limitsFetchedAt: lim.fetchedAt || 0, resets: lim.resets || null, loginExpired: lim.loginExpired === true,
+    Object.assign(out, { plan: lim.plan || "", limits: lim.limits || [], status: lim.status || "", models: modelRows(byModel), modelScope: "last 7 days", days: daysFrom(byDay), limitsFetchedAt: lim.fetchedAt || 0, resets: lim.resets || null, loginExpired: lim.loginExpired === true, loginRenew: lim.loginRenew || null,
       signedIn: fs.existsSync(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), ".credentials.json")) });
     // Used here but no plan login we can read (an API-key login, or credentials kept elsewhere): say that, not "not signed in".
     if (!out.limits.length && /^Not signed in/.test(out.status) && Object.keys(byModel).length)

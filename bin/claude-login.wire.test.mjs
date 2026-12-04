@@ -28,11 +28,15 @@ fs.symlinkSync(process.execPath, path.join(bin, "node"));
 const stub = (name, body) => { const p = path.join(bin, name); fs.writeFileSync(p, `#!/bin/sh\n${body}\n`); fs.chmodSync(p, 0o755); };
 stub("omarchy-agent-usage-update", "exit 0");
 stub("omarchy-agent-account-list", "echo '[]'");
-// The fake claude: logs its argv, and only "renews" when FAKE_CLAUDE_RENEW=1
-// by writing fresh credentials over the file the collector reads.
-stub("claude", `echo "$@" >> "$FAKE_CLAUDE_LOG"
+// The fake claude: logs its argv, only "renews" when FAKE_CLAUDE_RENEW=1 by
+// writing fresh credentials over the file the collector reads, and exits with
+// FAKE_CLAUDE_EXIT (default 0) so a failed run can be staged.
+const CLAUDE_STUB = `echo "$@" >> "$FAKE_CLAUDE_LOG"
 if [ "$FAKE_CLAUDE_RENEW" = "1" ]; then printf '%s' "$FAKE_CLAUDE_NEWCREDS" > "$FAKE_CLAUDE_CREDS"; fi
-exit 0`);
+exit "\${FAKE_CLAUDE_EXIT:-0}"`;
+const claudeBin = path.join(bin, "claude");
+stub("claude", CLAUDE_STUB);
+const restoreClaude = () => stub("claude", CLAUDE_STUB);
 
 const fetchStub = path.join(root, "fake-fetch.mjs");
 fs.writeFileSync(fetchStub, `import fs from "node:fs";
@@ -102,14 +106,26 @@ function scenario(name) {
   assert.equal(claude.loginExpired, true);
   assert.equal(claude.status, EXPIRED_STATUS);
   assert.equal(s.usageCalls(), 0, "no usage fetch while the login is dead");
-  assert.ok(fs.existsSync(path.join(s.outDir, "claude-login.json")), "renew stamp file in the collector state dir");
+  assert.equal(claude.loginRenew?.result, "still-expired", "ran ok but expiresAt still past");
+  assert.equal(typeof claude.loginRenew?.at, "number");
+  const renewFile = path.join(s.outDir, "claude-login.json");
+  assert.ok(fs.existsSync(renewFile), "renew stamp file in the collector state dir");
+  const rec = JSON.parse(fs.readFileSync(renewFile, "utf8"));
+  assert.equal(rec.result, "still-expired");
+  assert.equal(typeof rec.at, "number");
 
-  // B: a second run inside the cooldown does not run claude again.
+  // B: a second run inside the cooldown does not run claude again, and the
+  //    record says so while keeping the previous attempt readable.
   s.run(s.fetchEnv);
   assert.equal(s.claudeCalls(), 1, "throttled: claude not run twice within 10 minutes");
   const again = JSON.parse(fs.readFileSync(path.join(s.outDir, "data.json"), "utf8")).agents.find((a) => a.id === "claude");
   assert.equal(again.loginExpired, true);
   assert.equal(again.status, EXPIRED_STATUS);
+  assert.equal(again.loginRenew?.result, "cooldown");
+  const cooled = JSON.parse(fs.readFileSync(renewFile, "utf8"));
+  assert.equal(cooled.result, "cooldown");
+  assert.equal(cooled.lastAttempt?.result, "still-expired", "previous attempt kept as lastAttempt");
+  assert.equal(cooled.lastAttempt?.at, rec.at);
 }
 
 // ---- C: expired login, the CLI renews it -> normal reading resumes
@@ -118,6 +134,7 @@ function scenario(name) {
   fs.writeFileSync(s.credsFile, credsJson(PAST));
   const claude = s.run({ ...s.fetchEnv, FAKE_CLAUDE_RENEW: "1", FAKE_CLAUDE_NEWCREDS: renewedCreds });
   assert.equal(s.claudeCalls(), 1);
+  assert.equal(claude.loginRenew?.result, "renewed");
   assert.notEqual(claude.loginExpired, true, "flag cleared once the login is current");
   assert.equal(claude.status, "");
   assert.equal(claude.plan, "Pro");
@@ -131,6 +148,7 @@ function scenario(name) {
   fs.writeFileSync(s.credsFile, credsJson(FUTURE));
   const claude = s.run(s.fetchEnv);
   assert.equal(s.claudeCalls(), 0, "current login: claude never run");
+  assert.equal(claude.loginRenew?.result, "fresh");
   assert.notEqual(claude.loginExpired, true);
   assert.equal(claude.status, "");
   assert.equal(s.usageCalls(), 1);
@@ -155,6 +173,65 @@ function scenario(name) {
   assert.equal(s.usageCalls(), 0, "fresh cache: no fetch either");
   assert.equal(claude.status, "");
   assert.equal(claude.limits.length, 1);
+  assert.equal(claude.loginRenew ?? null, null, "no renew decision recorded yet");
+}
+
+// ---- F: no .credentials.json at all -> no-login, claude never run
+{
+  const s = scenario("no-login");
+  const claude = s.run(s.fetchEnv);
+  assert.equal(s.claudeCalls(), 0, "no login: claude never run");
+  assert.equal(claude.status, "Not signed in — run `claude` to log in.");
+  assert.equal(claude.signedIn, false);
+  assert.equal(claude.loginRenew?.result, "no-login");
+  assert.equal(s.usageCalls(), 0);
+  const rec = JSON.parse(fs.readFileSync(path.join(s.outDir, "claude-login.json"), "utf8"));
+  assert.equal(rec.result, "no-login");
+  assert.match(rec.detail, /no \.credentials\.json/);
+}
+
+// ---- G: claude on PATH for the installed check but the exec fails ENOENT
+//         (bad interpreter) -> no-cli, login still reported expired
+{
+  const s = scenario("no-cli");
+  fs.writeFileSync(s.credsFile, credsJson(PAST));
+  fs.writeFileSync(claudeBin, "#!/nonexistent-claude-interp-xyz\nexit 0\n");
+  fs.chmodSync(claudeBin, 0o755);
+  try {
+    const claude = s.run(s.fetchEnv);
+    assert.equal(claude.loginExpired, true);
+    assert.equal(claude.loginRenew?.result, "no-cli");
+    assert.match(claude.loginRenew?.detail || "", /not on PATH/);
+    const rec = JSON.parse(fs.readFileSync(path.join(s.outDir, "claude-login.json"), "utf8"));
+    assert.equal(rec.result, "no-cli");
+  } finally { restoreClaude(); }
+}
+
+// ---- H: expired login, claude exits non-zero -> failed with a short reason
+{
+  const s = scenario("failed");
+  fs.writeFileSync(s.credsFile, credsJson(PAST));
+  const claude = s.run({ ...s.fetchEnv, FAKE_CLAUDE_EXIT: "3" });
+  assert.equal(s.claudeCalls(), 1);
+  assert.equal(claude.loginExpired, true);
+  assert.equal(claude.loginRenew?.result, "failed");
+  assert.match(claude.loginRenew?.detail || "", /exited 3/);
+  const rec = JSON.parse(fs.readFileSync(path.join(s.outDir, "claude-login.json"), "utf8"));
+  assert.equal(rec.result, "failed");
+}
+
+// ---- I: a corrupt claude-login.json is ignored — the attempt still runs and
+//         the file is rewritten with a real record
+{
+  const s = scenario("corrupt-state");
+  fs.writeFileSync(s.credsFile, credsJson(PAST));
+  fs.writeFileSync(path.join(s.outDir, "claude-login.json"), "{not json!!!");
+  const claude = s.run(s.fetchEnv);
+  assert.equal(s.claudeCalls(), 1, "corrupt stamp does not block the attempt");
+  assert.equal(claude.loginRenew?.result, "still-expired");
+  const rec = JSON.parse(fs.readFileSync(path.join(s.outDir, "claude-login.json"), "utf8"));
+  assert.equal(rec.result, "still-expired");
+  assert.equal(typeof rec.at, "number");
 }
 
 console.log("claude-login.wire: all tests passed");
