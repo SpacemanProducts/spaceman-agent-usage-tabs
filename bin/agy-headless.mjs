@@ -116,22 +116,6 @@ export function checkModel(model, modelsText) {
   return { ok: false, id: null, why: `"${want}" not in \`agy models\`` };
 }
 
-// Depth of a JSON fragment's open {/[ brackets, ignoring string contents.
-// null when the fragment ends inside an unterminated string.
-function braceDepth(s) {
-  let depth = 0, str = false, esc = false;
-  for (const ch of s) {
-    if (str) {
-      if (esc) esc = false;
-      else if (ch === "\\") esc = true;
-      else if (ch === '"') str = false;
-    } else if (ch === '"') str = true;
-    else if (ch === "{" || ch === "[") depth++;
-    else if (ch === "}" || ch === "]") depth--;
-  }
-  return str ? null : depth;
-}
-
 // Finds every complete top-level JSON object in text and returns the LAST one
 // that parses, as {obj, start, end} with start/end bounding the object's raw
 // text span (end exclusive) inside the input. Tolerates leading log lines,

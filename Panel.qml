@@ -661,7 +661,7 @@ Panel {
     function testCelebration(): string { root.fireTest("claude"); return "ok" }
     function testWindow(window: string): string { root.fireTest("claude", "scheduled", window); return "ok" }
     function testWindowAutoOpen(window: string): string { root.autoCelebrate("claude"); root.fireTest("claude", "scheduled", window); return "ok" }
-    // Test hook: show exactly one screen: "main", "settings", "add" or "agent" (used to retake the README screenshots).
+    // Test hook: show exactly one screen: "main", "settings", "add", "agent", "constance", "week" or "welcome" (used to retake the README screenshots).
     function view(name: string): string { root.leaveSubView(); if (name === "settings") root.openSettings(); else if (name === "add") root.toggleAdd(); else if (name === "agent") root.toggleAgentHere(); else if (name === "constance") root.toggleConstance(); else if (name === "week") root.toggleWeekly(); else if (name === "welcome") root.welcomeOpen = true; return name }
     function settings(): string { if (root.settingsOpen) root.settingsOpen = false; else root.openSettings(); return root.settingsOpen ? "open" : "closed" }
     // Test hook: select a tab by agent id (used to retake the README screenshots).
