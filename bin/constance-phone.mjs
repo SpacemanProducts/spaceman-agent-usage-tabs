@@ -35,6 +35,8 @@
 //   { goal: { text, items: [{ n, text, state }], done, total, line } | null,
 //     jobs: { running, held, finished, other },
 //     paused: { owner: boolean, reason: string },
+//     queue: { goals: [{ id, text, dir, state }] } — state is "pending", or
+//       "waiting-owner" for a needsApproval goal still waiting on the laptop,
 //     pace: the pace() result { mode, reason, windows: [{ title, used, ... }] } }
 // deps (all injectable for tests):
 //   addGoal({ text, dir }) -> goal, pause() -> void, resume() -> void,
@@ -348,6 +350,8 @@ const PAGE = `<!doctype html>
     <button id="pause">Pause queue</button>
     <button id="resume">Resume queue</button>
   </div>
+  <h1>Queued goals</h1>
+  <ul id="queue"></ul>
   <h1>Queue a goal</h1>
   <textarea id="goal" placeholder="What should Constance work on?"></textarea>
   <input id="dir" placeholder="folder (optional, absolute under home)">
@@ -361,8 +365,26 @@ const PAGE = `<!doctype html>
   function refresh() {
     fetch("/api/status", { headers: auth(), cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
-      .then(function (s) { $("status").textContent = JSON.stringify(s, null, 2); })
+      .then(function (s) { $("status").textContent = JSON.stringify(s, null, 2); renderQueue(s); })
       .catch(function (e) { $("appErr").textContent = String(e); });
+  }
+  // Read-only: the queue is shown, never edited — starting, approving or
+  // reordering a goal stays on the laptop.
+  function renderQueue(s) {
+    var ul = $("queue");
+    ul.innerHTML = "";
+    var goals = (s && s.queue && s.queue.goals) || [];
+    if (!goals.length) {
+      var li = document.createElement("li");
+      li.textContent = "nothing queued";
+      ul.appendChild(li);
+      return;
+    }
+    goals.forEach(function (g) {
+      var li = document.createElement("li");
+      li.textContent = String(g.text || "") + " — " + String(g.state || "pending");
+      ul.appendChild(li);
+    });
   }
   function auth() { return { Authorization: "Bearer " + TOKEN }; }
   function post(url, body) {
@@ -588,11 +610,23 @@ async function main() {
         goal: goal ? { text: goal.text, items: list.items, done: list.done, total: list.total, line: list.line } : null,
         jobs: counts,
         paused: { owner: q.ownerPaused, reason: q.paused },
+        // The queued goals, read-only: the phone can see each one's text and
+        // state but has no route that approves, reorders or starts one.
+        queue: {
+          goals: q.goals.map((g) => ({
+            id: g.id,
+            text: g.text,
+            dir: g.dir,
+            state: g.needsApproval === true ? "waiting-owner" : "pending",
+          })),
+        },
         pace: paceNow(freshData()),
       };
     },
   };
-  const phone = startPhone({ stateDir: dir, settings, deps });
+  // CONSTANCE_PHONE_PORT overrides the default so tests can run `serve` on a
+  // free port instead of colliding on 8765.
+  const phone = startPhone({ stateDir: dir, settings, deps, port: Number(process.env.CONSTANCE_PHONE_PORT) || 8765 });
   if (phone.off) { process.stderr.write("phone control is off (set constancePhone: true in settings.json)\n"); process.exitCode = 1; return; }
   await phone.ready;
   process.stdout.write(`phone control on 127.0.0.1:${phone.port}\n`);
