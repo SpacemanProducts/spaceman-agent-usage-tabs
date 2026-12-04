@@ -3,6 +3,15 @@
 One short entry per feature release, newest first; small fix versions are folded into the release
 they belong to. The full history, patch by patch, is in git (`git log`).
 
+## 1.65.0 - 2026-12-04
+
+- **Network failures retry instead of failing the goal, and the report is rebuilt honestly** (`bin/constance-netretry.mjs`): a brain step that dies on a connectivity error (DNS, reset socket, unreachable API) retries with backoff instead of counting toward the three-failure limit, and `rebuildReport()` assembles the final report from the handoff so error text never becomes the goal's report.
+- **`constance status` is faster** (`bin/constance-statusview.mjs`): the brief payload is built directly instead of re-deriving the full board on every call.
+- **Plain-words reasons for every skip** (`bin/constance-reasons.mjs`, `bin/constance-agents.mjs`, `bin/constance-doctor.mjs`): `judge()` tags each skip with a `reasonKey` plus a `next` step in everyday words, wired into the CLI, the status payload and every non-ok doctor check.
+- **Phone control hardened, with a read-only queue view** (`bin/constance-phone.mjs`): path-traversal probes rejected, Host header checked, and the phone status now carries the goal queue so the phone page can show it read-only.
+- **A clean fake-home test suite**: the constance tests run against fake homes under /tmp scratch dirs — deterministic, no writes inside the plugin folder, flaky timing pins removed.
+- **Dead code removal**: unused constance helpers and stale wiring dropped across the hardening pass; `docs/constance-modules.md` now lists every `bin/constance*.mjs` module that exists.
+
 ## 1.64.0 - 2026-12-02
 
 - **Claude sign-in expiry is shown in the panel and as a goal pause reason** (`bin/claude-login.mjs`, `bin/collect.mjs`): an expired Claude login now surfaces calmly — the tab says the sign-in lapsed instead of showing stale meters, and a goal paused on it names the expiry in its reason.
