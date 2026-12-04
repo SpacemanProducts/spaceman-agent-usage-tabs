@@ -185,3 +185,8 @@ beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile })` — where
 `fillSlots`/`releaseHeld` come from `constance-handouts.mjs`. The split is
 fully wired; `constance.mjs` keeps only `sweep`, `copiesView`, `autoNext` and
 the other functions the hooks bind.
+
+## Shared helpers (not constance-*, added in 1.65.0)
+
+- `brace-depth.mjs` — `braceDepth()`: open `{`/`[` depth of a JSON fragment, ignoring string contents; shared by `constance-refusal.mjs` and `kilo-free.mjs`.
+- `sqlite-columns.mjs` — `tableColumns()`: a SQLite table's column names as a Set (empty when the table is missing); shared by `kilo-usage.mjs` and `opencode-usage.mjs`.
