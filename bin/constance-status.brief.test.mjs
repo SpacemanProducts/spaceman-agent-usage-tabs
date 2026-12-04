@@ -88,6 +88,10 @@ assert.equal(p.closed?.finished, 150, "brief counts the finished jobs instead of
 assert.ok(!p.log && !p.signals && !p.board && !p.tokens, "brief drops logs and the big arrays");
 
 // Plain `status` is untouched: same fixture, the full payload still prints.
+// It still fills slots, so seed a fresh (empty) data.json first: otherwise it
+// runs the real collector in this fake HOME, which can outlast the 120 s spawn timeout.
+fs.mkdirSync(path.dirname(dataJson), { recursive: true });
+fs.writeFileSync(dataJson, JSON.stringify({ generatedAt: Date.now(), agents: [] }));
 const full = run(["status"]);
 assert.equal(full.status, 0, `status exited ${full.status}: ${full.stderr.slice(-500)}`);
 const fullBytes = Buffer.byteLength(full.stdout);
