@@ -18,7 +18,7 @@ import { playSound } from "./play-sound.mjs";
 import { planLimitsOnly } from "./plan-limits.mjs";
 import { codexResets } from "./codex-resets.mjs";
 import { planAlerts, markFired, alertText, planHandoffTriggers, markHandoffFired } from "./alert-state.mjs";
-import { buildModels } from "./models.mjs";
+import { buildModels, loadSeen } from "./models.mjs";
 import { expireResets, anyPassed } from "./expire-resets.mjs";
 import { agyLastDays } from "./agy-days.mjs";
 import { friendlyModels } from "./model-names.mjs";
@@ -460,11 +460,14 @@ for (const a of AGENTS) {
     if (week) { out.models = modelRows(week); out.modelScope = "last 7 days"; }
   }
   // Models section: live data first, then the editable models.json entries; raw ids get friendly names.
-  out.models = friendlyModels(buildModels({
+  const built = buildModels({
     plan: out.plan, used: out.models,
     live,
     config: modelsConfig()?.agents?.[a.id]?.models || [],
-  }), a.name);
+    seen: loadSeen(a.id, { stateDir: OUT_DIR }),
+  });
+  out.models = friendlyModels(built, a.name);
+  if (typeof built.newModels === "number" && built.newModels > 0) out.newModels = built.newModels;
   const note = modelsNote({ catalog: modelCatalog, liveAt: liveCache[a.id]?.at, now });
   if (note) out.modelsNote = note;
   for (const m of checkAgentData({ ...out, installed: true })) diag.add(a.id, m);
