@@ -99,13 +99,74 @@ function versionOf(bin, run) {
   return first || null;
 }
 
+// How long ago `at` (ms epoch) was, in plain words; "" when there is no
+// usable timestamp. Never guesses: a missing or non-numeric `at` says nothing.
+function agoOf(at) {
+  const t = Number(at);
+  if (!Number.isFinite(t) || t <= 0) return "";
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return "just now";
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ago`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `${h} h ago`;
+  return `${Math.floor(h / 24)} d ago`;
+}
+
+// One renewal attempt ({ at, result, detail }) as a plain phrase. Only the
+// results the collector writes are named; anything else is quoted back
+// verbatim rather than guessed at.
+const RENEWAL_WORD = {
+  fresh: "still fresh",
+  renewed: "renewed",
+  "still-expired": "still expired",
+  failed: "failed",
+};
+function renewalAttempt(a) {
+  const result = str(a?.result);
+  const ago = agoOf(a?.at);
+  const when = ago ? ` ${ago}` : "";
+  const detail = str(a?.detail);
+  const tail = detail ? `: ${detail}` : "";
+  if (result === "no-cli") return `no claude CLI found${tail}`;
+  if (result === "no-login") return `no Claude login found${tail}`;
+  const word = RENEWAL_WORD[result];
+  if (word) return `${word}${when}${tail}`;
+  if (!result) return "recorded but unreadable";
+  return `unrecognized result "${result}"${when}${tail}`;
+}
+
+// Claude's last login-renewal attempt from the record's loginRenew field, as
+// one plain line ("renewed 12 min ago", "failed 3 min ago: <detail>", "no
+// Claude login found", "none recorded"). null for every other agent and for
+// a missing record — doctor's Claude sign-in row is the only place this is
+// shown, and only Claude's collector writes loginRenew.
+function renewalOf(rec, id) {
+  if (id !== "claude" || !rec) return null;
+  const lr = rec.loginRenew;
+  if (lr == null) return "none recorded";
+  if (typeof lr !== "object" || Array.isArray(lr)) return "recorded but unreadable";
+  if (str(lr.result) === "cooldown") {
+    const last = lr.lastAttempt && typeof lr.lastAttempt === "object" && !Array.isArray(lr.lastAttempt) ? lr.lastAttempt : null;
+    return last ? `cooldown — last attempt ${renewalAttempt(last)}` : "renewal on cooldown";
+  }
+  return renewalAttempt(lr);
+}
+
 // { ok: true|false|null, why } — null is doctor's grey "couldn't tell".
+// For Claude the why also carries the last sign-in renewal line, which is
+// how it reaches doctor's "signed in" row detail (constance-doctor.mjs reads
+// this probe's why verbatim and can't be changed for a new field).
 function signedInOf(rec, id) {
-  if (!rec) return { ok: null, why: `no data.json record for ${id}` };
-  if (rec.signedIn === true) return { ok: true, why: "signed in" };
-  if (rec.signedIn === false)
-    return { ok: false, why: str(rec.status) || str(rec.cantRead) || "not signed in" };
-  return { ok: null, why: "sign-in state unknown — data.json doesn't report one" };
+  let r;
+  if (!rec) r = { ok: null, why: `no data.json record for ${id}` };
+  else if (rec.signedIn === true) r = { ok: true, why: "signed in" };
+  else if (rec.signedIn === false)
+    r = { ok: false, why: str(rec.status) || str(rec.cantRead) || "not signed in" };
+  else r = { ok: null, why: "sign-in state unknown — data.json doesn't report one" };
+  const renewal = renewalOf(rec, id);
+  if (renewal) r.why = `${r.why} — last sign-in renewal: ${renewal}`;
+  return r;
 }
 
 // { readable: true|false|null, why }.
