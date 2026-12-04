@@ -32,11 +32,14 @@
 //     and symlinks resolving outside home or into such a folder are refused.
 //
 // The status object the page renders (from deps.status()) is:
-//   { goal: { text, items: [{ n, text, state }], done, total, line } | null,
+//   { goal: { text, status, needsOwner, items: [{ n, text, state }], done, total, line } | null,
 //     jobs: { running, held, finished, other },
 //     paused: { owner: boolean, reason: string },
 //     queue: { goals: [{ id, text, dir, state }] } — state is "pending", or
 //       "waiting-owner" for a needsApproval goal still waiting on the laptop,
+//     attention: { needsOwner: string, waitingApproval: number } — the banner
+//       at the top of the page: why the last goal needs the owner ("" when it
+//       doesn't) and how many queued goals still wait for laptop approval,
 //     pace: the pace() result { mode, reason, windows: [{ title, used, ... }] } }
 // deps (all injectable for tests):
 //   addGoal({ text, dir }) -> goal, pause() -> void, resume() -> void,
@@ -334,6 +337,7 @@ const PAGE = `<!doctype html>
   .row > * { flex: 1; }
   pre { white-space: pre-wrap; word-break: break-word; background: #8881; padding: .5rem; border-radius: 6px; overflow: auto; }
   .err { color: #d33; }
+  #alert { border: 1px solid #d33; border-radius: 6px; padding: .5rem .75rem; margin-bottom: .5rem; white-space: pre-line; }
   [hidden] { display: none !important; }
 </style></head>
 <body>
@@ -345,6 +349,7 @@ const PAGE = `<!doctype html>
   <p class="err" id="gateErr"></p>
 </section>
 <section id="app" hidden>
+  <div id="alert" hidden></div>
   <pre id="status">loading…</pre>
   <div class="row">
     <button id="pause">Pause queue</button>
@@ -365,7 +370,7 @@ const PAGE = `<!doctype html>
   function refresh() {
     fetch("/api/status", { headers: auth(), cache: "no-store" })
       .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
-      .then(function (s) { $("status").textContent = JSON.stringify(s, null, 2); renderQueue(s); })
+      .then(function (s) { $("status").textContent = JSON.stringify(s, null, 2); renderQueue(s); renderAlert(s); })
       .catch(function (e) { $("appErr").textContent = String(e); });
   }
   // Read-only: the queue is shown, never edited — starting, approving or
@@ -385,6 +390,17 @@ const PAGE = `<!doctype html>
       li.textContent = String(g.text || "") + " — " + String(g.state || "pending");
       ul.appendChild(li);
     });
+  }
+  // The banner at the top: anything that needs the owner, said once, plainly.
+  // Read-only like the rest of the page — approving stays on the laptop.
+  function renderAlert(s) {
+    var el = $("alert");
+    var a = (s && s.attention) || {};
+    var lines = [];
+    if (a.needsOwner) lines.push("Needs you: " + String(a.needsOwner));
+    if (a.waitingApproval > 0) lines.push(a.waitingApproval + " goal(s) waiting for your approval on the laptop");
+    el.textContent = lines.join("\\n");
+    el.hidden = lines.length === 0;
   }
   function auth() { return { Authorization: "Bearer " + TOKEN }; }
   function post(url, body) {
@@ -606,8 +622,12 @@ async function main() {
         if (j.status === "running" || j.status === "held" || j.status === "finished") counts[j.status]++;
         else counts.other++;
       }
+      // Why the last goal needs the owner, in the same wording the summary
+      // uses: the stored reason when it's a string, "needs owner" for a bare flag.
+      const ownerWhy = !goal || !goal.needsOwner ? "" : typeof goal.needsOwner === "string" ? goal.needsOwner.trim() : "needs owner";
+      const waitingApproval = q.goals.filter((g) => g.needsApproval === true).length;
       return {
-        goal: goal ? { text: goal.text, items: list.items, done: list.done, total: list.total, line: list.line } : null,
+        goal: goal ? { text: goal.text, status: goal.status ?? null, needsOwner: goal.needsOwner ?? null, items: list.items, done: list.done, total: list.total, line: list.line } : null,
         jobs: counts,
         paused: { owner: q.ownerPaused, reason: q.paused },
         // The queued goals, read-only: the phone can see each one's text and
@@ -620,6 +640,7 @@ async function main() {
             state: g.needsApproval === true ? "waiting-owner" : "pending",
           })),
         },
+        attention: { needsOwner: ownerWhy, waitingApproval },
         pace: paceNow(freshData()),
       };
     },
