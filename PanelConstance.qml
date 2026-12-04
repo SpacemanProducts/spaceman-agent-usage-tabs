@@ -43,6 +43,22 @@ Column {
   // isPluginFolder), and if one is picked anyway the Start button hides behind
   // the same warning.
   property var pluginDirGoalRows: []
+  // The release check's last answer (bin/constance.mjs release-check --json,
+  // run by PanelConstanceState's constanceReleaseRunner at most once a minute
+  // while her screen is open): { ahead, behind, workVersion, liveVersion,
+  // dirty, blocked, diverged, command, line }. null until a good read; the
+  // line below stays hidden on null, on ahead === 0 and on any failure. The
+  // panel never installs — it only shows the command that would.
+  property var constanceRelease: null
+  readonly property string constanceReleaseLine: {
+    var r = constanceRelease
+    if (!r || !(Number(r.ahead) > 0)) return ""
+    return r.line === undefined || r.line === null ? "" : String(r.line).trim()
+  }
+  readonly property string constanceReleaseCommand: {
+    var r = constanceRelease
+    return r && r.command !== undefined && r.command !== null ? String(r.command) : ""
+  }
   // The same rule as PanelPickersLogic.qml's isPluginFolder / bin/scratch-root.mjs
   // insidePluginsDir: the plugin dir itself or anything under a plugins dir.
   function isPluginFolder(folder) {
@@ -409,6 +425,29 @@ Column {
       color: root.amber
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
+    }
+
+    // One calm line when a newer plugin is ready ("1.66.0 ready to install");
+    // the command that installs it rides the tooltip. Hidden entirely when
+    // the check fails, prints nothing, or reports nothing ahead.
+    Item {
+      visible: constancePanel.constanceReleaseLine !== ""
+      width: parent.width
+      height: releaseLine.implicitHeight
+      Text {
+        id: releaseLine
+        anchors.left: parent.left
+        anchors.right: parent.right
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
+        maximumLineCount: 1
+        text: constancePanel.constanceReleaseLine
+        color: root.dim
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+      }
+      MouseArea { id: releaseLineArea; anchors.fill: parent; hoverEnabled: true }
+      PanelToolTip { visible: releaseLineArea.containsMouse && constancePanel.constanceReleaseCommand !== ""; text: constancePanel.constanceReleaseCommand; fontFamily: root.fontFamily }
     }
 
     // Last goal: a finished goal folded into one line (dot, status · checklist · when,
