@@ -9,8 +9,8 @@
 // `next` is null only for transient states that clear themselves (held-room,
 // stale-reading); those entries say so in `reason` instead.
 //
-// Pure: no IO, no imports. reasonFor() fills the {pct}, {agent} and {setting}
-// placeholders; an unknown key returns null.
+// Pure: no IO, no imports. reasonFor() fills the {pct}, {agent}, {setting},
+// {reset} and {after} placeholders; an unknown key returns null.
 
 export const REASONS = {
   "signin-expired": {
@@ -35,7 +35,7 @@ export const REASONS = {
   },
   "limit-pct": {
     reason: "it's at {pct}% of a limit",
-    next: "it resets on its own; Constance uses it again after",
+    next: "it resets on its own{reset}; Constance uses it again{after}",
   },
   network: {
     reason: "can't reach its usage server (network down?)",
@@ -75,11 +75,15 @@ export const REASONS = {
   },
 };
 
-const PLACEHOLDER = /\{(pct|agent|setting)\}/g;
+const PLACEHOLDER = /\{(pct|agent|setting|reset|after)\}/g;
 
 // { key, reason, next } for a table key with {pct}/{agent}/{setting} filled
 // from `vars`, or null for an unknown key. Placeholders with no var keep
-// their {name} text rather than guessing a value.
+// their {name} text rather than guessing a value. limit-pct's {reset}/{after}
+// are judge()'s optional pair: " (in 2h 10m)" + " after that" when the fullest
+// meter's resetsAt is known, "" + " after the reset" when it isn't — callers
+// that know no reset time (constance-doctor.mjs) should pass those two vars
+// or the placeholders show literally.
 export function reasonFor(key, vars = {}) {
   const e = Object.hasOwn(REASONS, key) ? REASONS[key] : null;
   if (!e || typeof e !== "object") return null;

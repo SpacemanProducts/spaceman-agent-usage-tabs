@@ -102,6 +102,16 @@ function networkReading(a) {
   return text !== "" && NETWORK_MARKERS.some((re) => re.test(text));
 }
 
+// "2h 10m" / "3d 4h" / "45m" for a duration in ms — the limit-pct next step's
+// "(in …)" when a meter's resetsAt is known.
+function resetInWords(ms) {
+  const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d) return `${d}d ${h % 24}h`;
+  if (h) return `${h}h ${m % 60}m`;
+  if (m) return `${m}m`;
+  return `${s}s`;
+}
+
 // A limit's percent as a number, or NaN when the source reported no number.
 // Number() alone would read null/""/false/[] as 0 and make a meter with no
 // reading look like a real 0% — malformed input must never make an agent
@@ -311,7 +321,8 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
     // The keyring opt-in is the fix only when needsSetting was just flagged;
     // every other sandbox refusal is a missing/broken sandbox itself.
     if (r.needsSetting) {
-      const rr = reasonFor("keyring-optin", { agent: base.name || a.id, setting: KEYRING_SWITCHES[a.id]?.keyring || a.id });
+      const sw = KEYRING_SWITCHES[a.id];
+      const rr = reasonFor("keyring-optin", { agent: base.name || a.id, setting: sw?.safer || sw?.keyring || a.id });
       r.reasonKey = "keyring-optin"; r.next = rr ? rr.next : null;
     } else {
       const rr = reasonFor("sandbox-missing", { agent: base.name || a.id });
@@ -368,7 +379,14 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   }
   if (pick.st.worst >= RED) {
     const pct = Math.round(pick.st.worst * 100);
-    const rr = reasonFor("limit-pct", { agent: base.name || a.id, pct });
+    // The fullest meter's reset time, when the source reported one, makes the
+    // next step concrete; without it the step stays generic — never a
+    // dangling "after".
+    const raw = pick.st.fullest?.resetsAt;
+    const resetAt = Number.isFinite(raw) ? raw : Date.parse(String(raw || ""));
+    const resetMs = resetAt - now;
+    const reset = Number.isFinite(resetMs) && resetMs > 0 ? ` (in ${resetInWords(resetMs)})` : "";
+    const rr = reasonFor("limit-pct", { agent: base.name || a.id, pct, reset, after: reset ? " after that" : " after the reset" });
     return { ...r, ...blocker(pick.st.fullest), reason: `at ${pct}% of a limit` + keyringNote, reasonKey: "limit-pct", next: rr ? rr.next : null };
   }
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` + keyringNote };
