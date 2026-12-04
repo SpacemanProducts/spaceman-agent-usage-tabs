@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { COMMANDS, liveModels } from "./live-models.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
+import { markSeen } from "./models.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DAY_MS = 86400000;
@@ -39,6 +40,17 @@ export function expireLive(dir, agentId) {
     return `could not write live-models.json: ${e.message}`;
   }
   return null;
+}
+
+// The live ids the collector just cached for the agent — exactly the list the
+// panel's Models section will show. Read straight from the file (never calls
+// liveModels(), so no extra CLI spawn); [] on any problem.
+export function cachedLiveIds(dir, agentId) {
+  try {
+    const cache = JSON.parse(fs.readFileSync(path.join(dir, "live-models.json"), "utf8"));
+    const ms = cache && cache[agentId] ? cache[agentId].models : null;
+    return Array.isArray(ms) ? ms.map((m) => m && m.id).filter((x) => typeof x === "string" && x) : [];
+  } catch { return []; }
 }
 
 export function runCollect(args, { spawn = spawnSync } = {}) {
@@ -167,5 +179,16 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const err = expireLive(stateDir(), agentId);
   if (err) console.log(err);
-  process.exit(runCollect(rest));
+  const status = runCollect(rest);
+  // The user pressed Refresh: whatever live list the collector just cached is
+  // what the panel now shows, so those ids count as seen and the "new models"
+  // notice clears (the models stay as normal rows). Only on a clean collect —
+  // a failed run leaves the notice up. The automatic --check path above does
+  // NOT mark seen: the user never asked for a refresh there.
+  if (status === 0) {
+    const dir = stateDir();
+    const seenErr = markSeen(agentId, cachedLiveIds(dir, agentId), { stateDir: dir });
+    if (seenErr) console.log(seenErr);
+  }
+  process.exit(status);
 }
