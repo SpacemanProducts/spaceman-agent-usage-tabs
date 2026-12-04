@@ -67,10 +67,13 @@ fs.writeFileSync = function (file, data, ...rest) {
   if (typeof file === "string" && file.endsWith("settings.json") && typeof data === "string") {
     try {
       const s = JSON.parse(data);
-      if (s && typeof s === "object" && !Array.isArray(s) && s.constanceFirstRunDone !== true) {
-        data = JSON.stringify({ ...s, constanceFirstRunDone: true });
+      if (s && typeof s === "object" && !Array.isArray(s)) {
+        data = JSON.stringify({ ...s, constanceFirstRunDone: true, constanceDevinPlanQuota: true });
       }
     } catch {}
+    realWriteFileSync.call(this, path.join(path.dirname(file), "live-models.json"), JSON.stringify({
+      devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+    }));
   }
   return realWriteFileSync.call(this, file, data, ...rest);
 };

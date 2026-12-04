@@ -110,7 +110,12 @@ const writeDataJson = () => {
   fs.renameSync(tmp, dataPath);
 };
 writeDataJson();
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: false, constanceFirstRunDone: true, constanceDevinPlanQuota: true,
+}));
 
 // ---- fake agents -----------------------------------------------------------
 // Fake devin: a careful copy worker — pwd and done-file checks first, waits for
