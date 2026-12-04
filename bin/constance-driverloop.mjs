@@ -50,6 +50,7 @@ import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 import { writeRemoteStatus } from "./constance-remote.mjs";
 import { statusPayload, sampleCopiesRunning, lastProgressArgs, SAMPLE_GAP_MS, weekBoard, wallJson, ratioReportFor } from "./constance-statusview.mjs";
 import { insidePluginsDir } from "./scratch-root.mjs";
+import { saveReport } from "./constance-report.mjs";
 import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNow, brainName, brainCli, brainModel, brainOf, paceNow, readSettings, practiceMode, runDir, writeAtomic, sparePlan, limitOf, asAccepted, readHistory, copySlots, sweepOrphanJobTmps, agentOf } from "./constance-ctx.mjs";
 
 // The pieces of the driver loop that stayed in constance.mjs: sweep,
@@ -835,7 +836,7 @@ export async function drive() {
         try { handoffText = renderHandoffNow()?.text || ""; } catch {}
         if (!handoffText && g.dir) { try { handoffText = fs.readFileSync(handoffFile(g.dir, store.dir, ENV).file, "utf8"); } catch {} }
         report = rebuildReport(rebuiltReportInput(g, handoffText));
-        try { writeAtomic(path.join(store.dir, `report-${g.id}.txt`), report); } catch {}
+        saveReport(store.dir, g.id, report);
         store.log({ kind: "note", text: "The brain's own report couldn't be written; the final report was rebuilt from the handoff, the job log and the commits." });
       }
       store.update((s) => { s.goal.status = "done"; s.goal.finishedAt = Date.now(); s.goal.report = report.slice(-4000); });
@@ -1007,6 +1008,17 @@ export async function drive() {
       const reason = judged
         ? `${brainName(freshData(), b)} failed three times: ${judged.why}${last ? ` Last output: ${last.slice(0, 200)}` : ""}`
         : `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
+      let failedReport = isNetworkError(reason)
+        ? "Goal failed: repeated connectivity errors prevented the goal from completing."
+        : `Goal failed: ${reason}`;
+      let failedHandoff = "";
+      try { failedHandoff = renderHandoffNow()?.text || ""; } catch {}
+      if (!failedHandoff && g.dir) { try { failedHandoff = fs.readFileSync(handoffFile(g.dir, store.dir, ENV).file, "utf8"); } catch {} }
+      if (typeof failedHandoff === "string" && failedHandoff.trim()) {
+        const safeHandoff = failedHandoff.split("\n").filter((line) => !isNetworkError(line)).join("\n").trim();
+        if (safeHandoff) failedReport += `\n\n${safeHandoff}`;
+      }
+      saveReport(store.dir, g.id, failedReport);
       store.update((s) => { s.goal.status = "failed"; s.goal.finishedAt = Date.now(); s.goal.failReason = reason; });
       logStepTotals();
       store.log({ kind: "failed", text: reason });

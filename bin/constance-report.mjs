@@ -10,6 +10,28 @@ import { isNetworkError } from "./constance-netretry.mjs";
 
 export const reportFile = (dir, id) => path.join(dir, `report-${id}.txt`);
 
+// Save a final report without making the goal status update depend on disk I/O.
+// The temporary file is in the state directory, so rename replaces the report
+// atomically on the same filesystem. Invalid inputs and all I/O failures are
+// deliberately silent.
+export function saveReport(dir, id, text) {
+  if (!dir) return false;
+  const safeId = typeof id === "string" || typeof id === "number" ? String(id) : "";
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(safeId)) return false;
+  if (typeof text !== "string" || !text.trim()) return false;
+  let tmp = "";
+  try {
+    tmp = path.join(dir, `.report-${safeId}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}.tmp`);
+    fs.writeFileSync(tmp, text, "utf8");
+    fs.renameSync(tmp, reportFile(dir, safeId));
+    tmp = "";
+    return true;
+  } catch {
+    if (tmp) { try { fs.unlinkSync(tmp); } catch {} }
+    return false;
+  }
+}
+
 // One Devin-slot metric line under a non-empty report: how full her copy
 // slots stayed over the goal's own window (startedAt -> finishedAt, or now
 // while it still runs). Nothing is added when the metric has no samples —
