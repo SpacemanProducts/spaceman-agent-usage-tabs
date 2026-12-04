@@ -27,6 +27,37 @@ globalThis.setInterval = patch(si);
 env.NODE_OPTIONS = [process.env.NODE_OPTIONS, `--require ${timeScale}`].filter(Boolean).join(" ");
 env.CONSTANCE_WAIT_TICK_MS = "2000";
 
+// A second preload pins the model catalog's free windows: every
+// freeWindows[].until in model-catalog.json becomes a fixed far-future date
+// (CONSTANCE_TEST_FREE_UNTIL overrides it, so a test can still ask for a
+// window inside the 24 h warning). Without it the Now line's "<24 h left"
+// warning (constance-freewarn.mjs) appears on the real clock — it is inserted
+// mid-line, between the Now text and the progress line — and the strict
+// Now-line assertions below fail on whichever days a window happens to end.
+// The window stays open, so Devin's free-model pick is unchanged; only the
+// warning's timing is pinned.
+const catalogPin = path.join(root, "catalog-pin.cjs");
+fs.writeFileSync(catalogPin, `const fs = require("fs");
+const realReadFileSync = fs.readFileSync;
+const PINNED_UNTIL = process.env.CONSTANCE_TEST_FREE_UNTIL || "2099-01-01T00:00:00Z";
+fs.readFileSync = function (p, ...rest) {
+  const out = realReadFileSync.call(fs, p, ...rest);
+  const name = typeof p === "string" ? p : p instanceof URL ? p.pathname : "";
+  if (!name.endsWith("model-catalog.json") || typeof out !== "string") return out;
+  try {
+    const data = JSON.parse(out);
+    let touched = false;
+    for (const agent of Object.values(data.agents || {})) {
+      for (const w of Array.isArray(agent.freeWindows) ? agent.freeWindows : []) {
+        if (w && typeof w === "object" && w.until) { w.until = PINNED_UNTIL; touched = true; }
+      }
+    }
+    return touched ? JSON.stringify(data) : out;
+  } catch { return out; }
+};
+`);
+env.NODE_OPTIONS = [env.NODE_OPTIONS, `--require ${catalogPin}`].filter(Boolean).join(" ");
+
 // The first-run gate (constance-firstrun.mjs) refuses the first real delegate
 // until the owner confirms the setup card; these fake settings mark it done.
 fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
@@ -540,6 +571,14 @@ echo "Report: done."
   const sb = status().board;
   assert.equal(sb.goalQueue.goals.length, 0); assert.equal(sb.goalQueue.paused, "");
   assert.match(sb.now, /^Free\. Last goal finished\.$/);
+  // With a free window inside 24 h the warning is appended after the Now text:
+  // the line must still start with the same words (CONSTANCE_TEST_FREE_UNTIL
+  // makes the catalog pin report a window ending in ~5 h, on any real date).
+  env.CONSTANCE_TEST_FREE_UNTIL = new Date(Date.now() + 5 * 3600e3).toISOString();
+  const near = status();
+  delete env.CONSTANCE_TEST_FREE_UNTIL;
+  assert.ok(near.board.now.startsWith("Free. Last goal finished."), "the Now line still starts the same with a warning: " + near.board.now);
+  assert.match(near.board.now, / ends in \d+ h \(.*\); Kilo takes over\./, "the warning itself is appended: " + near.board.now);
   assert.match(run("goals", "next").stderr, /empty/);
   assert.deepEqual(fs.readFileSync(path.join(root, "queue-goals.txt"), "utf8").trim().split("\n").map((l) => l.replace(/^# Handoff: /, "")), ["build q1", "ask owner", "third goal, edited"]);
   // The queue ran empty: the morning report is written and sent (silently).
