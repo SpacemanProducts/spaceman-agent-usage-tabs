@@ -10,6 +10,10 @@ What the phone can do, and only this:
 - **view status** — the same phone-safe summary as `C remote` (goal, checklist
   ticks, job counts, Session/Weekly %, practice flag), every string stripped of
   paths and emails;
+- **view the goal queue** — the queue is shown read-only. A phone-added goal
+  waiting for the owner's laptop approval is labeled `waiting-owner`; an
+  ordinary queued goal is labeled `pending`. The page has no controls for
+  approving, removing, reordering or starting a queued goal;
 - **add a goal** — becomes a queued goal marked `needsApproval`, exactly as if
   typed at the keyboard *except* it never starts by itself: it waits until you
   approve it on the laptop (see "Approving a phone goal" below). Practice mode,
@@ -22,6 +26,34 @@ speaks plain HTTP, and requires a bearer token. Nothing else on the laptop can
 reach it except through a channel you set up below. The plugin **installs
 nothing and creates no accounts** — every account and package in this guide is
 one you make or install yourself.
+
+### Request and goal safety
+
+The bootstrap `/` page is open, but every API request is checked. The `Host`
+header must be `127.0.0.1` or `localhost` with no port or with the server's
+actual port. Exact `*.ts.net` names may also be allowed; setup and the
+`CONSTANCE_PHONE_HOSTS` override are described in §4. Other names, a wrong
+port, or a missing Host header are refused. These checks run before routes:
+an unknown host gets `403`.
+
+Protected requests need a bearer token. A request with no `Authorization`
+header does not count toward lockout. After **5 bad bearer tokens within
+60 seconds**, the server blocks every protected request for **60 seconds** and
+returns `429`; requests with no authorization are still `401` during that
+block. The counter is per running server instance, not stored on disk.
+
+POST bodies are limited to **16 KB** (`16 * 1024` bytes). A larger body gets
+`413 body too large`. A supplied `Content-Type` must contain
+`application/json`; another type gets `415 JSON only`. An empty body or invalid
+JSON gets `400 invalid JSON` (the server's fixed malformed-body response), and
+goal text must contain 1–4000 characters.
+
+A goal folder must be an existing absolute directory strictly underneath the
+home directory. The path is resolved and checked for `..` traversal and
+symlinks: a symlink resolving outside home or into a hidden/secret folder is
+refused. Hidden segments (a segment beginning with `.`) and the exact names
+`secrets`, `credentials`, `.ssh`, and `.gnupg` are not allowed. Ordinary names
+with dots or `..` text are allowed when they actually stay under home.
 
 ### Approving a phone goal
 
@@ -191,11 +223,16 @@ token on every request.
 rm ~/.local/state/omarchy/agent-usage-tabs/constance/phone-token   # (unverified path)
 ```
 
-The next `token` call (or the next server start, depending on how
-`constance-phone.mjs` is written) mints a fresh one. The old token stops
-working immediately — anyone who had it is locked out until you give them the
-new one. Rotate any time you suspect the token leaked, and after lending the
-phone to someone.
+Deleting or editing the token file changes the accepted token on the next
+request. Editing the file to a new `0600` value revokes the old value
+immediately and accepts the new value. Deleting the file revokes the old value:
+the next request recreates `phone-token` with a fresh random value and rejects
+that request, while the recreated value works for later requests. A token file
+whose mode is not exactly `0600` is not accepted. If the file is removed while
+the server is already running, the same re-read/recreate behavior applies; the
+old token never remains valid from the server's in-memory startup copy.
+Rotate any time you suspect the token leaked, and after lending the phone to
+someone.
 
 ---
 
