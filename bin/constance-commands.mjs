@@ -102,8 +102,11 @@ export function checkCmd() {
 // `job ID`: one job in full for the panel's card.
 // `C report`: the current (or last) goal's full report, for the panel's Show report.
 export function reportCmd() {
-  const g = store.read().goal;
-  if (!g) fail("No goal yet.");
+  const id = process.argv[3], current = store.read().goal;
+  const g = id
+    ? [current, ...readHistory()].find((goal) => goal && String(goal.id) === id)
+    : current;
+  if (!g) fail(id ? `No goal ${id}.` : "No goal yet.");
   out({ id: g.id, status: g.status, report: goalReport(store.dir, g) });
 }
 
