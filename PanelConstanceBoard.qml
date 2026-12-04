@@ -169,7 +169,8 @@ Column {
         : (modelData.available ? "free: " : "")
           + (modelData.resetsAt ? (modelData.blockTitle ? modelData.blockTitle + ": " : "") + modelData.reason + " · " + root.countdown(modelData.resetsAt)
                                 : modelData.reason)
-          + (modelData.needsSetting && !modelData.needsSetting.label ? " · turn it on in Settings" : "")
+          + (typeof modelData.next === "string" && modelData.next.length > 0 && !modelData.available ? " · " + modelData.next : "")
+          + (modelData.needsSetting && !modelData.needsSetting.label && !(typeof modelData.next === "string" && modelData.next.length > 0) ? " · turn it on in Settings" : "")
       color: job ? root.foreground : root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
