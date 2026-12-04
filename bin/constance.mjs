@@ -105,7 +105,10 @@ bindLandingDeps({ sweep, autoNext });
 // more than one write, and a read between them must not end a healthy job.
 const DONE_FILE_STALE_MS = 10e3;
 
-function sweep() {
+// `fill: false` skips the trailing fillSlots() handout pass: a status read
+// (status --brief) must never launch agents — with no data.json that pass runs
+// the collector synchronously (~40 s) before it can judge anyone.
+function sweep({ fill = true } = {}) {
   const signals = [];
   const changed = store.update((s) => {
     const changed = [];
@@ -182,7 +185,7 @@ function sweep() {
   for (const j of store.read().jobs) if (j.status === "finished" && landingRearmDue(j)) maybeSelfMerge(j);
   maybeFullSuite();
   checkStuck();
-  fillSlots();
+  if (fill) fillSlots();
   return changed;
 }
 

@@ -475,7 +475,8 @@ export function status() { out(statusPayload()); }
 
 // `status --brief`: the lead's cheap mid-goal read; the panel keeps the full
 // statusPayload() (and `remote`/`summary` keep their own views). Same sweep
-// (which already fills slots), but the printed payload is built directly —
+// minus its fillSlots() pass — a read must never launch handouts or run the
+// collector — but the printed payload is built directly —
 // the goal (its `handoff` memory stays in handoff.md), the checklist, the
 // practice flag, each in-flight job as {id, agent, item, title, status}, and
 // a per-status count of the ended ones. Logs, signals, agents, pace, tokens,
@@ -485,7 +486,7 @@ export function status() { out(statusPayload()); }
 const BRIEF_IN_FLIGHT = new Set(["waiting", "running", "held"]);
 
 export function statusBrief() {
-  hooks.sweep();
+  hooks.sweep({ fill: false });   // a read never fills slots: that would run the collector and could hand work out
   const s = store.read();
   const jobs = [], closed = {};
   for (const j of s.jobs || []) {

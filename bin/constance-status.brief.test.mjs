@@ -59,8 +59,17 @@ delete env.XDG_STATE_HOME;
 const run = (args) => spawnSync(process.execPath, [constance, ...args], { env, encoding: "utf8", timeout: 120e3 });
 
 // --brief: small, and still carries goal, checklist, practice and open jobs.
+// It is also a READ: with this fake HOME holding no data.json, a brief that
+// still ran sweep()'s fillSlots() pass would spawnSync bin/collect.mjs
+// (~40 s, up to the 120 s spawn timeout) and write data.json before judging
+// anyone. The brief must finish fast and leave data.json uncreated.
+const dataJson = path.join(home, ".local/state/omarchy/agent-usage-tabs/data.json");
+const t0 = Date.now();
 const brief = run(["status", "--brief"]);
+const briefMs = Date.now() - t0;
 assert.equal(brief.status, 0, `status --brief exited ${brief.status}: ${brief.stderr.slice(-500)}`);
+assert.ok(briefMs < 20 * 1000, `status --brief took ${briefMs} ms — it ran the collector (fillSlots) instead of just reading`);
+assert.ok(!fs.existsSync(dataJson), "status --brief must not run collect.mjs: data.json was created");
 const bytes = Buffer.byteLength(brief.stdout);
 assert.ok(bytes < 20 * 1024, `brief payload is ${bytes} bytes, expected < ${20 * 1024}`);
 const p = JSON.parse(brief.stdout);
