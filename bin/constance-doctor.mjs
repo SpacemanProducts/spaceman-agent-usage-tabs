@@ -3,10 +3,13 @@
 // CLI, no network and no real home folder.
 //
 // doctor(probes) -> rows, one per agent:
-//   { agent, checks: [{ name, ok, detail, fix }], ok }
+//   { agent, checks: [{ name, ok, detail, fix, reason, next }], ok }
 // `ok` is true (passed), false (failed — `fix` says exactly what to do) or
 // "grey" (couldn't tell — `detail` always says why). A row's `ok` is false
 // only when a check definitively failed; grey never fails a row.
+// Every non-ok check also carries `reason` (one plain-words reason, from
+// constance-reasons.mjs's table where a key fits) and `next` (one plain next
+// step — the table's `next`, the check's `fix`, or a generic re-run line).
 //
 // formatReport(rows) renders rows as plain text and ALWAYS passes the result
 // through redact(), so the report is safe to paste anywhere. redact(text)
@@ -16,6 +19,9 @@
 // fixes.js (official install/login commands, checked 2026-11-22) and the
 // README sign-in table. Where the repo has no command (Kilo's install), the
 // fix says "see the agent's docs" rather than guessing a package name.
+import { reasonFor } from "./constance-reasons.mjs";
+import { KEYRING_SWITCHES } from "./constance-sandbox.mjs";
+import { networkFailure } from "./constance-doctor-probes.mjs";
 
 // The agents Constance may use, with the binary each probe keys on.
 // antigravity's CLI binary is `agy`; every other id is its own binary.
@@ -76,6 +82,82 @@ function sandboxFix(why) {
 
 const fixFor = (id, kind) => (FIX[id] ? FIX[id][kind] : "see the agent's docs");
 
+// Fallback next steps so every non-ok line carries one even when no
+// reasons-table key fits: grey means "couldn't tell" (Constance retries the
+// reading by itself), fail falls back to the check's own `fix` command.
+const GREY_NEXT = "re-run `constance doctor` to check again; Constance retries the reading by itself";
+const FAIL_NEXT = "fix the problem above, then re-run `constance doctor`";
+
+// { reason, next } for a non-ok line from a constance-reasons.mjs table key
+// (reasonFor fills {agent}/{pct}/{setting}); null when no key fits, so the
+// caller's inline detail/fix become the plain reason and next step.
+function explain(key, agent, vars) {
+  const rr = key ? reasonFor(key, { agent: agent.name || agent.id, ...(vars || {}) }) : null;
+  return rr ? { reason: rr.reason, next: rr.next || "" } : null;
+}
+
+// The table key a probe's `why` text implies for sign-in-ish checks, or null.
+// Network markers win over everything (a timeout mid-login is a network
+// problem, not an expired login); "expired" splits signin-needed into
+// signin-expired. The bare word "network" never matches — see
+// networkFailure() in constance-doctor-probes.mjs.
+function authKey(why) {
+  const w = String(why || "");
+  if (!w.trim()) return null;
+  if (networkFailure(w)) return "network";
+  if (/expired/i.test(w)) return "signin-expired";
+  if (/keyring|locked|no saved/i.test(w)) return "keyring-locked";
+  return null;
+}
+
+// Grey checks only get the self-evident keys: a grey line means "couldn't
+// tell", so signin-needed/keyring-locked (which claim a definite state)
+// would be wrong there.
+function greyKey(why) {
+  const w = String(why || "");
+  if (!w.trim()) return null;
+  if (networkFailure(w)) return "network";
+  if (/expired/i.test(w)) return "signin-expired";
+  return null;
+}
+
+const pctIn = (w) => {
+  const m = String(w).match(/(\d{1,3})\s*%/);
+  return m ? Number(m[1]) : null;
+};
+
+// The table key for a limits-read failure. A reported percent near a limit
+// ("hit its weekly limit — 97% used") is a limit problem, not a read problem;
+// sign-in and keyring text maps to those keys; anything else is cant-read.
+function limitsExplain(agent, why) {
+  const w = String(why || "");
+  const ak = authKey(w);
+  if (ak) return explain(ak, agent);
+  const pct = pctIn(w);
+  if (pct !== null && /limit|cap|quota|meter|window/i.test(w)) {
+    if (pct >= 100 || /\bhit|exhaust|reach|wall|full\b/i.test(w)) return explain("limit-hit", agent, { pct });
+    if (pct >= 85) return explain("limit-pct", agent, { pct });
+  }
+  if (/sign|login|log in|auth|token|credential|not signed/i.test(w)) return explain("signin-needed", agent);
+  return explain("cant-read", agent);
+}
+
+// The table key for a sandbox refusal. xdg-dbus-proxy missing is a broken
+// sandbox (sandbox-missing); a locked/empty keyring is keyring-locked; the
+// keyring opt-in message means the owner hasn't turned the switch on
+// (keyring-optin, naming the exact Settings switch); everything else is a
+// sandbox that can't run the agent (sandbox-missing).
+function sandboxExplain(agent, why) {
+  const w = String(why || "");
+  if (/xdg-dbus-proxy/.test(w)) return explain("sandbox-missing", agent);
+  if (/keyring/i.test(w)) {
+    if (/locked|no saved|unlock/i.test(w)) return explain("keyring-locked", agent);
+    const sw = KEYRING_SWITCHES[agent.id];
+    return explain("keyring-optin", agent, { setting: sw?.keyring || agent.name || agent.id });
+  }
+  return explain("sandbox-missing", agent);
+}
+
 // Calls one injected probe. A missing probe or a throw is reported as
 // { missing } / { error } so the check can go grey instead of crashing.
 function probe(probes, name, ...args) {
@@ -85,22 +167,34 @@ function probe(probes, name, ...args) {
   catch (e) { return { error: e }; }
 }
 
-const grey = (name, why, fix = "") => ({ name, ok: "grey", detail: why || "unknown", fix });
-const pass = (name, detail = "") => ({ name, ok: true, detail, fix: "" });
-const fail = (name, detail, fix) => ({ name, ok: false, detail: detail || "failed", fix });
+// `ex` is an explain() result ({reason,next}); without one the check's own
+// detail/fix become the plain reason and next step, so a non-ok line always
+// carries both.
+const grey = (name, why, fix = "", ex = null) => ({
+  name, ok: "grey", detail: why || "unknown", fix,
+  reason: ex?.reason || why || "unknown",
+  next: ex?.next || GREY_NEXT,
+});
+const pass = (name, detail = "") => ({ name, ok: true, detail, fix: "", reason: "", next: "" });
+const fail = (name, detail, fix, ex = null) => ({
+  name, ok: false, detail: detail || "failed", fix,
+  reason: ex?.reason || detail || "failed",
+  next: ex?.next || fix || FAIL_NEXT,
+});
 
 function checkInstalled(probes, agent) {
   const p = probe(probes, "which", agent.bin);
   if (p.missing) return grey("installed", "which probe not provided");
-  if (p.error) return grey("installed", `which failed: ${p.error.message || p.error}`);
-  return p.value ? pass("installed", String(p.value)) : fail("installed", "not on PATH", fixFor(agent.id, "install"));
+  if (p.error) return grey("installed", `which failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
+  return p.value ? pass("installed", String(p.value)) : fail("installed", "not on PATH", fixFor(agent.id, "install"), explain("not-installed", agent));
 }
 
 function checkVersion(probes, agent, installed) {
-  if (installed.ok !== true) return grey("version", installed.ok === false ? "not installed" : "install status unknown");
+  if (installed.ok !== true) return grey("version", installed.ok === false ? "not installed" : "install status unknown", "",
+    installed.ok === false ? explain("not-installed", agent) : explain(greyKey(installed.detail), agent));
   const p = probe(probes, "version", agent.bin);
   if (p.missing) return grey("version", "version probe not provided");
-  if (p.error) return grey("version", `version failed: ${p.error.message || p.error}`);
+  if (p.error) return grey("version", `version failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
   const v = typeof p.value === "string" ? p.value.trim() : "";
   return v ? pass("version", v) : fail("version", "no version reported", fixFor(agent.id, "install"));
 }
@@ -108,27 +202,28 @@ function checkVersion(probes, agent, installed) {
 function checkSignedIn(probes, agent) {
   const p = probe(probes, "signedIn", agent.id);
   if (p.missing) return grey("signed in", "signedIn probe not provided");
-  if (p.error) return grey("signed in", `signedIn failed: ${p.error.message || p.error}`);
+  if (p.error) return grey("signed in", `signedIn failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
   const r = p.value && typeof p.value === "object" ? p.value : {};
   if (r.ok === true) return pass("signed in", r.why || "signed in");
-  if (r.ok === false) return fail("signed in", r.why || "not signed in", fixFor(agent.id, "signin"));
-  return grey("signed in", r.why || "unknown");
+  if (r.ok === false) return fail("signed in", r.why || "not signed in", fixFor(agent.id, "signin"),
+    explain(authKey(r.why) || "signin-needed", agent));
+  return grey("signed in", r.why || "unknown", "", explain(greyKey(r.why), agent));
 }
 
 function checkLimits(probes, agent) {
   const p = probe(probes, "limits", agent.id);
   if (p.missing) return grey("limits readable", "limits probe not provided");
-  if (p.error) return grey("limits readable", `limits failed: ${p.error.message || p.error}`);
+  if (p.error) return grey("limits readable", `limits failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
   const r = p.value && typeof p.value === "object" ? p.value : {};
   if (r.readable === true) return pass("limits readable", r.why || "readable");
-  if (r.readable === false) return fail("limits readable", r.why || "not readable", LIMITS_FIX);
-  return grey("limits readable", r.why || "unknown");
+  if (r.readable === false) return fail("limits readable", r.why || "not readable", LIMITS_FIX, limitsExplain(agent, r.why));
+  return grey("limits readable", r.why || "unknown", "", explain(greyKey(r.why), agent));
 }
 
 function checkPlan(probes, agent) {
   const p = probe(probes, "plan", agent.id);
   if (p.missing) return grey("plan", "plan probe not provided");
-  if (p.error) return grey("plan", `plan failed: ${p.error.message || p.error}`);
+  if (p.error) return grey("plan", `plan failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
   const r = p.value && typeof p.value === "object" ? p.value : {};
   const name = typeof r.name === "string" && r.name.trim() ? r.name.trim() : "";
   if (name) return pass("plan", name);
@@ -139,7 +234,7 @@ function checkPlan(probes, agent) {
 function checkModels(probes, agent) {
   const p = probe(probes, "models", agent.id);
   if (p.missing) return grey("models", "models probe not provided");
-  if (p.error) return grey("models", `models failed: ${p.error.message || p.error}`);
+  if (p.error) return grey("models", `models failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
   const r = p.value && typeof p.value === "object" ? p.value : {};
   const count = r.count;
   if (typeof count === "number" && Number.isFinite(count) && count > 0) {
@@ -152,11 +247,11 @@ function checkModels(probes, agent) {
 function checkSandbox(probes, agent) {
   const p = probe(probes, "sandbox", agent.id);
   if (p.missing) return grey("sandbox ready", "sandbox probe not provided");
-  if (p.error) return grey("sandbox ready", `sandbox failed: ${p.error.message || p.error}`);
+  if (p.error) return grey("sandbox ready", `sandbox failed: ${p.error.message || p.error}`, "", explain(greyKey(p.error.message || p.error), agent));
   const r = p.value && typeof p.value === "object" ? p.value : {};
   if (r.ready === true) return pass("sandbox ready", r.why || "ready");
-  if (r.ready === false) return fail("sandbox ready", r.why || "not ready", sandboxFix(r.why));
-  return grey("sandbox ready", r.why || "unknown");
+  if (r.ready === false) return fail("sandbox ready", r.why || "not ready", sandboxFix(r.why), sandboxExplain(agent, r.why));
+  return grey("sandbox ready", r.why || "unknown", "", explain(greyKey(r.why), agent));
 }
 
 // One row per agent in AGENTS. `probes` is injected:
@@ -221,6 +316,7 @@ export function formatReport(rows) {
       const tag = TAG[c.ok] || TAG.grey;
       lines.push(`  [${tag}] ${c.name}${c.detail ? " — " + c.detail : ""}`);
       if (c.ok === false && c.fix) lines.push(`         fix: ${c.fix}`);
+      if (c.ok !== true && c.next) lines.push(`         → next step: ${c.next}`);
     }
     lines.push("");
   }

@@ -28,6 +28,26 @@ import { sandboxProblem } from "./constance-sandbox.mjs";
 
 const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 
+// A probe/record text that failed because the network did, not because the
+// agent did. Same markers as constance-agents.mjs's networkReading() — keep
+// in sync. The bare word "network" is NOT enough: "provider network policy"
+// or a model named "network-pro" is ordinary text, so it only counts next to
+// a failure word (or inside the parenthesised "(network)" the collectors
+// write, e.g. "Limits unavailable (network).").
+const NETWORK_MARKERS = [
+  /EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EHOSTUNREACH|ENETUNREACH/i,
+  /timed?\s*out|timeout/i,
+  /unavailable right now/i,
+  /fetch failed|failed to fetch|network request failed|getaddrinfo/i,
+  /\bnetwork\b[^.\n]{0,50}?\b(?:down|fail|failed|failure|error|unreachable|unavailable|refused|reset|offline)\b/i,
+  /\b(?:down|fail|failed|failure|error|unreachable|unavailable|refused|reset|offline)\b[^.\n]{0,50}?\bnetwork\b/i,
+  /\(\s*network\s*\)/i,
+];
+export function networkFailure(text) {
+  const t = String(text || "");
+  return t.trim() !== "" && NETWORK_MARKERS.some((re) => re.test(t));
+}
+
 // The agent's data.json record, wherever `data` keeps it.
 function recordOf(data, id) {
   if (!data || typeof data !== "object") return null;
