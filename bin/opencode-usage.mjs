@@ -12,6 +12,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { tableColumns } from "./sqlite-columns.mjs";
 
 const DAY = 86400000;
 // Same plausibility window Omarchy's reader uses for opencode timestamps.
@@ -107,14 +108,6 @@ export function summarizeOpencodeUsage(entries, now = Date.now()) {
     models: byModel,
     limits: [],
   };
-}
-
-function tableColumns(conn, table) {
-  try {
-    return new Set(conn.prepare(`PRAGMA table_info(${table})`).all().map((r) => r.name));
-  } catch {
-    return new Set();
-  }
 }
 
 function collectEntries(dbPath, now) {

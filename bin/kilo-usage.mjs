@@ -15,6 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
+import { tableColumns } from "./sqlite-columns.mjs";
 
 const DAY = 86400000;
 // Same plausibility window the other local readers use.
@@ -86,14 +87,6 @@ function entryTime(entry, rowCreated, now) {
   if (own !== undefined && own !== null && own !== "") return toMs(own);
   if (rowCreated !== undefined && rowCreated !== null) return toMs(rowCreated);
   return now;
-}
-
-function tableColumns(conn, table) {
-  try {
-    return new Set(conn.prepare(`PRAGMA table_info(${table})`).all().map((r) => r.name));
-  } catch {
-    return new Set();
-  }
 }
 
 const UNAVAILABLE = { agent: "kilo", available: false, status: "local data not available" };
