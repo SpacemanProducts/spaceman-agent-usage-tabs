@@ -176,7 +176,7 @@ echo "Report: done."
   const st = status();
   assert.match(st.board.goalQueue.paused, /Pick a color/, "the queue stopped for the owner");
   assert.deepEqual(st.board.goalQueue.goals.map((g) => g.text), ["third goal, edited"], "the third goal waits");
-  assert.match(st.board.now, /^She stopped: Pick a color.*The queue waits for you\.$/, st.board.now);
+  assert.match(st.board.now, /^She stopped: Pick a color.*The queue waits for you\. \S/, st.board.now);
   assert.ok(st.log.some((l) => l.kind === "needs-you"), "logged for the owner");
   assert.match(fs.readFileSync(path.join(root, "notified.txt"), "utf8"), /Constance needs you/, "and told with a (silent) notification");
   assert.match(fs.readFileSync(path.join(root, "notified.txt"), "utf8"), /suppress-sound:true/);
