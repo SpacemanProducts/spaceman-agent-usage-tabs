@@ -33,37 +33,45 @@ The header has four square buttons, all the same style: **+** (add an account), 
 (Constance) and the gear (settings). All four open as **their own screen**: the agent chips and usage meters are
 hidden, only that screen's options are shown, and a **Back** button in the header returns to the normal view.
 
-## What's new in 1.62.0
+## What's new in 1.64.0
 
-A Constance round of safer phone control, honest keyring logins and a sturdier landing path —
+A Constance round of honest sign-ins and live pause reasons —
 full detail in [CHANGELOG.md](CHANGELOG.md):
 
-- **Phone-added goals wait for laptop approval**: a goal sent from the phone lands in the queue
-  but does not run until you approve it on the laptop (`goals add --source phone`). The phone
-  status still strips paths and emails before anything leaves the machine.
-- **Per-agent keyring login, masked** (`bin/constance-keyring-login.mjs`): `constanceKeyringLogin`
-  hands one agent's keyring secret into its sandbox as an env var or a 0600 file — read on the
-  host only, redacted anywhere it could be printed, never on a command line, wiped when the job
-  ends. Off by default, per agent. See *What runs where* below.
-- **The Devin model switch is proven inside the sandbox**: before Devin moves to a different
-  launch model, a one-word probe runs through its own CLI in the same sandbox; on failure the
-  last working model stays and the reason is logged.
-- **Agents that need a setting are visible**: an installed agent held back only by a missing
-  opt-in (like a keyring setting) shows on her board with the setting it needs, instead of
-  looking absent.
-- **The scoreboard keeps its history** (`bin/constance-outcomes.mjs`): an append-only
-  `outcomes.jsonl` records every finished job's result, so the Today/This week ranges still
-  count past goals; practice runs are never recorded.
-- **Antigravity's catalog is past the Nov 30 removal date**: the announced date has passed, and
-  per the live-list rule the entries stay exactly as long as `agy models` still lists them.
-- **Auto-landings queue instead of colliding** (`bin/constance-landing.mjs`): concurrent copies'
-  landings line up so they can't merge over each other, and a landing that loses the rebase
-  race retries on a short back-off instead of giving up.
-- **Test fixes**: the landing re-arm path, fake-home keyring proofs, the Antigravity quota-pool
-  probes and the live model list's refresh triggers all got real coverage.
+- **An expired Claude sign-in is said plainly** (`bin/claude-login.mjs`,
+  `bin/collect.mjs`): the tab reports the lapsed login instead of stale meters,
+  and a goal paused on it names the expiry in its reason.
+- **Pause reasons stay live and honest** (`bin/constance-driverloop.mjs`,
+  `bin/constance-wall.mjs`): a paused goal's reason is rewritten every driver
+  cycle, wall notes written by another brain don't leak into this one's, and a
+  reset more than a day away shows its date instead of a bare clock time.
+- **The plugin folder is never a project** (`PanelPickersLogic.qml`): folder
+  candidates and saved goals pointing at it are filtered out, and a saved goal
+  that does gets a calm warning instead of silently launching inside the plugin.
+- **Optional phone-server unit** (`systemd/constance-phone.service`,
+  `docs/remote-control.md`): a systemd --user unit that runs the phone server
+  at login is documented for anyone who wants it; nothing changes by default.
 
-1.61.0 (the release before) let a detected refusal pause the agent and requeue its work, brought
-per-agent keyring login back, and stopped landings from merging untested work.
+Since the 1.64.0 release, on this branch:
+
+- **Plain reasons with one next step** (`bin/constance-reasons.mjs`): every
+  agent she can't use, every failing `constance doctor` check and a paused goal
+  carry a plain-words reason and a single next step — on her board, in the
+  doctor report and in `status`.
+- **Network hiccups don't fail a goal** (`bin/constance-netretry.mjs`): a brain
+  run that dies on a connectivity error is retried with backoff and never counts
+  toward the failure limit; if its own report still can't be written, Constance
+  rebuilds a plain final report from the handoff, the job log and the commits.
+- **The phone page shows the queue** (`bin/constance-phone.mjs`): the status it
+  serves now lists the queued goals read-only (`pending`, or `waiting-owner`
+  for a goal still waiting on laptop approval); approving, reordering and
+  starting one stays on the laptop.
+- **Faster status** (`bin/constance-statusview.mjs`): `status --brief`, the
+  slim read the lead takes between steps, builds its small payload directly
+  instead of trimming the panel's full one.
+
+1.62.0 (the release before) added safer phone control, per-agent keyring login
+and a sturdier landing path.
 
 ## Quick start (new to Omarchy?)
 
@@ -197,12 +205,16 @@ so in one line. These need a login first:
   previous reset time, and other agents never get one (an early drop on them is more likely
   you spending a banked reset yourself).
 
-**The gear icon** in the panel header opens a short settings view (shown below), grouped under five headings:
-**Display** (hide uninstalled agents, show unused models), **Alerts** (write a handoff note near the limit, angry robot when the default agent is out),
-**Reset celebration** (the animation, opening the panel on
+**The gear icon** in the panel header opens the settings view (shown below), grouped under headings:
+**START** (skip permission prompts), **DISPLAY** (hide uninstalled agents, show unused models),
+**ALERTS** (write a handoff note near the limit, angry robot when the default agent is out),
+**RESET CELEBRATION** (the animation, opening the panel on
 reset, the sound and its volume, and **Test session reset**, **Test weekly reset** and **Test surprise reset** buttons
-that replay each celebration any time), **Tabs** (a switch per agent, plus **Reset order**) and **DATA**
-(export the usage history as a CSV file).
+that replay each celebration any time), **TABS** (a switch per agent, **Reset order**, **Re-check plans**
+and each agent's detected plan), **CONSTANCE** (a **Check setup** run of `constance doctor`, her
+worker and landing switches, copy and lane limits, effort pickers and the sandbox-levels summary),
+**DEVIN** (may use plan quota), **SANDBOX ACCESS** (the keyring and unsandboxed-brain opt-ins) and
+**DATA** (export the usage history as a CSV file).
 
 ![The gear settings view](docs/settings.png)
 
@@ -291,7 +303,8 @@ you give her a goal.
   the tests its diff can reach pass, instead of waiting on a review of every job. This is the real landing path now: `runSelfMerge`
   in `bin/constance-landing.mjs` calls `runLanding` in `bin/constance-autolandrun.mjs` — the guard and file-list checks gate it, the
   affected tests run sandboxed outside the merge lock, then the branch rebases and merges `--no-ff` under it. On by default; set
-  `"constanceAutoLand": false` in `settings.json` to keep the old whole-suite self-merge. A background watchdog runs the project's
+  `"constanceAutoLand": false` in `settings.json` to keep the older self-merge (which still needs the project's own test command),
+  or `"constanceSelfMerge": false` to turn self-merging off entirely. A background watchdog runs the project's
   whole suite every 10 landings (`constance.mjs fullsuite`, spawned detached from the sweep and never under the merge lock) and
   reverts the merge that broke it.
 - **Parallel Constances:** up to three Constances — A, B and C — can run side by side on one install. Each is launched with
@@ -509,11 +522,11 @@ three are set only in the plugin's entry in `~/.config/omarchy/shell.json`:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `tabOrder` | all 11, as listed | Comma-separated agent ids, in tab order. Ids you leave out are appended in default order. |
+| `tabOrder` | every agent, in the default order | Comma-separated agent ids, in tab order. Ids you leave out are appended in default order. |
 | `refreshIntervalSec` | 300 | How often data refreshes. Minimum 60. |
 | `notifyThreshold` | 95 | Notify when a session or weekly limit passes this percent (once per window, and once more if the limit is hit). |
 
-Gear settings, all on by default: `hideUninstalledAgents`, `showUnusedModels`,
+Gear settings, all on by default: `skipPermissions`, `hideUninstalledAgents`, `showUnusedModels`,
 `resetAnimation`, `resetSound` (with `resetVolume`, 0-100, default 60), `autoOpenOnReset`,
 `handoffNote`, `angryRobot`, and `hiddenAgents` (the tabs you hid), plus `tabOrder` (your saved order, set by dragging). They also work as keys in `shell.json`.
 
