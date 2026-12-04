@@ -159,7 +159,8 @@ function agentsCmd() {
   out(sorted.map((a) => {
     const row = rows.find((r) => r.agent === a.id), h = sizeHint(row);
     const sc = a.available ? `  [${row ? scoreLine(row) : "no reviewed jobs yet"}; ${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job]` : "";
-    return `${a.available ? "AVAILABLE  " : "skip       "}${a.id.padEnd(12)} ${a.reason}${effectiveStrikes(guards[a.id], card.agents?.[a.id]?.recent) ? `  (guardrail strikes: ${effectiveStrikes(guards[a.id], card.agents?.[a.id]?.recent)} — smaller tasks only)` : ""}${sc}${a.id === "kilo" ? `  (${KILO_NOTE})` : ""}`;
+    const nx = typeof a.next === "string" && a.next ? `  → ${a.next}` : "";
+    return `${a.available ? "AVAILABLE  " : "skip       "}${a.id.padEnd(12)} ${a.reason}${effectiveStrikes(guards[a.id], card.agents?.[a.id]?.recent) ? `  (guardrail strikes: ${effectiveStrikes(guards[a.id], card.agents?.[a.id]?.recent)} — smaller tasks only)` : ""}${sc}${a.id === "kilo" ? `  (${KILO_NOTE})` : ""}${nx}`;
   }).join("\n"));
 }
 
@@ -249,7 +250,7 @@ function needsOwnerCmd() {
   logAsk(path.join(store.dir, "asks.jsonl"), { reason: text });
   store.update((s) => { if (s.goal && typeof s.goal === "object") s.goal.needsOwner = text; });
   store.log({ kind: "needs-you", text });
-  out("noted: the goal queue waits for the owner after this goal");
+  out(`noted: the goal queue waits for the owner after this goal — reason: it needs you; next: do what it asks, then the queue moves on`);
 }
 
 function routeCmd() {

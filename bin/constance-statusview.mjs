@@ -40,6 +40,7 @@ import { tiles, isLargePlan } from "./constance-tiles.mjs";
 import { loadCatalog, plansFor } from "./model-catalog.mjs";
 import { firstRunCard } from "./constance-firstrun.mjs";
 import { resolveLevel, describe as describeLevel, validateEntry } from "./constance-levels.mjs";
+import { reasonFor } from "./constance-reasons.mjs";
 
 // The pieces of statusPayload() that stayed in constance.mjs (the sweep and
 // the copies view; sweep() already fills slots): bound once by constance.mjs
@@ -211,7 +212,8 @@ function scorecardView(name, dir, agents = []) {
       const h = sizeHint(r);
       rows.push({ agent: r.agent, name: r.name, line: scoreLine(r), hint: `${h.note}: up to ${h.maxFiles} file${h.maxFiles === 1 ? "" : "s"} a job` });
     } else {
-      idle.push({ agent: r.agent, reason: judgedById.get(r.agent)?.reason || "no jobs yet" });
+      const j = judgedById.get(r.agent);
+      idle.push({ agent: r.agent, reason: j?.reason || "no jobs yet", reasonKey: j?.reasonKey ?? null, next: j?.next ?? null });
     }
   }
   // A judged agent that never ran has no scorecard row at all, so the loop
@@ -220,7 +222,7 @@ function scorecardView(name, dir, agents = []) {
   // are skipped.
   const listed = new Set([...rows, ...idle].map((x) => x.agent));
   for (const a of judgedById.values()) {
-    if (a && a.id && !listed.has(a.id)) idle.push({ agent: a.id, reason: a.reason || "no jobs yet" });
+    if (a && a.id && !listed.has(a.id)) idle.push({ agent: a.id, reason: a.reason || "no jobs yet", reasonKey: a.reasonKey ?? null, next: a.next ?? null });
   }
   const spareOn = useItOrLoseItOn(readSettings());
   let spare = "", sparePlanError = null;
@@ -398,6 +400,21 @@ function milkStatus() {
     steps: MILK_STEPS.map((s) => ({ name: s.name, value: s.value, description: s.description })) };
 }
 
+// The goal pause's plain reason and one next step, carried inside `goal` as
+// `pause` so both the full payload and `status --brief` show it (the brief's
+// shape is pinned by constance-statusspeed.test.mjs — no new top-level keys).
+// A paused goal retries by itself (constance-reasons "paused"); a needs-owner
+// stop waits on the owner. null when the goal isn't paused or waiting.
+function goalPauseView(g) {
+  if (!g || typeof g !== "object") return null;
+  if (g.needsOwner) return { reason: String(g.needsOwner), next: "answer it, then the queue moves on" };
+  if (g.status === "paused") {
+    const r = reasonFor("paused");
+    return { reason: g.pauseReason || "waiting for a reset", next: r ? r.next : null };
+  }
+  return null;
+}
+
 export function statusPayload() {
   hooks.sweep();   // the panel's 3 s poll is what notices done files and starts self-merges; sweep() already fills slots
   const records = keepTokens();
@@ -406,7 +423,10 @@ export function statusPayload() {
   sampleLeverage(p);
   const tv = tokensView(s, d, records);
   const pargs = progressArgs(s, p, tv);
-  const agents = judged(d);
+  // judge() tags every skip with reasonKey/next (bin/constance-reasons.mjs);
+  // normalize the two keys to null so the panel always finds them — an
+  // available agent carries neither.
+  const agents = judged(d).map((a) => ({ ...a, reasonKey: a.reasonKey ?? null, next: a.next ?? null }));
   const board = boardView(s, d, records, p, agents);
   const pline = pargs ? progressLine({ ...pargs, target: TARGET_PER_PCT }) : "";
   if (pline) board.now += ` · ${pline}`;
@@ -443,7 +463,9 @@ export function statusPayload() {
   let hostLevels = [], hostLevelsError = null;
   try { hostLevels = hostLevelsView(readSettings()); }
   catch (e) { hostLevelsError = String(e?.message || e); }
-  return { goal: s.goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
+  const gp = goalPauseView(s.goal);
+  const goal = s.goal && typeof s.goal === "object" && gp ? { ...s.goal, pause: gp } : s.goal;
+  return { goal, board, progress: { line: pline }, tokens: tv, jobs: s.jobs.map(({ prompt, guardBefore, ...j }) => j), agents, pace: p, brain,
     leverage: leverageView(s, tv.goal?.total ?? null), goalTrend: goalTrendView(), milk: milkStatus(), practice: practiceMode(), guards: s.guards || {}, copies, overview: overviewView,
     hostLevels, hostLevelsError,
     queue: s.goal ? queueView(s.goal.dir, store.dir, s.goal.id) : [], signals: recentSignals(store.dir, 10), log: store.readLog(150) };
@@ -476,6 +498,10 @@ export function statusBrief() {
     }
   }
   const goal = s.goal && typeof s.goal === "object" ? { ...s.goal } : s.goal;
-  if (goal && typeof goal === "object") delete goal.handoff;
+  if (goal && typeof goal === "object") {
+    delete goal.handoff;
+    const gp = goalPauseView(s.goal);
+    if (gp) goal.pause = gp;
+  }
   out({ goal, checklist: checklist(s.goal, asAccepted(s.jobs)), practice: practiceMode(), jobs, closed });
 }
