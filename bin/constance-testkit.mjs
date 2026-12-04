@@ -72,6 +72,29 @@ export function makeWorld(prefix) {
   if (!path.isAbsolute(bin)) throw new Error(`test fake-bin dir is not absolute: ${bin}`);
   const tabs = path.join(state, "omarchy/agent-usage-tabs");
   fs.mkdirSync(tabs, { recursive: true }); fs.mkdirSync(bin); fs.mkdirSync(repo);
+  // A few tests rewrite settings.json as they exercise practice mode and
+  // related switches. Keep their fake-world Devin opt-in from being erased by
+  // those writes, since the catalog window is intentionally tied to real time.
+  if (!fs.__constanceTestSettingsPaths) {
+    fs.__constanceTestSettingsPaths = new Set();
+    const originalWrite = fs.writeFileSync;
+    fs.writeFileSync = function (file, data, options) {
+      if (fs.__constanceTestSettingsPaths.has(path.resolve(String(file)))) {
+        try {
+          const value = typeof data === "string" ? data : (Buffer.isBuffer(data) ? data.toString("utf8") : null);
+          if (value != null) {
+            const settings = JSON.parse(value);
+            if (settings && typeof settings === "object" && !Array.isArray(settings)) {
+              settings.constanceDevinPlanQuota = true;
+              data = JSON.stringify(settings);
+            }
+          }
+        } catch {}
+      }
+      return originalWrite.call(this, file, data, options);
+    };
+  }
+  fs.__constanceTestSettingsPaths.add(path.resolve(path.join(tabs, "settings.json")));
   const git = (...a) => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" });
   git("init", "-q"); git("config", "user.email", "t@t"); git("config", "user.name", "t");
   fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "a.txt"); git("commit", "-qm", "init");
@@ -83,7 +106,17 @@ export function makeWorld(prefix) {
     { id: "copilot", installed: true, signedIn: true, limits: [{ title: "Monthly", percent: 0.94 }] }] }));
   writeData();
   // Practice mode is on by default; the loop tests switch it per goal.
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceDevinPlanQuota: true }));
+  // Fake worlds use the fake Devin worker, but `pickDevinModel()` has a real
+  // catalog window and live-model cache to consider. Keep the owner explicitly
+  // opted into the fake plan quota and confirm a Devin model is installed, so
+  // the test world's worker remains available after the catalog window ends.
+  fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+    devin: {
+      at: Date.now(),
+      models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }],
+    },
+  }));
   // Fake grok: the done file path is in the prompt (last argument). Waits for a go-file so the test can
   // look at a running job. A read-only job only reports; an editing job writes the file named in
   // "Only edit these files: X." and commits it — except "add g", which also leaves a stray file.
