@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { judge } from "./constance-agents.mjs";
 import { sandboxProblem } from "./constance-sandbox.mjs";
+import { doctor, formatReport } from "./constance-doctor.mjs";
 
 const now = Date.UTC(2026, 10, 23, 12);
 const at = { now, generatedAt: now - 60e3 };
@@ -47,7 +48,7 @@ const key = (v) => v.reasonKey;
   });
   assert.equal(optin.needsSetting?.setting, "constanceKeyringAgents", "the opt-in flag still reaches the panel");
   assert.equal(key(optin), "keyring-optin");
-  assert.equal(optin.next, 'turn on "Copilot may use the desktop keyring" in Settings');
+  assert.equal(optin.next, 'turn on "Copilot: pass only its own login into the sandbox" in Settings');
 
   const boxed = judge(ag("grok"), { ...at, sandbox: () => "no bwrap for grok" });
   assert.equal(key(boxed), "sandbox-missing", "a non-keyring sandbox refusal is not the keyring keys");
@@ -84,8 +85,11 @@ const key = (v) => v.reasonKey;
   const pct = judge(ag("copilot", { limits: [{ percent: 0.9 }] }), at);
   assert.equal(pct.reason, "at 90% of a limit");
   assert.equal(key(pct), "limit-pct");
-  assert.equal(typeof pct.next, "string");
-  assert.ok(pct.next.length > 0);
+  assert.equal(pct.next, "it resets on its own; Constance uses it again after the reset");
+
+  const timed = judge(ag("copilot", { limits: [{ percent: 0.9, resetsAt: now + 2 * 3600e3 + 10 * 60e3 }] }), at);
+  assert.equal(key(timed), "limit-pct");
+  assert.match(timed.next, /\(in 2h 10m\).*after that$/, "a reported reset time makes the next step concrete");
 
   const hit = judge(ag("cursor", { limits: [{ percent: 1, hitAt: "x" }] }), at);
   assert.equal(hit.reason, "hit its limit");
@@ -125,6 +129,41 @@ const key = (v) => v.reasonKey;
   assert.equal(ok.available, true);
   assert.ok(ok.reasonKey == null, "an available agent has no reasonKey");
   assert.ok(ok.next == null, "an available agent has no next");
+}
+
+// ---- doctor(): the same table keys, with the vars judge() fills ----
+// The doctor probes carry no reset time, so limit-pct must fall back to
+// "... after the reset" (never "{reset}"/"{after}" or a dangling "after"),
+// and keyring-optin must name the safer per-job-login switch.
+{
+  const docProbes = {
+    which: () => "/usr/bin/fake-agent",
+    version: () => "fake-agent 1.0",
+    signedIn: () => ({ ok: true, why: "signed in" }),
+    limits: (id) => (id === "codex"
+      ? { readable: false, why: "at 90% of its weekly limit" }
+      : { readable: true, why: "readable" }),
+    plan: () => ({ name: "Pro" }),
+    models: () => ({ count: 3 }),
+    sandbox: (id) => (id === "copilot"
+      ? { ready: false, why: 'its login is in the desktop keyring, which the sandbox keeps closed. Turn on "Copilot: pass only its own login into the sandbox" (safer) or "Copilot may use the desktop keyring" in Settings > Sandbox access' }
+      : { ready: true, why: "ready" }),
+  };
+  const rows = doctor(docProbes);
+  const codexLimits = rows.find((r) => r.agent === "codex").checks.find((c) => c.name === "limits readable");
+  assert.equal(codexLimits.next, "it resets on its own; Constance uses it again after the reset");
+  const copilotSandbox = rows.find((r) => r.agent === "copilot").checks.find((c) => c.name === "sandbox ready");
+  assert.equal(copilotSandbox.next, 'turn on "Copilot: pass only its own login into the sandbox" in Settings');
+
+  const report = formatReport(rows);
+  assert.ok(!report.includes("{"), "no doctor line shows a literal {placeholder}");
+  for (const row of rows) {
+    for (const c of row.checks) {
+      if (c.ok === true) continue;
+      assert.ok(!c.next.endsWith("after"), `${row.agent}/${c.name}: next must not end in a dangling "after"`);
+      assert.ok(!c.reason.includes("{"), `${row.agent}/${c.name}: reason shows no placeholder`);
+    }
+  }
 }
 
 console.log("constance-agents.reasons.test.mjs: ok");
