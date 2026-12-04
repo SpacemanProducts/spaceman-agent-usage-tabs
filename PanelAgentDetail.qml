@@ -321,6 +321,18 @@ Column {
     // One calm line when a refresh fails; cleared by the next try or a good exit.
     property string modelsRefreshError: ""
 
+    // How many model rows the collector marked isNew (live CLI list entries
+    // models.json doesn't know yet); newModels on the agent wins when present.
+    readonly property int newModelsCount: {
+      if (!root.agent) return 0
+      var n = Number(root.agent.newModels)
+      if (!isNaN(n)) return n
+      var rows = root.agent.models || []
+      var c = 0
+      for (var i = 0; i < rows.length; i++) if (rows[i] && rows[i].isNew === true) c++
+      return c
+    }
+
     // Child of this Item (a Column), never a direct child of KeyboardPanel.
     Process {
       id: modelsRefresh
@@ -374,6 +386,18 @@ Column {
       width: parent.width
       textFormat: Text.PlainText
       text: root.agent ? String(root.agent.modelsNote || "") : ""
+      color: root.dim
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      wrapMode: Text.WordWrap
+    }
+
+    // One calm line pointing at Refresh when the live list has models we don't know yet.
+    Text {
+      visible: root.showDetail && !!root.agent && (root.agent.models || root.agent.newModels !== undefined) && modelsSection.newModelsCount > 0
+      width: parent.width
+      textFormat: Text.PlainText
+      text: "New models available: press Refresh"
       color: root.dim
       font.family: root.fontFamily
       font.pixelSize: Style.font.caption
