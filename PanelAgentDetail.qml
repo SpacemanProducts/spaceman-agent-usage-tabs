@@ -133,6 +133,45 @@ Column {
     elide: Text.ElideRight
   }
 
+  // Claude's last sign-in renewal, only when it was not already fresh.
+  Text {
+    readonly property var renewal: root.agent && root.agent.id === "claude" ? root.agent.loginRenew : null
+    visible: root.showDetail && renewal !== null && renewal !== undefined && String(renewal.result || "") !== "fresh"
+    width: parent.width
+    textFormat: Text.PlainText
+    text: {
+      if (!renewal || typeof renewal !== "object") return ""
+      var attempt = renewal
+      var result = String(renewal.result || "")
+      if (result === "fresh") return ""
+      if (result === "cooldown") {
+        if (renewal.lastAttempt && typeof renewal.lastAttempt === "object" && !Array.isArray(renewal.lastAttempt))
+          attempt = renewal.lastAttempt
+        else
+          return "Sign-in renewal on cooldown"
+      }
+
+      var attemptResult = String(attempt.result || "")
+      var at = Number(attempt.at)
+      var when = ""
+      if (Number.isFinite(at) && at > 0) {
+        var minutes = Math.max(0, Math.floor((Date.now() - at) / 60000))
+        when = minutes < 1 ? "just now" : minutes + " min ago"
+      }
+      var age = when ? " " + when : ""
+      if (attemptResult === "renewed") return "Sign-in renewed" + age
+      if (attemptResult === "still-expired") return "Sign-in still expired" + age
+      if (attemptResult === "failed") return "Sign-in renewal failed" + age
+      if (attemptResult === "no-cli") return "No Claude CLI found"
+      if (attemptResult === "no-login") return "No Claude login found"
+      return "Sign-in renewal status unavailable"
+    }
+    color: root.dim
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    elide: Text.ElideRight
+  }
+
   // An unsure tab says why it isn't green.
   Text {
     visible: root.showDetail && root.unsureReason(root.agent) !== ""
