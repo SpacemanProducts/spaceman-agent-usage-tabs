@@ -163,6 +163,64 @@ try {
     assert.equal(bad.sandbox("copilot").ready, false);
   }
 
+  // --- Claude loginRenew: the last renewal attempt rides on signedIn's why ---
+  {
+    const now = Date.now();
+    const ago = (ms) => now - ms;
+    const line = (rec, id = "claude") => realProbes({ home, data: { agents: [rec] } }).signedIn(id).why;
+    const cases = [
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(12 * 60_000), result: "renewed" } },
+        /signed in — last sign-in renewal: renewed 12 min ago/],
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(3 * 60_000), result: "failed", detail: "oauth timeout" } },
+        /last sign-in renewal: failed 3 min ago: oauth timeout/],
+      [{ id: "claude", signedIn: false, status: "Not signed in.", loginRenew: { at: ago(5 * 60_000), result: "still-expired", detail: "token still expired" } },
+        /Not signed in\. — last sign-in renewal: still expired 5 min ago: token still expired/],
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(60_000), result: "fresh" } },
+        /last sign-in renewal: still fresh 1 min ago/],
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(2 * 60_000), result: "no-cli" } },
+        /last sign-in renewal: no claude CLI found/],
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(2 * 60_000), result: "no-login" } },
+        /last sign-in renewal: no Claude login found/],
+      // cooldown with a lastAttempt reports that attempt; without one it says so
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(60_000), result: "cooldown",
+          lastAttempt: { at: ago(9 * 60_000), result: "failed", detail: "rate limited" } } },
+        /last sign-in renewal: cooldown — last attempt failed 9 min ago: rate limited/],
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(60_000), result: "cooldown" } },
+        /last sign-in renewal: renewal on cooldown/],
+      // missing field -> honest "none recorded"; malformed -> unreadable
+      [{ id: "claude", signedIn: true }, /last sign-in renewal: none recorded/],
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(60_000) } }, /last sign-in renewal: recorded but unreadable/],
+      [{ id: "claude", signedIn: true, loginRenew: "yes" }, /last sign-in renewal: recorded but unreadable/],
+      // an unknown result is quoted back, never guessed
+      [{ id: "claude", signedIn: true, loginRenew: { at: ago(60_000), result: "mystery" } },
+        /last sign-in renewal: unrecognized result "mystery" 1 min ago/],
+    ];
+    for (const [rec, re] of cases) assert.match(line(rec), re, JSON.stringify(rec.loginRenew));
+
+    // a non-Claude agent never shows a renewal line, even with the field
+    const grokWhy = line({ id: "grok", signedIn: true, loginRenew: { at: ago(60_000), result: "renewed" } }, "grok");
+    assert.equal(grokWhy, "signed in", "non-Claude record's loginRenew is ignored");
+    // no Claude record at all -> no renewal line either
+    const noRec = realProbes({ home, data: { agents: [{ id: "codex", signedIn: true }] } }).signedIn("claude");
+    assert.equal(noRec.ok, null);
+    assert.ok(!noRec.why.includes("renewal"), "missing record -> no renewal line");
+  }
+
+  // --- doctor(realProbes(...)): Claude's sign-in row prints the renewal line ---
+  {
+    const data = { agents: AGENTS.map((a) => ({
+      id: a.id, signedIn: true, limits: [{}], models: ["m"],
+      ...(a.id === "claude" ? { loginRenew: { at: Date.now() - 12 * 60_000, result: "renewed" } } : {}),
+    })) };
+    const rows = doctor(realProbes({ home, data, which: () => null, run: () => ({ status: 1, stdout: "" }) }));
+    const claude = rows.find((r) => r.agent === "claude");
+    const signIn = claude.checks.find((c) => c.name === "signed in");
+    assert.match(signIn.detail, /last sign-in renewal: renewed 12 min ago/);
+    const grok = rows.find((r) => r.agent === "grok");
+    const grokSignIn = grok.checks.find((c) => c.name === "signed in");
+    assert.ok(!grokSignIn.detail.includes("renewal"), "non-Claude row shows nothing");
+  }
+
   // --- secrets never leak into any probe result ---
   {
     const secretRec = {
