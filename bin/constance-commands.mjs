@@ -31,6 +31,7 @@ import { readMilk } from "./constance-milk.mjs";
 import { buildSummary } from "./constance-summary.mjs";
 import { reportFor } from "./constance-prodreport.mjs";
 import { addInstance } from "./constance-addinstance.mjs";
+import { releaseCheck } from "./constance-releasecheck.mjs";
 import { status, statusPayload, keepTokens, tokensView, leverageView } from "./constance-statusview.mjs";
 import { findStuck, clearStuck, stuckReason } from "./constance-unreserve.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
@@ -293,7 +294,23 @@ function pluginDirGoalsCmd() {
   out(rows.map((r) => `Constance ${r.instance}: ${r.kind === "queue" ? "queued goal" : "goal"} ${r.id} — ${r.dir}`).join("\n"));
 }
 
-const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|unreserve|plugin-dir-goals|stop|recover";
+// `release-check [--json]`: is constance-next ready to install into the live
+// plugin folder? Read-only (bin/constance-releasecheck.mjs) — it prints the
+// safe `git pull --ff-only` command but never runs it. Folders and branch come
+// from CONSTANCE_RELEASE_LIVE / _WORK / _BRANCH or the defaults.
+function releaseCheckCmd() {
+  const r = releaseCheck({});
+  if (process.argv.includes("--json")) { out(r); return; }
+  out(r.line);
+  if (!r.checked) return;
+  out(`ahead: ${r.ahead ?? "?"}   behind: ${r.behind ?? "?"}`);
+  out(`work version: ${r.workVersion || "?"}`);
+  out(`live version: ${r.liveVersion || "?"}`);
+  out(`live changes: ${r.dirty.length ? r.dirty.join(", ") : "none"}`);
+  out(`install: ${r.command}`);
+}
+
+const USAGE = "Usage: constance.mjs start|status|remote|agents|scorecard|pace|jobs|job|delegate|wait|review|reviews|check|needs-owner|note|lesson|queue|backlog|spare|goals|signals|log|summary|prodreport|watch|selfmerge|route|handoff|batchreview|split|spec|takeover|report|add-instance|plan-recheck|levels|unreserve|plugin-dir-goals|release-check|stop|recover";
 
 // The command table constance.mjs's main() ran, in the same order. Commands
 // marked (handler) are the driver's internals and must be supplied by
@@ -347,6 +364,7 @@ export async function dispatch(cmd, handlers = {}) {
   else if (cmd === "levels") levelsCmd();
   else if (cmd === "unreserve") unreserveCmd();
   else if (cmd === "plugin-dir-goals") pluginDirGoalsCmd();
+  else if (cmd === "release-check") releaseCheckCmd();
   else fail(USAGE);
 }
 
