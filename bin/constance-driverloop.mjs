@@ -22,7 +22,8 @@ import { claimForGoal, releaseForGoal } from "./constance-goalclaim.mjs";
 import { planningAllowed, nextInstance, PLANNING_STOP } from "./constance-pool.mjs";
 import { runningSessions } from "./constance-slots.mjs";
 import { checklist } from "./constance-checklist.mjs";
-import { memoryOf, openStep, endStep, beginStep } from "./constance-handoff.mjs";
+import { memoryOf, openStep, endStep, beginStep, handoffFile } from "./constance-handoff.mjs";
+import { isNetworkError, backoffMs, rebuildReport } from "./constance-netretry.mjs";
 import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
 import { queueStops, readGoalQueue, pauseQueue, takeNext, addGoal, moveGoal } from "./constance-goalqueue.mjs";
 import { pendingTasks, readyTasks } from "./constance-queue.mjs";
@@ -58,6 +59,27 @@ import { store, sleep, freshData, readData, ENV, SELF, alive, killGroup, brainNo
 // constance.mjs binds them once at startup.
 let hooks = {};
 export function bindDriverDeps(d) { hooks = d; }
+
+// What a rebuilt final report is built from when the brain's own report file
+// is missing or holds a network error (constance-netretry.mjs): the handoff
+// text (the rendered file, which carries the checklist states), the store's
+// recent log lines, and the commits since the goal started — read through
+// safeGit like every other host git call on a project a worker has been in.
+function rebuiltReportInput(g, handoffText) {
+  let jobLog = [];
+  try {
+    jobLog = store.readLog(200)
+      .map((e) => (e && typeof e === "object" ? [e.kind, e.text ?? e.summary ?? e.message].filter((x) => typeof x === "string" && x.trim()).join(": ") : String(e ?? "")))
+      .map((l) => l.trim()).filter(Boolean);
+  } catch {}
+  const commits = [];
+  if (g?.dir) {
+    const r = safeGit(g.dir, ["log", "--format=%h %s", "--max-count=200",
+      ...(Number(g.startedAt) > 0 ? [`--since=${new Date(Number(g.startedAt)).toISOString()}`] : [])]);
+    if (r.status === 0) commits.push(...r.stdout.split("\n").filter(Boolean).reverse());
+  }
+  return { handoffText, jobLog, commits };
+}
 
 // ---------------------------------------------------------------- review packets and the step view
 // changedFiles(dir, commit): the paths a commit touched ("" or a non-hex
@@ -146,6 +168,15 @@ export function heartbeat() {
 // ---------------------------------------------------------------- the step decision
 // How often the driver sweeps while workers work and no brain runs (tests shorten it).
 const WAIT_TICK_MS = Number(ENV.CONSTANCE_WAIT_TICK_MS) || 5000;
+// The pause between failed brain runs, and the network-retry tuning
+// (bin/constance-netretry.mjs): a run whose output is a connectivity error is
+// retried with backoff — it never counts toward the three-failure limit and
+// its text is never stored as the report — up to NET_RETRY_MAX retries, then
+// it takes the ordinary failure path. CONSTANCE_NETRETRY_* shorten it in tests.
+const FAIL_RETRY_MS = Number(ENV.CONSTANCE_FAIL_RETRY_MS) || 60e3;
+const NET_RETRY_MAX = Number(ENV.CONSTANCE_NETRETRY_MAX) || 8;
+const NET_RETRY_BASE_MS = Number(ENV.CONSTANCE_NETRETRY_BASE_MS) || undefined;
+const NET_RETRY_CAP_MS = Number(ENV.CONSTANCE_NETRETRY_CAP_MS) || undefined;
 
 // ---------------------------------------------------------------- the shared pool gate
 // Instances A/B/C share the one Claude Session meter and the one Devin pool
@@ -699,7 +730,7 @@ const wallPauseWhy = (w, d) => {
 export async function drive() {
   const { sweep, releaseHeld, fillSlots, renderHandoffNow } = hooks;
   try { sweepOrphanJobTmps(store); } catch {}
-  let failures = 0;
+  let failures = 0, netRetries = 0;
   for (;;) {
     const g = store.read().goal;
     if (!g || !["running", "paused"].includes(g.status)) return;
@@ -795,7 +826,18 @@ export async function drive() {
     }
     if (step.action === "done") {
       if (step.why === "no progress after the nudges") store.log({ kind: "note", text: `The last ${MAX_NUDGES + 1} steps moved nothing (${openWork(st) || "nothing open"}); ending the goal.` });
-      const report = (() => { try { return fs.readFileSync(path.join(store.dir, `report-${g.id}.txt`), "utf8").trim(); } catch { return ""; } })();
+      let report = (() => { try { return fs.readFileSync(path.join(store.dir, `report-${g.id}.txt`), "utf8").trim(); } catch { return ""; } })();
+      // No usable report — empty, or a network error that slipped through —
+      // is rebuilt from the handoff, the job log and the commits; the error
+      // text is never kept as the report.
+      if (!report || isNetworkError(report)) {
+        let handoffText = "";
+        try { handoffText = renderHandoffNow()?.text || ""; } catch {}
+        if (!handoffText && g.dir) { try { handoffText = fs.readFileSync(handoffFile(g.dir, store.dir, ENV).file, "utf8"); } catch {} }
+        report = rebuildReport(rebuiltReportInput(g, handoffText));
+        try { writeAtomic(path.join(store.dir, `report-${g.id}.txt`), report); } catch {}
+        store.log({ kind: "note", text: "The brain's own report couldn't be written; the final report was rebuilt from the handoff, the job log and the commits." });
+      }
       store.update((s) => { s.goal.status = "done"; s.goal.finishedAt = Date.now(); s.goal.report = report.slice(-4000); });
       logStepTotals();
       store.log({ kind: "report", text: report.slice(-4000) || "(no report)" });
@@ -844,7 +886,11 @@ export async function drive() {
     store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });
     const { cmd, args } = brainCommand({ brain: b.id, model, role: ROLE(g.dir), prompt, session, resume: false, settings, jsonSchema: kind === "review" ? REVIEW_SCHEMA : undefined });
     const reportPath = path.join(store.dir, `report-${g.id}.txt`);
-    const fd = fs.openSync(reportPath, "w");
+    // Each run writes its raw output to a per-step scratch file; it reaches
+    // report-<id>.txt only when it isn't a network error, so a connectivity
+    // failure can never become the goal's report (constance-netretry.mjs).
+    const stepPath = path.join(store.dir, `report-${g.id}.step-${session}.txt`);
+    const fd = fs.openSync(stepPath, "w");
     // Linux refuses a single argument near 128 KiB (spawn E2BIG), which killed the driver. A longer
     // one goes into a file: Claude Code reads it on stdin, other leads are told to open it.
     let input = "ignore";
@@ -877,7 +923,8 @@ export async function drive() {
     }, 30e3);
     const code = await new Promise((r) => brain.on("exit", (c) => r(c)));
     clearInterval(watch);
-    let report = (() => { try { return fs.readFileSync(reportPath, "utf8").trim(); } catch { return ""; } })();
+    let report = (() => { try { return fs.readFileSync(stepPath, "utf8").trim(); } catch { return ""; } })();
+    try { fs.rmSync(stepPath, { force: true }); } catch {}
     // An antigravity brain run with --output-format json leaves one JSON result
     // object in the report file: judgeResult reads its status, text and wall.
     // stdout and stderr share the report fd (the spawn's stdio below), so
@@ -889,8 +936,9 @@ export async function drive() {
       // not the JSON envelope. A non-JSON report keeps its original text —
       // judged.text is "" there and must never overwrite it.
       report = judged.text;
-      try { writeAtomic(reportPath, judged.text); } catch {}
     }
+    const netErr = isNetworkError(report);
+    if (!netErr) { try { writeAtomic(reportPath, report); } catch {} }
     // agy --print leaves no transcript folder-usage.py reads, so a headless
     // brain run's tokens would never reach the lead count the Rev Meter shows:
     // keep the run's own reported total on the goal, summed across runs.
@@ -900,7 +948,27 @@ export async function drive() {
     const now = store.read().goal;
     if (!now || now.status === "stopped") { close("stopped by the owner"); try { renderHandoffNow(); } catch {} return; }
     if (pausedByUs) { close("paused for her limits"); continue; }
-    if (code === 0 && !(judged && !judged.ok)) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
+    // A connectivity failure is not a bad step: retry with backoff and never
+    // count it toward the three-failure limit. Its text was never written to
+    // report-<id>.txt. Past NET_RETRY_MAX the run takes the ordinary failure
+    // path below (netRetries stays at the cap, so a still-dead network fails
+    // fast instead of retrying forever); any non-network output resets it.
+    if (netErr && netRetries < NET_RETRY_MAX) {
+      netRetries++;
+      const wait = backoffMs(netRetries, { base: NET_RETRY_BASE_MS, cap: NET_RETRY_CAP_MS });
+      close("a network error");
+      store.log({ kind: "note", text: `${brainName(freshData(), b)} hit a network error; retrying in ${Math.round(wait / 1000)}s (network retry ${netRetries} of ${NET_RETRY_MAX}).` });
+      // The backoff sleep answers a stop quickly instead of sitting out the
+      // whole wait (up to the 10-minute cap).
+      for (let left = wait; left > 0; left -= 15e3) {
+        await sleep(Math.min(15e3, left));
+        const cur = store.read().goal;
+        if (!cur || cur.status === "stopped") return;
+      }
+      continue;
+    }
+    netRetries = netErr ? netRetries : 0;
+    if (!netErr && code === 0 && !(judged && !judged.ok)) { close("ok"); failures = 0; try { renderHandoffNow(); } catch {} continue; }
     // Her brain said it hit its limit (Claude's "You've hit your 5-hour limit · resets 5:50pm
     // (America/New_York)", or agy's quota text): a pause until the time it stated, never a
     // failure. pace() reads wall.json and stops her until then.
@@ -950,6 +1018,6 @@ export async function drive() {
     store.log({ kind: "note", text: judged
       ? `${brainName(freshData(), b)} run failed: ${judged.why}; retrying in a minute.`
       : `${brainName(freshData(), b)} exited with code ${code}; retrying in a minute.` });
-    await sleep(60e3);
+    await sleep(FAIL_RETRY_MS);
   }
 }
