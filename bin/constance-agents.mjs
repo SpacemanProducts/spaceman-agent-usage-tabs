@@ -23,6 +23,7 @@ import { sandboxProblem, PROFILES, KEYRING_SWITCHES } from "./constance-sandbox.
 import { AGENTS as KEYRING_LOGINS, loginReadable as keyringLoginReadable } from "./constance-keyring-login.mjs";
 import { stateDir as constanceStateDir } from "./constance-jobs.mjs";
 import { activePauses } from "./constance-pauses.mjs";
+import { reasonFor } from "./constance-reasons.mjs";
 import { INSTANCES, stateDir as instanceStateDir } from "./constance-instances.mjs";
 
 export const RED = 0.85;                               // the panel's red line: a meter above it is near the wall
@@ -81,6 +82,25 @@ function kiloLiveModels() {
 // How many copies of the same agent Constance may run at once (a copy is a
 // separate git worktree + branch + sandbox, tracked as its own worker "Devin 1"..)
 // and whether the machine has room for another: see constance-ramp.mjs.
+
+// A reading that failed because the network did, not because the agent did:
+// the collector's status/cantRead text carries one of these markers. The
+// "network" word alone is NOT enough — a model named "network-pro" or a status
+// of "network: ok" is ordinary text, so it only counts next to a failure word
+// (or inside the parenthesised "(network)" the collectors write).
+const NETWORK_MARKERS = [
+  /EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ECONNABORTED|ETIMEDOUT|ESOCKETTIMEDOUT|EHOSTUNREACH|ENETUNREACH/i,
+  /timed?\s*out|timeout/i,
+  /unavailable right now/i,
+  /fetch failed|failed to fetch|network request failed|getaddrinfo/i,
+  /\bnetwork\b[^.\n]{0,50}?\b(?:down|fail|failed|failure|error|unreachable|unavailable|refused|reset|offline)\b/i,
+  /\b(?:down|fail|failed|failure|error|unreachable|unavailable|refused|reset|offline)\b[^.\n]{0,50}?\bnetwork\b/i,
+  /\(\s*network\s*\)/i,
+];
+function networkReading(a) {
+  const text = [a.cantRead, a.status].filter((s) => typeof s === "string" && s.trim()).join("\n");
+  return text !== "" && NETWORK_MARKERS.some((re) => re.test(text));
+}
 
 // A limit's percent as a number, or NaN when the source reported no number.
 // Number() alone would read null/""/false/[] as 0 and make a meter with no
@@ -216,24 +236,32 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // Set when a keyring agent's per-job login (below) clears the sandbox's
   // keyring refusal; appended to whatever reason judge() ends with.
   let keyringNote = "";
-  const no = (reason) => ({ ...base, reason: reason + keyringNote });
+  // Every skip carries reasonKey/next from bin/constance-reasons.mjs (null
+  // when no table key fits, e.g. a bring-your-own-key wall); `reason` itself
+  // is unchanged for existing callers.
+  const no = (reason, key, vars) => {
+    const r = { ...base, reason: reason + keyringNote, reasonKey: null, next: null };
+    const rr = key ? reasonFor(key, { agent: base.name || a.id, ...(vars || {}) }) : null;
+    if (rr) { r.reasonKey = rr.key; r.next = rr.next; }
+    return r;
+  };
   if (a.id === "claude" && claudeWorker !== true) {
-    const r = no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings');
+    const r = no('Claude works only as Lead Chef unless you turn on "Claude may work as a worker" in Settings', "setting-off", { setting: "Claude may work as a worker" });
     // Same rule as the keyring flag below: only an installed, signed-in agent is
     // "one setting away" (this check runs before those rules, so gate by hand).
     if (a.installed !== false && a.signedIn !== false) r.needsSetting = { why: "Claude is Constance's Lead Chef; it can also take worker jobs", setting: "constanceClaudeWorker" };
     return r;
   }
-  if (a.installed === false) return no("not installed");
+  if (a.installed === false) return no("not installed", "not-installed");
   // freebuff's CLI has no headless/prompt mode at all (docs/agents-freebuff-kilo.md).
-  if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)");
-  if (!LAUNCH[a.id]) return no("no headless launch known");
+  if (a.id === "freebuff") return no("interactive only: no headless mode (see docs/agents-freebuff-kilo.md)", "no-launch");
+  if (!LAUNCH[a.id]) return no("no headless launch known", "no-launch");
   // Constance paused this agent herself (a wall it reported, a plan that
   // needs the owner): hold off until the pause's retry time. `pauses` is
   // judgeAll's activePauses() map — already expired-filtered — but the
   // until check is repeated so a hand-built map can't pause forever.
   const p = pauses && typeof pauses === "object" ? pauses[a.id] : null;
-  if (p && Number.isFinite(p.until) && p.until > now) return no(p.reason ? `paused: ${p.reason}` : "paused");
+  if (p && Number.isFinite(p.until) && p.until > now) return no(p.reason ? `paused: ${p.reason}` : "paused", "paused");
   // Every worker runs with its prompts off, so only inside the sandbox: one
   // that can't be sandboxed is never available (bin/constance-sandbox.mjs).
   const boxed = sandbox ? sandbox(a.id) : "";
@@ -269,7 +297,7 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
       if (sw && keyringLogin?.[a.id] === true && keyringLoginOk?.[a.id] === false
           && Array.isArray(keyringAgents) && boxed === sandboxProblem(a.id, keyringAgents)) {
         const how = a.id === "copilot" ? 'run "copilot login"' : `sign in to ${a.name || a.id} again`;
-        const lost = no(`can't run sandboxed: its login is in the desktop keyring. "${sw.safer}" is on, but no saved login was found there: ${how}, or unlock the keyring`);
+        const lost = no(`can't run sandboxed: its login is in the desktop keyring. "${sw.safer}" is on, but no saved login was found there: ${how}, or unlock the keyring`, "keyring-locked");
         lost.needsSetting = { why: "no saved login in the keyring", setting: "constanceKeyringLogin", label: sw.safer };
         return lost;
       }
@@ -280,6 +308,15 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
           && boxed === sandboxProblem(a.id, keyringAgents))
         r.needsSetting = { why: "its login lives in the desktop keyring, which the sandbox keeps closed", setting: "constanceKeyringAgents", label: KEYRING_SWITCHES[a.id]?.safer };
     } catch {}
+    // The keyring opt-in is the fix only when needsSetting was just flagged;
+    // every other sandbox refusal is a missing/broken sandbox itself.
+    if (r.needsSetting) {
+      const rr = reasonFor("keyring-optin", { agent: base.name || a.id, setting: KEYRING_SWITCHES[a.id]?.keyring || a.id });
+      r.reasonKey = "keyring-optin"; r.next = rr ? rr.next : null;
+    } else {
+      const rr = reasonFor("sandbox-missing", { agent: base.name || a.id });
+      r.reasonKey = "sandbox-missing"; r.next = rr ? rr.next : null;
+    }
     return r;
   }
   if (a.usageType === "byok_no_limits") return no("bring-your-own-key: would charge");
@@ -287,7 +324,13 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
     if (dp) { if (dp.on !== true) return no(dp.why || "Devin is off"); }
     else if (now >= DEVIN_FREE_UNTIL) return no("free SWE-2 Flash window ended: would charge");
   }
-  if (a.signedIn === false) return no("sign-in needed");
+  if (a.signedIn === false) {
+    // The record's own status/flag tells an expired login apart from one that
+    // was never made ("Sign-in expired ...", loginExpired) — same skip reason,
+    // different reasonKey and next step.
+    const expired = a.loginExpired === true || /expired/i.test(String(a.status || ""));
+    return no("sign-in needed", expired ? "signin-expired" : "signin-needed");
+  }
   // Freshness is computed before the limit-reading checks: a freeOnly agent
   // needs no reading at all, but a stale snapshot can't prove it stays signed in.
   const age = now - generatedAt;
@@ -301,11 +344,16 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // A freeOnly agent has no meters to go stale (kilo reports none at all),
   // so cantRead falls back even on an old snapshot; paid-capable agents still
   // need a fresh reading to prove they stay under their limits.
-  if (a.cantRead) return freeOnly ? fallback() : no("can't read its limits");
-  if (a.unsure) return no("reading is unsure");
-  if (!fresh) return no("usage reading is out of date");
+  if (a.cantRead) {
+    if (freeOnly) return fallback();
+    // A reading that failed on the network gets the network key, not the
+    // generic can't-read one — it retries by itself.
+    return no("can't read its limits", networkReading(a) ? "network" : "cant-read");
+  }
+  if (a.unsure) return no("reading is unsure", "stale-reading");
+  if (!fresh) return no("usage reading is out of date", "stale-reading");
   const srcs = sourcesOf(a).map((s) => ({ ...s, st: statsOf(s.limits) })).filter((s) => s.st);
-  if (!srcs.length) return freeOnly ? fallback() : no("reports no limits");
+  if (!srcs.length) return freeOnly ? fallback() : no("reports no limits", "cant-read");
   // Her pick: a source under the red line with the most room; when every source
   // is blocked she still names the one closest to freeing up.
   const open = srcs.filter((s) => !s.st.hit && s.st.worst < RED);
@@ -314,8 +362,15 @@ export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, 
   // The limit that blocks her (the hit one, or the fullest one) brings its reset time along, so the
   // panel can say "at 99%, resets in 3h" instead of just "at 99%".
   const blocker = (l) => ({ resetsAt: l?.resetsAt || null, blockTitle: l?.title || null });
-  if (pick.st.hit) return { ...r, ...blocker(pick.st.hit), reason: "hit its limit" + keyringNote };
-  if (pick.st.worst >= RED) return { ...r, ...blocker(pick.st.fullest), reason: `at ${Math.round(pick.st.worst * 100)}% of a limit` + keyringNote };
+  if (pick.st.hit) {
+    const rr = reasonFor("limit-hit", { agent: base.name || a.id, pct: Math.round(pctOf(pick.st.hit) * 100) });
+    return { ...r, ...blocker(pick.st.hit), reason: "hit its limit" + keyringNote, reasonKey: "limit-hit", next: rr ? rr.next : null };
+  }
+  if (pick.st.worst >= RED) {
+    const pct = Math.round(pick.st.worst * 100);
+    const rr = reasonFor("limit-pct", { agent: base.name || a.id, pct });
+    return { ...r, ...blocker(pick.st.fullest), reason: `at ${pct}% of a limit` + keyringNote, reasonKey: "limit-pct", next: rr ? rr.next : null };
+  }
   return { ...r, available: true, reason: `under its limits (fullest ${Math.round(pick.st.worst * 100)}%)` + keyringNote };
 }
 
