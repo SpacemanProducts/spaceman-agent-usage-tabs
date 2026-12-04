@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readSamples, summarize, SLOTS } from "./constance-devinmetric.mjs";
+import { isNetworkError } from "./constance-netretry.mjs";
 
 export const reportFile = (dir, id) => path.join(dir, `report-${id}.txt`);
 
@@ -25,12 +26,35 @@ function withDevinMetric(dir, goal, text) {
   } catch { return text; }
 }
 
+// While a step runs, its raw stdout sits in report-<id>.step-<session>.txt;
+// report-<id>.txt appears only after the step ends (and only when its output
+// isn't a network error). A live step's report is the newest usable step
+// file: newest by mtime, trimmed text non-empty, never a connectivity error.
+function liveStepReport(dir, id) {
+  let names = [];
+  try { names = fs.readdirSync(dir); } catch { return ""; }
+  const prefix = `report-${id}.step-`;
+  let bestText = "", bestMtime = -Infinity;
+  for (const name of names) {
+    if (!name.startsWith(prefix) || !name.endsWith(".txt")) continue;
+    const p = path.join(dir, name);
+    try {
+      const text = fs.readFileSync(p, "utf8").trim();
+      if (!text || isNetworkError(text)) continue;
+      const mt = fs.statSync(p).mtimeMs;
+      if (mt > bestMtime) { bestMtime = mt; bestText = text; }
+    } catch {}
+  }
+  return bestText;
+}
+
 export function goalReport(dir, goal) {
   if (!goal || typeof goal !== "object") return "";
   const id = String(goal.id || "");
   let text = "";
   if (/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
     try { text = fs.readFileSync(reportFile(dir, id), "utf8").trim(); } catch {}
+    if (!text) text = liveStepReport(dir, id);
   }
   if (!text) {
     const r = typeof goal.report === "string" ? goal.report.trim() : "";
