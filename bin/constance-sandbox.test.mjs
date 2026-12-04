@@ -107,7 +107,14 @@ assert.equal(fs.readFileSync(path.join(tmp, "scratch"), "utf8"), "x\n", "/tmp is
 assert.throws(() => sandboxArgs({ agent: "grok", dir: home, tmp, env }), /home folder/);
 assert.throws(() => sandboxArgs({ agent: "grok", dir: base, tmp, env }), /home folder/);
 // A refused agent never gets a launch.
-const busDirs = () => fs.readdirSync(process.env.XDG_RUNTIME_DIR || os.tmpdir()).filter((n) => n.startsWith("constance-bus-")).length;
+const busDirs = () => {
+  try {
+    return fs.readdirSync(process.env.XDG_RUNTIME_DIR || os.tmpdir()).filter((n) => n.startsWith("constance-bus-")).length;
+  } catch (error) {
+    if (error.code === "ENOENT") return 0;
+    throw error;
+  }
+};
 const busBefore = busDirs();
 assert.throws(() => sandboxLaunch(["copilot", "-p", "x"], { agent: "copilot", dir: proj, tmp, env }), /keyring/);
 assert.equal(busDirs(), busBefore, "a refused launch leaves nothing behind");
