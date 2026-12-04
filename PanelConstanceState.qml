@@ -155,7 +155,40 @@ Item {
       onStreamFinished: { try { var d = JSON.parse(String(text || "")); if (d && d.id) { root.constanceLastReport = String(d.report || ""); root.constanceLastReportId = String(d.id) } } catch (e) {} }
     }
   }
-  function refreshConstance() { if (!root.constanceReader.running) root.constanceReader.running = true }
+  // Release check (bin/constance.mjs release-check --json): is a newer plugin
+  // ready to install? It runs when her screen opens and on each refresh, at
+  // most once a minute — never on the 3 s status timer's own beat. The parsed
+  // answer is mirrored onto constancePanel.constanceRelease for the one calm
+  // line in PanelConstance.qml; the panel only reads it, it never installs.
+  property var constanceRelease: null
+  property real constanceReleaseAt: 0
+  function maybeConstanceRelease() {
+    if (constanceReleaseRunner.running) return
+    var now = Date.now()
+    if (now - constanceReleaseAt < 60000) return
+    constanceReleaseAt = now
+    // Instance-free like add-instance: release-check compares the plugin
+    // worktree with the live install, so it binds no CONSTANCE_INSTANCE.
+    var script = root.pluginDir + "/bin/constance.mjs"
+    constanceReleaseRunner.command = ["node", script, "release-check", "--json"]
+    constanceReleaseRunner.running = true
+  }
+  Process {
+    id: constanceReleaseRunner
+    running: false
+    stdout: StdioCollector {
+      onStreamFinished: {
+        var d = null
+        try { var p = JSON.parse(String(text || "")); if (p && typeof p === "object" && !Array.isArray(p)) d = p } catch (e) {}
+        constanceRelease = d
+        if (constancePanel) constancePanel.constanceRelease = d
+      }
+    }
+  }
+  function refreshConstance() {
+    maybeConstanceRelease()
+    if (!root.constanceReader.running) root.constanceReader.running = true
+  }
   function startConstance(goal) {
     var text = String(goal || "").trim()
     if (text === "" || root.constanceStarter.running) return
