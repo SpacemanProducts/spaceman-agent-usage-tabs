@@ -126,7 +126,7 @@ for (const row of rows) {
 {
   const c = check(rows.find((r) => r.agent === "copilot"), "sandbox ready");
   assert.equal(c.ok, false);
-  const rr = reasonFor("keyring-optin", { agent: "Copilot", setting: "Copilot may use the desktop keyring" });
+  const rr = reasonFor("keyring-optin", { agent: "Copilot", setting: "Copilot: pass only its own login into the sandbox" });
   assert.equal(c.reason, rr.reason);
   assert.equal(c.next, rr.next);
   assert.match(c.next, /Settings/);
