@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { expireLive, runCollect, refreshModels, modelRejected, removalPassed } from "./refresh-models.mjs";
+import { expireLive, runCollect, refreshModels, modelRejected, removalPassed, cachedLiveIds } from "./refresh-models.mjs";
+import { buildModels, loadSeen } from "./models.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, "refresh-models.mjs");
@@ -255,6 +256,70 @@ const agyRuns = (countFile) => (fs.existsSync(countFile) ? fs.readFileSync(count
   assert.equal(r.due, true);
   assert.equal(calls, 1, "injected run used, no real spawn");
   assert.equal(r.models[0].id, "gemini-x");
+  // The automatic --check path must NOT mark seen: the user never pressed
+  // Refresh, so the "new models" notice has to stay up.
+  const cache = JSON.parse(fs.readFileSync(path.join(dir, "live-models.json"), "utf8"));
+  assert.equal(cache.seen, undefined, "auto refresh leaves the seen list alone");
+}
+
+// ---- cachedLiveIds: the ids a refresh should mark as seen ------------------
+{
+  const dir = tmp();
+  assert.deepEqual(cachedLiveIds(dir, "grok"), [], "missing file -> []");
+  fs.writeFileSync(path.join(dir, "live-models.json"), JSON.stringify({
+    grok: { at: 1, models: [{ id: "g1" }, { name: "no-id" }, null, { id: "g2" }] },
+    seen: { grok: ["old"] },
+  }));
+  assert.deepEqual(cachedLiveIds(dir, "grok"), ["g1", "g2"], "string ids only, order kept");
+  assert.deepEqual(cachedLiveIds(dir, "missing"), []);
+  fs.writeFileSync(path.join(dir, "live-models.json"), "{ junk");
+  assert.deepEqual(cachedLiveIds(dir, "grok"), [], "bad JSON -> []");
+}
+
+// ---- CLI end to end: real `refresh-models.mjs antigravity` -> real collect.mjs
+// -> fake `agy` on a stub PATH (same sandboxing as catalog.test.mjs). The
+// collector caches agy's list; refresh-models then records those ids as seen,
+// which is exactly what makes buildModels stop flagging them isNew.
+{
+  const home = tmp();
+  const stubBin = path.join(home, "stubbin");
+  fs.mkdirSync(stubBin, { recursive: true });
+  const state = path.join(home, "state");
+  const stub = (name, body = "exit 0") => {
+    const p = path.join(stubBin, name);
+    fs.writeFileSync(p, `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(p, 0o755);
+  };
+  fs.symlinkSync(process.execPath, path.join(stubBin, "node"));
+  // `agy models` prints one live id no models.json entry will claim; every
+  // other agy call (the usage collectors) gets empty success.
+  stub("agy", "if [ \"$1\" = \"models\" ]; then printf 'gemini-new\\tGemini New\\n'; fi\nexit 0");
+  stub("omarchy-agent-account-list", "echo '[]'");
+  stub("secret-tool", "exit 1");
+  for (const c of ["notify-send", "omarchy-agent-usage-update", "grok", "opencode", "devin", "kiro-cli", "kilo", "codex", "amp", "gh"]) stub(c);
+
+  const r = spawnSync(process.execPath, [SCRIPT, "antigravity"], {
+    encoding: "utf8", timeout: 120000,
+    env: {
+      PATH: stubBin, HOME: home, XDG_STATE_HOME: state,
+      XDG_CONFIG_HOME: path.join(home, "config"), CONSTANCE_NO_SYSTEM_PATH: "1",
+    },
+  });
+  assert.equal(r.status, 0, `refresh-models CLI failed:\n${r.stderr || r.stdout}`.slice(0, 800));
+
+  const tabsDir = path.join(state, "omarchy", "agent-usage-tabs");
+  const cache = JSON.parse(fs.readFileSync(path.join(tabsDir, "live-models.json"), "utf8"));
+  assert.deepEqual(cache.antigravity.models.map((m) => m.id), ["gemini-new"], "collector cached agy's list");
+  assert.deepEqual(cache.seen.antigravity, ["gemini-new"], "the pressed Refresh recorded the shown ids as seen");
+
+  // The same live list: new before the refresh (empty seen), normal after.
+  const live = cache.antigravity.models;
+  const before = buildModels({ live, config: [], seen: [] });
+  assert.equal(before.newModels, 1, "unlisted live id counts as new");
+  assert.equal(before.find((x) => x.name === "Gemini New").isNew, true);
+  const after = buildModels({ live, config: [], seen: loadSeen("antigravity", { stateDir: tabsDir }) });
+  assert.equal(after.newModels, 0, "after refresh-models ran, the same list is no longer new");
+  assert.ok(after.every((x) => !x.isNew), "rows stay as normal rows");
 }
 
 for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
