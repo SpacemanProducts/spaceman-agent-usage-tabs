@@ -136,7 +136,9 @@ function limitsExplain(agent, why) {
   const pct = pctIn(w);
   if (pct !== null && /limit|cap|quota|meter|window/i.test(w)) {
     if (pct >= 100 || /\bhit|exhaust|reach|wall|full\b/i.test(w)) return explain("limit-hit", agent, { pct });
-    if (pct >= 85) return explain("limit-pct", agent, { pct });
+    // No reset time reaches the doctor probes, so limit-pct gets judge()'s
+    // no-reset fallback: "" + " after the reset" — never a dangling "after".
+    if (pct >= 85) return explain("limit-pct", agent, { pct, reset: "", after: " after the reset" });
   }
   if (/sign|login|log in|auth|token|credential|not signed/i.test(w)) return explain("signin-needed", agent);
   return explain("cant-read", agent);
@@ -153,7 +155,7 @@ function sandboxExplain(agent, why) {
   if (/keyring/i.test(w)) {
     if (/locked|no saved|unlock/i.test(w)) return explain("keyring-locked", agent);
     const sw = KEYRING_SWITCHES[agent.id];
-    return explain("keyring-optin", agent, { setting: sw?.keyring || agent.name || agent.id });
+    return explain("keyring-optin", agent, { setting: sw?.safer || sw?.keyring || agent.name || agent.id });
   }
   return explain("sandbox-missing", agent);
 }

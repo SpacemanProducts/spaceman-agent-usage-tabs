@@ -61,7 +61,7 @@ const expected = {
   claude: ["setting-off", "turn on \"Claude may work as a worker\" in Settings"],
   grok: ["signin-expired", "sign in to grok again with its own login command"],
   copilot: ["keyring-locked", "unlock your desktop keyring (log in to the desktop session)"],
-  codex: ["limit-pct", "it resets on its own; Constance uses it again after"],
+  codex: ["limit-pct", "it resets on its own; Constance uses it again after the reset"],
   antigravity: ["network", "check your connection; it retries by itself"],
 };
 for (const [id, [key, next]] of Object.entries(expected)) {
