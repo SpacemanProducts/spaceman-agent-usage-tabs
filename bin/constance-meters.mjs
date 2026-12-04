@@ -9,7 +9,6 @@
 import { TARGET_PER_PCT } from "./constance-leverage.mjs";
 
 export { TARGET_PER_PCT };
-export const STAGES = ["preparing", "checklist", "review", "done"];
 export const STAGE_HUE = { preparing: 0, checklist: 55, review: 120, done: 120 };
 // Where each stage starts and ends on the whole bar.
 const SPAN = { preparing: [0, 0.2], checklist: [0.2, 0.85], review: [0.85, 0.99], done: [1, 1] };

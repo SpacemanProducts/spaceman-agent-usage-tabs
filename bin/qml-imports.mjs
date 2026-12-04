@@ -8,8 +8,6 @@
 //  - every capitalized `X.fn(` call is a known global/singleton or an alias
 //    imported in the same file;
 //  - every `Alias.fn(` names a function that the helper file defines.
-import fs from "node:fs";
-import path from "node:path";
 
 // JS globals, Qt/Quickshell, and the shell's singletons the plugin uses.
 export const GLOBALS = new Set(["Math", "JSON", "Date", "Object", "Array", "String", "Number", "Boolean", "RegExp", "Promise",
@@ -67,17 +65,6 @@ export function checkQml(text, { name, readJs }) {
     } else if (!GLOBALS.has(obj)) {
       problems.push(`${name}.qml calls ${key}() with no \`import "….js" as ${obj}\`${obj === name ? " (inside this file that name is the component itself)" : ""}`);
     }
-  }
-  return problems;
-}
-
-// Every top-level .qml file of the plugin folder.
-export function checkPlugin(dir) {
-  const problems = [];
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".qml")).sort()) {
-    const text = fs.readFileSync(path.join(dir, f), "utf8");
-    const readJs = (rel) => { try { return fs.readFileSync(path.resolve(dir, rel), "utf8"); } catch { return null; } };
-    problems.push(...checkQml(text, { name: path.basename(f, ".qml"), readJs }));
   }
   return problems;
 }
