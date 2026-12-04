@@ -136,9 +136,12 @@ Kilo Code), each with these checks:
   sandbox. Fails with a fix when `bwrap` is missing, or when a keyring-login
   agent needs `constanceKeyringAgents` (and `xdg-dbus-proxy`) first.
 
-Each check is ` ok `, `FAIL` (with a `fix:` line) or ` ? ` (grey — couldn't
-tell, and `detail` always says why). Grey never fails a row; a row fails only
-on a definitive failure.
+Each check is ` ok `, `FAIL` or ` ? ` (grey — couldn't tell, and `detail`
+always says why). Every non-ok check also carries a plain-words `reason` and
+one `→ next step:` line (`fix:` still prints on a failure); the `--json` rows
+carry the same as `reason`/`next` fields. Grey never fails a row; a row fails
+only on a definitive failure. The same check is one click away in the panel:
+Settings → CONSTANCE → **Check setup**.
 
 ## 6. Sandbox levels
 
@@ -166,8 +169,11 @@ relaxes it per agent and per project — an entry is
   "no spend", "no home writes") cannot be kept at all.
 
 Both relaxations are opt-in and never set for you; anything malformed or
-expired falls back to Strict. `(check)` the panel has no control for levels
-yet — edit `settings.json` by hand.
+expired falls back to Strict. Set them with
+`node bin/constance.mjs levels set <agent> <project> <level> [--read PATH ...] [--hours N]`
+(`levels show` lists the entries; the panel's `C levels` runs the same CLI),
+or edit `settings.json` by hand — the gear's CONSTANCE section shows a
+one-line summary. The panel has no per-entry editor yet.
 
 ## 7. The keyring opt-in
 
@@ -209,12 +215,16 @@ a practice job is born finished. Missing or unreadable settings means OFF.
 
 ## 9. Phone control (optional, off by default)
 
-`"constancePhone": true` in `settings.json` starts a tiny loopback-only
+`"constancePhone": true` in `settings.json` enables a tiny loopback-only
 control server (`bin/constance-phone.mjs`, `127.0.0.1:8765`, bearer token in a
-0600 file in the state dir). From the phone you can view her status, add a
-goal, and pause or resume the queue — nothing else. A goal added from the
-phone waits for approval on the laptop before it runs, and the status it
-shows strips paths and emails first.
+0600 file in the state dir) — the setting alone starts nothing; run
+`node bin/constance-phone.mjs serve` yourself, or install the optional
+systemd user unit (`systemd/constance-phone.service`, commands in
+[docs/remote-control.md](docs/remote-control.md)). From the phone you can
+view her status and the queued goals read-only, add a goal, and pause or
+resume the queue — nothing else. A goal added from the phone waits for
+approval on the laptop before it runs, and the status it shows strips paths
+and emails first.
 
 Reach it only through a channel you set up — Tailscale Serve (safest) or an
 SSH local port forward; never bind it to the LAN or a public tunnel. Through
