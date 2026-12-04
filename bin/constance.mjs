@@ -72,7 +72,7 @@ import { goalRecord } from "./constance-board.mjs";
 import { readGoalQueue, addGoal, approveGoal, removeGoal, editGoal, moveGoal, takeNext, resumeQueue, holdQueue, releaseQueue } from "./constance-goalqueue.mjs";
 import { bestReturnLesson } from "./constance-leverage.mjs";
 import { recordOutcomes } from "./constance-outcomes.mjs";
-import { keepTokens, leverageView, bindStatusDeps, statusBrief } from "./constance-statusview.mjs";
+import { keepTokens, leverageView, bindStatusDeps, status, statusBrief } from "./constance-statusview.mjs";
 import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.mjs";
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
@@ -81,12 +81,7 @@ import { judgeResult } from "./agy-headless.mjs";
 import { refreshModels } from "./refresh-models.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, landingRearmDue, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
 import { autoRetry, copyRoom, copySlotsEverywhere, delegate, excludeDoneFiles, expireStale, fillSlots, handOut, markRefillTaken, releaseHeld } from "./constance-handouts.mjs";
-import { dispatch } from "./constance-commands.mjs";
-import { doctor, formatReport, redact } from "./constance-doctor.mjs";
-import { realProbes } from "./constance-doctor-probes.mjs";
-import { main as uninstallMain } from "./constance-uninstall.mjs";
 import { exportLog } from "./constance-joblog.mjs";
-import { bindDriverDeps, drive, reviewPacket } from "./constance-driverloop.mjs";
 import { recordCrash, readCrashes, shouldRestart, crashLine } from "./constance-drivercrash.mjs";
 import { readKeepGoing } from "./constance-pace.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
@@ -547,6 +542,7 @@ const busyJobs = (s) => s.jobs.filter((j) => j.status === "running" || inHand(j)
   .map((j) => ({ id: j.id, agent: j.agent, worker: j.worker || null, ...(j.selfMerging ? { selfMerging: true } : {}) }));
 
 async function waitJob() {
+  const { reviewPacket } = await import("./constance-driverloop.mjs");
   const until = Date.now() + Math.min(560, Number(arg("--timeout", "100")) || 100) * 1000;
   for (;;) {
     sweep();
@@ -1040,10 +1036,9 @@ function recover() {
 // remote-status.txt path the driver heartbeat writes (bound into constance-driverloop).
 const remoteFile = () => path.join(store.dir, "remote-status.txt");
 
-// The pieces of the driver loop that stayed here (constance-driverloop.mjs):
-// the per-tick sweep and slot filling, the goal start/queue helpers the panel
-// commands also use, the handoff re-render, and the owner-facing notices.
-bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir, beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile });
+// The pieces of the driver loop that stayed here (constance-driverloop.mjs)
+// are bound by driveCmd() right before the loop starts, so `status` never
+// loads the 1k-line driver module.
 
 // `doctor`: the plain-words setup check for the agents she may hand work to
 // (constance-doctor.mjs's rows over constance-doctor-probes.mjs's real probes).
@@ -1051,7 +1046,10 @@ bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir, be
 // 5 s cap and read the data.json/settings.json records already on disk —
 // nothing is collected fresh, no credential file is opened. The report (and
 // the --json rows) always go through redact() before printing.
-function doctorCmd() {
+async function doctorCmd() {
+  const [{ doctor, formatReport, redact }, { realProbes }] = await Promise.all([
+    import("./constance-doctor.mjs"), import("./constance-doctor-probes.mjs"),
+  ]);
   const rows = doctor(realProbes({ data: readData(), settings: readSettings() }));
   if (process.argv.includes("--json")) return out(redact(JSON.stringify(rows, null, 2)));
   out(redact(formatReport(rows)));
@@ -1060,13 +1058,14 @@ function doctorCmd() {
 // `uninstall`: constance-uninstall.mjs's plan/run/main. Its own flags pass
 // through (--yes really removes, dry run otherwise); the command's --reset and
 // --uninstall spellings become its --scope values.
-function uninstallCmd() {
+async function uninstallCmd() {
   const rest = [];
   for (let i = 3; i < process.argv.length; i++) {
     const a = process.argv[i];
     if (a === "--reset" || a === "--uninstall") rest.push("--scope", a.slice(2));
     else rest.push(a);
   }
+  const { main: uninstallMain } = await import("./constance-uninstall.mjs");
   process.exit(uninstallMain(rest));
 }
 
@@ -1094,13 +1093,15 @@ function joblogCmd() {
 // in driver-crashes.jsonl (the watcher or recover then decides about a restart)
 // before the process exits non-zero.
 async function driveCmd() {
+  const dl = await import("./constance-driverloop.mjs");
+  dl.bindDriverDeps({ sweep, releaseHeld, fillSlots, renderHandoffNow, resolveDir, beginGoal, spawnWatcher, recordHistory, tellOwner, remoteFile });
   const crash = (e) => {
     try { recordCrash(store.dir, { pid: process.pid, error: (e && e.stack) || String(e) }); } catch {}
     process.exit(1);
   };
   process.on("uncaughtException", crash);
   process.on("unhandledRejection", crash);
-  try { await drive(); } catch (e) { crash(e); }
+  try { await dl.drive(); } catch (e) { crash(e); }
 }
 
 const cmd = process.argv[2];
@@ -1111,16 +1112,20 @@ if (process.argv[1] === SELF) {
   // (spawned by maybeFullSuite). The command table lives in
   // constance-commands.mjs, which doesn't know it, so it is intercepted here.
   if (cmd === "fullsuite") await fullSuiteRun();
-  else if (cmd === "doctor") doctorCmd();
-  else if (cmd === "uninstall") uninstallCmd();
+  else if (cmd === "doctor") await doctorCmd();
+  else if (cmd === "uninstall") await uninstallCmd();
   else if (cmd === "joblog") joblogCmd();
-  // `status --brief` is the lead's slim read (constance-statusview.statusBrief);
-  // intercepted here like doctor/joblog because the command table lives in
-  // constance-commands.mjs. Plain `status` still goes through dispatch().
+  // `status --brief` is the lead's slim read and plain `status` is the panel's
+  // poll; both are intercepted here so the command table (and the driver loop)
+  // never load for them.
   else if (cmd === "status" && process.argv.slice(3).includes("--brief")) statusBrief();
-  else await dispatch(cmd, {
-    start: startGoal, drive: driveCmd, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
-    delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
-    goals: goalsCmd, handoff: handoffCmd, batchreview: batchReviewCmd, recover,
-  });
+  else if (cmd === "status") status();
+  else {
+    const { dispatch } = await import("./constance-commands.mjs");
+    await dispatch(cmd, {
+      start: startGoal, drive: driveCmd, jobs: jobsCmd, watch, selfmerge: runSelfMerge,
+      delegate, wait: waitJob, review, stop: stopAll, takeover: takeoverCmd,
+      goals: goalsCmd, handoff: handoffCmd, batchreview: batchReviewCmd, recover,
+    });
+  }
 }

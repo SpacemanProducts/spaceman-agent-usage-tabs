@@ -70,27 +70,47 @@ const cmpVersion = (a, b) => {
 
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 
+// loadCatalog() runs several times per status poll; the file only changes on
+// disk, so keep the last parse per path keyed by the stat that produced it.
+// A changed mtime or size misses at once and re-reads.
+const catalogCache = new Map();
+
 // Reads model-catalog.json (default: ../model-catalog.json next to this module). A missing
 // or bad file is never fatal: it returns an empty catalog plus an `error` string.
 export function loadCatalog(file) {
   const target = file == null
     ? fileURLToPath(new URL("../model-catalog.json", import.meta.url))
     : file instanceof URL ? fileURLToPath(file) : String(file);
+  let st;
+  try { st = fs.statSync(target); } catch {
+    // Let readFileSync produce the same "cannot read" error as before; an
+    // absent file is never cached, so creating it is seen on the next call.
+    try { fs.readFileSync(target, "utf8"); } catch (e) { return { agents: {}, error: `cannot read model catalog: ${e.message}` }; }
+  }
+  if (st) {
+    const hit = catalogCache.get(target);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.result;
+  }
   let raw;
   try {
     raw = fs.readFileSync(target, "utf8");
   } catch (e) {
     return { agents: {}, error: `cannot read model catalog: ${e.message}` };
   }
+  let result;
   try {
     const data = JSON.parse(raw);
     if (!data || typeof data !== "object" || Array.isArray(data))
-      return { agents: {}, error: "model catalog is not a JSON object" };
-    if (!data.agents || typeof data.agents !== "object" || Array.isArray(data.agents)) data.agents = {};
-    return data;
+      result = { agents: {}, error: "model catalog is not a JSON object" };
+    else {
+      if (!data.agents || typeof data.agents !== "object" || Array.isArray(data.agents)) data.agents = {};
+      result = data;
+    }
   } catch (e) {
-    return { agents: {}, error: `model catalog is not valid JSON: ${e.message}` };
+    result = { agents: {}, error: `model catalog is not valid JSON: ${e.message}` };
   }
+  if (st) catalogCache.set(target, { mtimeMs: st.mtimeMs, size: st.size, result });
+  return result;
 }
 
 // The catalog's plans for one agent, verbatim — [] when the agent or file has none.

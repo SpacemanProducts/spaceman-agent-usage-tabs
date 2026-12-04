@@ -2,8 +2,9 @@
 // constance.mjs: token keeping, the board payload, the leverage/ratio samplers,
 // the milk status and statusPayload()/status() themselves. Shared state comes
 // from constance-ctx.mjs — never constance.mjs (that would be an import cycle).
-// statusPayload()'s sweep(), fillSlots() and copiesView() stayed in
-// constance.mjs; they are bound once by bindStatusDeps() before any command runs.
+// statusPayload()'s sweep() and copiesView() stayed in constance.mjs (sweep()
+// already fills slots); they are bound once by bindStatusDeps() before any
+// command runs.
 import fs from "node:fs";
 import path from "node:path";
 import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, leadInfo, writeAtomic, out } from "./constance-ctx.mjs";
@@ -40,8 +41,9 @@ import { loadCatalog, plansFor } from "./model-catalog.mjs";
 import { firstRunCard } from "./constance-firstrun.mjs";
 import { resolveLevel, describe as describeLevel, validateEntry } from "./constance-levels.mjs";
 
-// The pieces of statusPayload() that stayed in constance.mjs (the sweep, slot
-// filling and the copies view): bound once by constance.mjs at startup.
+// The pieces of statusPayload() that stayed in constance.mjs (the sweep and
+// the copies view; sweep() already fills slots): bound once by constance.mjs
+// at startup.
 let hooks = {};
 export function bindStatusDeps(d) { hooks = d; }
 
@@ -397,9 +399,8 @@ function milkStatus() {
 }
 
 export function statusPayload() {
-  hooks.sweep();   // the panel's 3 s poll is what notices done files and starts self-merges
+  hooks.sweep();   // the panel's 3 s poll is what notices done files and starts self-merges; sweep() already fills slots
   const records = keepTokens();
-  hooks.fillSlots();
   const s = store.read(), d = readData();
   const p = paceNow(d);
   sampleLeverage(p);
@@ -452,7 +453,7 @@ export function status() { out(statusPayload()); }
 
 // `status --brief`: the lead's cheap mid-goal read; the panel keeps the full
 // statusPayload() (and `remote`/`summary` keep their own views). Same sweep
-// and side effects, but the printed payload keeps only what a glance needs —
+// (which already fills slots), but the printed payload is built directly —
 // the goal (its `handoff` memory stays in handoff.md), the checklist, the
 // practice flag, each in-flight job as {id, agent, item, title, status}, and
 // a per-status count of the ended ones. Logs, signals, agents, pace, tokens,
@@ -462,9 +463,10 @@ export function status() { out(statusPayload()); }
 const BRIEF_IN_FLIGHT = new Set(["waiting", "running", "held"]);
 
 export function statusBrief() {
-  const p = statusPayload();
+  hooks.sweep();
+  const s = store.read();
   const jobs = [], closed = {};
-  for (const j of p.jobs || []) {
+  for (const j of s.jobs || []) {
     if (BRIEF_IN_FLIGHT.has(j.status)) {
       jobs.push({ id: j.id, agent: j.agent ?? null, item: Array.isArray(j.items) && j.items.length ? j.items : null,
         title: j.title || String(j.task || "").replace(/\s+/g, " ").trim().slice(0, 80), status: j.status });
@@ -473,7 +475,7 @@ export function statusBrief() {
       closed[st] = (closed[st] || 0) + 1;
     }
   }
-  const goal = p.goal && typeof p.goal === "object" ? { ...p.goal } : p.goal;
+  const goal = s.goal && typeof s.goal === "object" ? { ...s.goal } : s.goal;
   if (goal && typeof goal === "object") delete goal.handoff;
-  out({ goal, checklist: p.board?.checklist ?? null, practice: p.practice === true, jobs, closed });
+  out({ goal, checklist: checklist(s.goal, asAccepted(s.jobs)), practice: practiceMode(), jobs, closed });
 }
