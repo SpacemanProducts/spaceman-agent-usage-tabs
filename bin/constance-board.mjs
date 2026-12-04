@@ -7,6 +7,7 @@ import { stageProgress, revMeter } from "./constance-meters.mjs";
 import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
 import { freeWarnings } from "./constance-freewarn.mjs";
 import { pauseLine } from "./constance-pauses.mjs";
+import { reasonFor } from "./constance-reasons.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
 
@@ -110,7 +111,12 @@ export function freeWarnNote(catalog, { now = Date.now(), preferOrder = ["devin"
 // "" when nothing is paused — and "" on any failure too: a missing state dir or
 // a broken pauses file is silence, never an error.
 export function pauseNote(dir, now = Date.now()) {
-  try { return pauseLine(dir, now) || ""; } catch { return ""; }
+  try {
+    const line = pauseLine(dir, now);
+    // There is no lift-a-pause control: agent-pauses.json entries only expire,
+    // so the honest next step is that it ends by itself at the stated time.
+    return line ? `${line} It ends by itself then.` : "";
+  } catch { return ""; }
 }
 
 // "Devin 2 is fixing the guard; 2 jobs waiting for review."
@@ -136,6 +142,29 @@ export function nowLine({ goal = null, jobs = [], names = (id) => id, goalQueue 
   if (review) parts.push(`${plural(review, "job")} waiting for review`);
   if (waiting) parts.push(`${plural(waiting, "job")} waiting to start`);
   return parts.join("; ") + "." + next;
+}
+
+// The Now line's one next step for a pause state, or "" when there is nothing
+// to say (a running goal, a free one, a finished one). nowLine() keeps the
+// plain reason; this is the "what now" that goes with it — the same inputs and
+// the same branch order, so the two never disagree about which line is showing.
+// The steps name only controls the panel really has: "Resume queue" and
+// "Start next" (PanelConstanceBoard.qml queue chips; Start next's `goals next`
+// clears a stop-for-the-owner via takeNext's force). A goal paused for her
+// limits retries by itself — constance-reasons "paused" says so.
+export function nowStep({ goal = null, goalQueue = [], queuePaused = "", queueHeld = false } = {}) {
+  const queued = goalQueue.length > 0;
+  if (!goal || !["running", "paused"].includes(goal.status)) {
+    if (goal && goal.needsOwner) return queued ? "Answer it, then press Start next." : "Answer it, then give her a new goal.";
+    if (queueHeld && queued) return "Press Resume queue when you're ready.";
+    if (queuePaused && queued) return "Press Start next to move on.";
+    return "";
+  }
+  if (goal.status === "paused") {
+    const r = reasonFor("paused");
+    return r && r.next ? r.next.charAt(0).toUpperCase() + r.next.slice(1) + "." : "It retries by itself.";
+  }
+  return "";
 }
 
 // ---------------------------------------------------------------- meters
