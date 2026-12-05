@@ -82,6 +82,7 @@ import { checkStuck, takeoverCmd, bindStuckRunDeps } from "./constance-stuckrun.
 import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
 import { pauseAgent } from "./constance-pauses.mjs";
+import { failReason, noteFailure, noteSuccess } from "./constance-failstreak.mjs";
 import { judgeResult } from "./agy-headless.mjs";
 import { refreshModels } from "./refresh-models.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, landingRearmDue, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
@@ -167,11 +168,14 @@ function sweep({ fill = true } = {}) {
   for (const j of changed) {
     try {
       // A kilo run that billed fails on the spot: no guard, commit, retry or self-merge.
-      if (kiloPaidFail(j)) { dropJobTmp(j); continue; }
-      if (agyJudgeFail(j)) { dropJobTmp(j); continue; }
+      if (kiloPaidFail(j)) { countFailure(j, failReason("free-model")); dropJobTmp(j); continue; }
+      const agy = agyJudgeFail(j);
+      if (agy) { countFailure(j, failReason("judge", agy.why)); dropJobTmp(j); continue; }
       // The guard runs first: a refused run may still have changed files.
       guardFinished(j);
+      // A refusal pauses the agent by itself; it neither counts nor clears a streak.
       if (refusalFail(j)) { dropJobTmp(j); continue; }
+      countOutcome(j, j.agent === "antigravity");
       commitForJob(j); dropJobTmp(j); autoRetry(j); maybeSelfMerge(j);
     }
     // A finished run's own log is the freshest evidence its agent's live model
@@ -193,6 +197,26 @@ function sweep({ fill = true } = {}) {
   checkStuck();
   if (fill) fillSlots();
   return changed;
+}
+
+// Repeated failures (bin/constance-failstreak.mjs): every finished job counts
+// toward its agent's same-reason streak or clears it. A guard violation or an
+// A guard violation is a failure; a done file with a clean guard is a success
+// (for antigravity a passed log judge is enough: its log is the truth). An
+// exit without a done file goes to review as usual and neither counts nor
+// clears. Errors are swallowed: the count can never break the sweep.
+function countFailure(j, reason) {
+  try {
+    const r = noteFailure(store.dir, j.agent, reason);
+    if (r.paused) store.log({ kind: "note", job: j.id, agent: j.agent, worker: j.worker, text: `${j.agent} paused: ${r.count} jobs in a row ${reason.text}. No more jobs go to it until the pause ends or a job succeeds.` });
+  } catch {}
+}
+function countOutcome(j, judgedOk = false) {
+  try {
+    const x = store.read().jobs.find((k) => k.id === j.id) || j;
+    if (x.guardViolation && x.guardViolation.length) return countFailure(j, failReason("guard"));
+    if (x.doneSource === "done-file" || judgedOk) noteSuccess(store.dir, j.agent);
+  } catch {}
 }
 
 // Hand one finished job's log tail to refresh-models.mjs: it forces a live

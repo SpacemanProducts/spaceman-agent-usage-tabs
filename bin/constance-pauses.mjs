@@ -96,10 +96,11 @@ const hhmm = (ms) => {
 // One calm sentence for the panel, or "" when nothing is paused. With several
 // pauses the soonest-expiring one speaks. Agent ids read capitalized ("devin"
 // -> "Devin").
-// Rate-limited agents are left out here: rateLimitLines() gives each its own line.
+// Rate-limited agents are left out here: rateLimitLines() gives each its own line;
+// so are fail-streak pauses (failStreakLines in bin/constance-failstreak.mjs).
 export function pauseLine(dir, now = Date.now()) {
   const pauses = activePauses(dir, now);
-  const names = Object.keys(pauses).filter((a) => pauses[a].kind !== RATE_LIMIT);
+  const names = Object.keys(pauses).filter((a) => pauses[a].kind !== RATE_LIMIT && pauses[a].kind !== FAIL_STREAK);
   if (!names.length) return "";
   const agent = names.reduce((a, b) => (pauses[b].until < pauses[a].until ? b : a));
   const p = pauses[agent];
@@ -109,6 +110,8 @@ export function pauseLine(dir, now = Date.now()) {
 }
 
 export const RATE_LIMIT = "rate-limit";
+// An agent that failed several jobs in a row for the same reason (bin/constance-failstreak.mjs).
+export const FAIL_STREAK = "fail-streak";
 
 // One calm line per agent paused on a rate limit (an agent that keeps answering
 // 429), e.g. "Kilo Code is rate limited, retrying later." — instead of one

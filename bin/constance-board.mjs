@@ -7,6 +7,7 @@ import { stageProgress, revMeter } from "./constance-meters.mjs";
 import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
 import { freeWarnings } from "./constance-freewarn.mjs";
 import { pauseLine, rateLimitLines, RATE_LIMIT } from "./constance-pauses.mjs";
+import { failStreakLines } from "./constance-failstreak.mjs";
 import { reasonFor } from "./constance-reasons.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
@@ -116,11 +117,13 @@ export function freeWarnNote(catalog, { now = Date.now(), preferOrder = ["devin"
 export function pauseNote(dir, now = Date.now(), names = (id) => id) {
   try {
     const line = pauseLine(dir, now);
-    let rate = [];
+    let rate = [], streak = [];
     try { rate = rateLimitLines(dir, names, now); } catch {}
+    // Fail-streak pauses: one plain line per agent (bin/constance-failstreak.mjs).
+    try { streak = failStreakLines(dir, names, now); } catch {}
     // There is no lift-a-pause control: agent-pauses.json entries only expire,
     // so the honest next step is that it ends by itself at the stated time.
-    return [...rate, line ? `${line} It ends by itself then.` : ""].filter(Boolean).join(" ");
+    return [...rate, ...streak, line ? `${line} It ends by itself then.` : ""].filter(Boolean).join(" ");
   } catch { return ""; }
 }
 
