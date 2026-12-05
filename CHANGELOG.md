@@ -3,6 +3,14 @@
 One short entry per feature release, newest first; small fix versions are folded into the release
 they belong to. The full history, patch by patch, is in git (`git log`).
 
+## 1.68.0 - 2026-12-06
+
+- **Repeated failures pause an agent** (`bin/constance-failstreak.mjs`, `bin/constance.mjs`, `bin/constance-board.mjs`): three jobs in a row failing for the same reason (e.g. the Kilo free-model check) pause that agent for 6 hours with a plain reason, judge() stops handing it jobs, and the Now line says "Kilo Code paused: 3 jobs in a row failed the free-model check." A later clean job clears the count and the pause.
+- **No free workers warning** (`bin/constance-noworkers.mjs`, `bin/constance-statusview.mjs`, `PanelConstance.qml`): with no worker available, the goal box, the start reply and the Now line say "No free workers: the Lead Chef will do all the work and spend Claude tokens."
+- **Free windows fall back to the live list** (`bin/free-models.mjs`, `bin/live-models.mjs`, `bin/devin-model.mjs`, `bin/collect.mjs`): once Devin's catalog free windows end, the collector refetches its model list and Constance uses a model Devin itself marks Free before treating it as off; the agent row says so.
+- **Kilo free-model report** (`docs/kilo-free-check.md`): how the check treats a $0 model that isn't marked free, two options and a recommendation. No behaviour changed.
+- **Job card render test** (`bin/job-card-render.test.mjs`): the real card is rendered offscreen with the longest realistic refusal line; it grows and no line overlaps.
+
 ## 1.67.0 - 2026-12-05
 
 - **Long background runs are never missed** (`bin/constance-bgruns.mjs`, `bin/constance-steps.mjs`, `bin/constance-driverloop.mjs`, `bin/constance-handoff.mjs`): `constance.mjs handoff run start --cmd "..."` (or `run add --pid PID --exit FILE`) records a run's pid and exit file in the handoff; every step shows it as running, finished with its exit code, or gone. A run finishing counts as progress, and a goal never ends "moved nothing" while a tracked run is alive or finished unread.

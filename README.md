@@ -265,9 +265,17 @@ you give her a goal.
 - **Who she uses:** only agents that are installed, signed in, readable, under every limit (below the red line, 85%) and free.
   Claude works as a worker only when you turn on "Claude may work as a worker" in Settings (`constanceClaudeWorker`); bring-your-own-key
   agents are never used, and Devin only on a free model while one of its catalog free windows is open (`bin/devin-model.mjs`
-  picks whichever open window ends latest and matches a model your installed CLI lists); after every window has closed Devin is
-  off unless you turn on "may use my Devin plan quota" (`constanceDevinPlanQuota`), which spends your paid plan. She re-checks
-  right before every handoff, and no agent is the default.
+  picks whichever open window ends latest and matches a model your installed CLI lists); after every window has closed she uses a
+  model Devin's own live list marks Free (`bin/free-models.mjs`; the collector refetches that list once a window ends, and the
+  agent row says "free model X from its live list"); with none listed Devin is off unless you turn on "may use my Devin plan
+  quota" (`constanceDevinPlanQuota`), which spends your paid plan. She re-checks right before every handoff, and no agent is the
+  default.
+- **Repeated failures pause an agent:** three jobs in a row failing for the same reason (the Kilo free-model check, the same
+  Antigravity run-check reason, a guardrail break) pause that agent for 6 hours (`bin/constance-failstreak.mjs`); the Now line
+  says "Kilo Code paused: 3 jobs in a row failed the free-model check." and a later clean job clears it.
+- **No free workers:** when no worker is available she says so under the goal box before you start, in the start reply, and on
+  the Now line while the goal runs: "No free workers: the Lead Chef will do all the work and spend Claude tokens."
+  (`bin/constance-noworkers.mjs`).
 - **Sandbox:** every agent she starts runs inside bubblewrap (`bwrap`), because its permission prompts are off. It can write only
   the project folder, its own config and login folders, and a fresh temp folder. The rest of the system is read-only and your home
   starts empty: `~/.ssh`, `~/.config` (outside its own folder), Documents, your other projects, other agents' logins and Claude's

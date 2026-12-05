@@ -122,10 +122,12 @@ not repeated here.)
 - `constance-morning.mjs` — the morning report: one short markdown recap when the goal queue runs empty.
 - `constance-netretry.mjs` — network-failure handling for brain runs: a connectivity error retries with backoff instead of counting toward the failure limit, and `rebuildReport()` assembles the final report from the handoff so error text never becomes the report.
 - `constance-notify.mjs` — her ears: read-only `busctl --user monitor` snoop of desktop notifications, matched to jobs by agent/done-file/folder.
+- `constance-noworkers.mjs` — `noWorkersLine()`: "No free workers: the Lead Chef will do all the work and spend Claude tokens." when judged() finds no available worker; shown under the goal box, in the start reply and on the Now line.
 - `constance-opus-bench.mjs` — measures how much of her own (Opus) context a goal costs, running the same fake goal against a given constance.mjs.
 - `constance-outcomes.mjs` — the append-only outcomes log (`outcomes.jsonl`): one line per job that reached an end state, recorded before jobs.json drops finished jobs so scoreboard ranges keep counting them.
 - `constance-overview.mjs` — the multi-instance dashboard row data: one row per Constance instance with goal, checklist progress and Devin pool share.
 - `constance-pace.mjs` — her own pacing on the owner's plan: adaptive session/weekly budgets from the brain's own limits, not a fixed budget.
+- `constance-failstreak.mjs` — repeated failures: 3 same-reason failed jobs in a row (free-model check, agy run check, guard) pause the agent (`fail-streaks.json`, pause kind `fail-streak`, 6 h); a clean job clears it; `failStreakLines()` for the Now line.
 - `constance-pauses.mjs` — per-agent pauses (`agent-pauses.json`): one agent held off for a while, kept in her state dir so a restart doesn't forget it.
   Each pause keeps the wall's `kind`; `rateLimitLines()` gives one calm line per agent paused on a rate limit ("Kilo Code is rate limited, retrying later.").
 - `constance-bgruns.mjs` — long background commands tracked in the handoff memory (`runs`: pid, exit file, log): `startRun`, `addRun`, `probeRun` (running / finished with exit code / gone), `runsMark` (part of the progress mark), `unreadOrAlive` (the driver never ends a goal while a run is alive or finished unread), `markRead`, `renderRuns` (the handoff's "Background runs" section). CLI: `handoff run start|add|read`.
@@ -191,4 +193,6 @@ the other functions the hooks bind.
 ## Shared helpers (not constance-*, added in 1.65.0)
 
 - `brace-depth.mjs` — `braceDepth()`: open `{`/`[` depth of a JSON fragment, ignoring string contents; shared by `constance-refusal.mjs` and `kilo-free.mjs`.
+- `devin-listing.mjs` — `parseDevinModels()`: `devin models` text/JSON to `[{id, name, family, note}]`, import-free (1.68.0; re-exported by `devin-model.mjs`).
+- `free-models.mjs` — free models in an agent's live list (rows marked exactly "Free"), catalog free-window checks (`allWindowsEnded`, `windowEndedSince`) and `readLiveFree()` (1.68.0).
 - `sqlite-columns.mjs` — `tableColumns()`: a SQLite table's column names as a Set (empty when the table is missing); shared by `kilo-usage.mjs` and `opencode-usage.mjs`.

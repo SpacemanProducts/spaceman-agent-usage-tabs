@@ -222,3 +222,12 @@ Moved verbatim from CLAUDE.md "Decisions already made" (job 1432). Hard rules st
   approval added). `bin/claude-login-log.mjs` logs Claude reading state changes and renewal
   attempts; `doctor` shows the last 7 days. Kilo jobs all failed the free-model guard this release
   (its free router answered as `kilo/reflection/beam-contributor`), so Constance did the items herself.
+  Since 1.68.0: three same-reason failed jobs in a row pause an agent (`bin/constance-failstreak.mjs`,
+  pause kind `fail-streak`, 6 h; counted in sweep after the kilo/agy/guard checks; refusals and
+  done-file-less exits neither count nor clear; a clean job lifts it). `bin/constance-noworkers.mjs`
+  says when no worker is available (board.noWorkers under the goal box, the start reply and log, the
+  Now line while running). After Devin's catalog windows end, a model its live list marks exactly
+  "Free" is used (`bin/free-models.mjs`, live-models.json `free`, `pickDevinModel({liveFree})`); the
+  collector refetches the list once a window ends since the last fetch. `docs/kilo-free-check.md` is
+  the read-only Kilo $0-model report (owner decides). `bin/job-card-render.test.mjs` renders the real
+  job card offscreen in qml6.
