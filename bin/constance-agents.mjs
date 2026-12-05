@@ -235,7 +235,17 @@ function pausesNow(now) {
 // can be read (job 1506: copilot was judged available, then launch failed
 // "keyring lookup failed"). A caller may pass the map itself; absent or
 // false entries keep the ordinary sandboxed-keyring skip.
-export function judge(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null, keyringLoginOk = null, pauses = null } = {}) {
+// A Devin row running on a free model found in its own live list (the
+// catalog's free windows ended) says so: "...; free model swe-x from its live list".
+export function judge(a, opts = {}) {
+  const r = judgeOne(a, opts);
+  const dp = opts && opts.devinPick;
+  if (r && r.available && r.id === "devin" && dp && dp.on === true && dp.liveFree === true && dp.model)
+    return { ...r, reason: `${r.reason}; free model ${dp.model} from its live list (the catalog's free window ended)` };
+  return r;
+}
+
+function judgeOne(a, { now = Date.now(), generatedAt = now, sandbox = null, devinPick = null, claudeWorker = false, keyringAgents = [], keyringLogin = null, keyringLoginOk = null, pauses = null } = {}) {
   a = a && typeof a === "object" ? a : {};
   const base = { id: a.id, name: a.name || a.id, account: "", accountId: null, available: false, worst: null, resetsAt: null, blockTitle: null };
   // devinPick is pickDevinModel()'s verdict (bin/devin-model.mjs): when present

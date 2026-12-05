@@ -31,62 +31,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { probeModel, chooseModel } from "./constance-modelprobe.mjs";
+import { parseDevinModels } from "./devin-listing.mjs";
 import { launchCommand } from "./constance-agents.mjs";
 import { sandboxLaunch } from "./constance-sandbox.mjs";
 
-// Parse `devin models` text (the default human-readable listing) into
-// [{ id, name, family, note }]. Family headers look like `SWE-2 Flash
-// (swe-2-flash)`; model rows are indented `swe-2-flash-medium   SWE-2 Flash
-// Medium  [262K context, Free]`. `aliases:` lines and the "Available models"
-// banner are skipped. JSON output (`devin models list --format json`) is
-// accepted too. Anything unrecognized yields an empty list — never a guess.
-export function parseDevinModels(text) {
-  if (text && typeof text === "object") return modelsFromJson(text);
-  const src = String(text ?? "");
-  const t = src.trim();
-  if (t.startsWith("{")) {
-    try { return modelsFromJson(JSON.parse(t)); } catch { /* fall through to text */ }
-  }
-  const out = [];
-  let family = "";
-  for (const line of src.split("\n")) {
-    if (!line.trim() || /^\s*aliases?:/i.test(line)) continue;
-    const head = line.match(/^([A-Za-z][^()\n]*?)\s*\(([^()\s][^()]*)\)\s*$/);
-    if (head && !/^\s/.test(line)) {
-      if (/^available models/i.test(head[1].trim())) continue;
-      family = head[2].trim();
-      continue;
-    }
-    const row = line.match(/^\s+([A-Za-z0-9][A-Za-z0-9._-]*)\s{2,}(.+?)\s*$/);
-    if (!row) continue;
-    const id = row[1];
-    if (/^aliases?:/i.test(id)) continue;
-    const rest = row[2].match(/^(.+?)\s{2,}(\[.*\])?\s*$/);
-    const name = (rest ? rest[1] : row[2]).trim();
-    const note = rest && rest[2] ? rest[2].replace(/^\[|\]$/g, "").trim() : "";
-    out.push({ id, name, family, note });
-  }
-  return out;
-}
-
-function modelsFromJson(doc) {
-  const fams = Array.isArray(doc?.families) ? doc.families : [];
-  const out = [];
-  for (const f of fams) {
-    if (!f || typeof f !== "object") continue;
-    const family = String(f.slug || f.family_uid || f.family_label || "");
-    for (const v of Array.isArray(f.variants) ? f.variants : []) {
-      if (!v || typeof v !== "object" || !v.model_uid) continue;
-      out.push({
-        id: String(v.model_uid),
-        name: String(v.label || v.model_uid),
-        family,
-        note: [v.cost_summary, v.description].filter(Boolean).join(" "),
-      });
-    }
-  }
-  return out;
-}
+// parseDevinModels lives in devin-listing.mjs (no heavy imports, so the
+// collector's live-models.mjs can use it too); re-exported for callers here.
+export { parseDevinModels };
 
 // Lowercase alphanumerics only, so "SWE-2.1", "swe-2-1" and "SWE 2 1" compare equal.
 function norm(s) {
@@ -144,7 +95,11 @@ function liveList(liveModels) {
 // -> { on: bool, model: id|null, free: bool, until, why }
 // on:false = Devin is off. on:true with model null = run without --model
 // (only after the free windows, on the owner's plan quota).
-export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings = {}, limitsReadable = false } = {}) {
+// `liveFree` ([{id, name, note}], optional): the models Devin's own live list
+// marks free (bin/free-models.mjs, cached by the collector). Once every free
+// window has ended, a model there that the live list also carries is used
+// (free:true, liveFree:true) before Devin is treated as off or put on plan quota.
+export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings = {}, limitsReadable = false, liveFree = null } = {}) {
   const s = settings && typeof settings === "object" ? settings : {};
   // Only the caller's own limit reading counts; a settings value can never
   // claim the limits are readable (that would open paid use).
@@ -172,6 +127,16 @@ export function pickDevinModel({ catalog, liveModels, now = Date.now(), settings
     : "unknown";
   const off = { on: false, model: null, free: false, until: null };
   if (windows.length) {
+    // Every window ended: a model Devin's own list marks free still counts.
+    // liveFree comes from the same `devin models` output as the live list
+    // (its variant rows), so the installed CLI itself confirms the id.
+    const fresh = (Array.isArray(liveFree) ? liveFree : []).filter((m) => m && typeof m.id === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(m.id));
+    if (fresh.length) {
+      const m = fresh.find((x) => /-medium$/.test(x.id)) || fresh[0];
+      const label = m.name && m.name !== m.id ? `${m.name} (${m.id})` : m.id;
+      return { on: true, model: m.id, free: true, until: null, liveFree: true,
+        why: `free window ended ${ended}; using ${label}, marked free in Devin's own model list` };
+    }
     const why = `Devin's free models ended ${ended}; turn on 'may use my Devin plan quota' to keep using it`;
     if (s.constanceDevinPlanQuota === true && readable) {
       if (!live.length) return { ...off, why: "plan quota allowed but the installed CLI lists no models" };

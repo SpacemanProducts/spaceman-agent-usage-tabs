@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { freeInListing, windowEndedSince } from "./free-models.mjs";
 
 const dedupe = (list) => { const seen = new Set(); return list.filter((m) => m.id && !seen.has(m.id) && seen.add(m.id)); };
 
@@ -63,13 +64,19 @@ const LOGIN_HINT = /not (logged|signed) in|not authenticated|authentication requ
 // `force` skips the 6-hour cache hit and re-runs the CLI (refresh-models.mjs
 // sets it when a run rejected the model or a removal date just passed); a
 // failed forced run still falls back to the last good list below.
-export function liveModels(agentId, { env, stateDir, now = Date.now(), run = defaultRun, onUnexpected, force = false } = {}) {
+// `catalog` (a model-catalog.json object, optional): when one of the agent's
+// free windows ended after the cached fetch (or the last failed try), the
+// list is refetched now — the agent may list a new free model. The cache
+// entry also keeps `free`: the models the CLI itself marks free
+// (bin/free-models.mjs), for agents that have a free-marker parser.
+export function liveModels(agentId, { env, stateDir, now = Date.now(), run = defaultRun, onUnexpected, force = false, catalog = null } = {}) {
   const spec = COMMANDS[agentId];
   if (!spec) return null;
   const file = path.join(stateDir, "live-models.json");
   let cache = {}; try { const c = JSON.parse(fs.readFileSync(file, "utf8")); if (c && typeof c === "object") cache = c; } catch {}
   const hit = cache[agentId];
-  if (hit && !force && now - hit.at < TTL_MS && Array.isArray(hit.models)) return hit.models;
+  const windowEnded = !!(catalog && hit && windowEndedSince(catalog, agentId, Math.max(Number(hit.at) || 0, Number(hit.triedAt) || 0), now));
+  if (hit && !force && !windowEnded && now - hit.at < TTL_MS && Array.isArray(hit.models)) return hit.models;
   const raw = run(spec.cmd, env);
   const models = PARSERS[spec.parser](raw);
   // Output that isn't a sign-in message but also isn't the expected list means
@@ -77,9 +84,16 @@ export function liveModels(agentId, { env, stateDir, now = Date.now(), run = def
   if (!models.length && raw.trim() && !LOGIN_HINT.test(raw) && onUnexpected)
     onUnexpected("model list output didn't match the expected format", { command: spec.cmd.join(" "), head: raw.slice(0, 200) });
   if (models.length) {
-    cache[agentId] = { at: now, models };
+    const free = freeInListing(agentId, raw);
+    cache[agentId] = { at: now, models, ...(free ? { free } : {}) };
     try { fs.mkdirSync(stateDir, { recursive: true }); fs.writeFileSync(file, JSON.stringify(cache)); } catch {}
     return models;
+  }
+  // A window-end refetch that failed is not retried on every collector run:
+  // triedAt moves the "since" mark past the window's end.
+  if (windowEnded && hit) {
+    hit.triedAt = now;
+    try { fs.writeFileSync(file, JSON.stringify(cache)); } catch {}
   }
   return hit && Array.isArray(hit.models) ? hit.models : null; // keep the last good list on failure
 }

@@ -39,6 +39,7 @@ import { store, ENV, STATE, arg, out, fail, writeAtomic, readData, readSettings,
 import { routeJob } from "./constance-planroute.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
 import { pickDevinModel } from "./devin-model.mjs";
+import { readLiveFree } from "./free-models.mjs";
 import { lastWorkingModel } from "./constance-modelprobe.mjs";
 import { mayLaunchReal } from "./constance-firstrun.mjs";
 import { readCliHelp, flagNotesFor } from "./constance-clihelp.mjs";
@@ -489,6 +490,7 @@ function devinPickInputs(overrides = {}) {
       settings: overrides.settings !== undefined ? overrides.settings : readSettings(),
       limitsReadable,
       lastWorking: overrides.lastWorking !== undefined ? overrides.lastWorking : lastWorkingModel(readJobLog(store.dir).records, "devin"),
+      liveFree: overrides.liveFree !== undefined ? overrides.liveFree : readLiveFree(STATE, "devin"),
     };
   } catch { return null; }
 }

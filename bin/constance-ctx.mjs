@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { judgeAll, LAUNCH } from "./constance-agents.mjs";
 import { pickDevinModel } from "./devin-model.mjs";
+import { readLiveFree } from "./free-models.mjs";
 import { copyLimit } from "./constance-ramp.mjs";
 import { pace } from "./constance-pace.mjs";
 import { pickBrain, topModel, brainLimits, BRAINS } from "./constance-brain.mjs";
@@ -193,7 +194,7 @@ export function devinPickNow(d = readData(), now = Date.now()) {
     const da = agentOf(d, "devin");
     const limitsReadable = !!(da && Array.isArray(da.limits) && da.limits.length && !da.cantRead && !da.unsure);
     if (liveModels && liveModels.length)
-      return pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable });
+      return pickDevinModel({ catalog: cat && !cat.error ? cat : null, liveModels, now, settings: readSettings(), limitsReadable, liveFree: readLiveFree(STATE, "devin") });
   } catch {}
   return undefined;
 }

@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { COMMANDS, liveModels } from "./live-models.mjs";
 import { loadCatalog } from "./model-catalog.mjs";
 import { markSeen } from "./models.mjs";
+import { windowEndedSince } from "./free-models.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DAY_MS = 86400000;
@@ -140,9 +141,12 @@ export function refreshModels(agentId, { report = "", env = process.env, stateDi
     const at = cache?.[agentId]?.at;
     if (Number.isFinite(at)) lastAt = at;
   } catch {}
-  const removed = !rejected && removalPassed(agentId, { catalog: catalog === undefined ? loadCatalog() : catalog, lastRefreshAt: lastAt, now });
-  if (!rejected && !removed) return { agent: agentId, due: false, why: "model list still fresh", models: null };
-  const why = rejected ? "a run reported the model was rejected" : "a catalog removal date passed since the last refresh";
+  const cat = catalog === undefined ? loadCatalog() : catalog;
+  const removed = !rejected && removalPassed(agentId, { catalog: cat, lastRefreshAt: lastAt, now });
+  // A free window that ended after the last fetch: the agent may list a new free model.
+  const ended = !rejected && !removed && windowEndedSince(cat, agentId, lastAt, toMs(now));
+  if (!rejected && !removed && !ended) return { agent: agentId, due: false, why: "model list still fresh", models: null };
+  const why = rejected ? "a run reported the model was rejected" : removed ? "a catalog removal date passed since the last refresh" : "a free model window ended since the last refresh";
   try {
     const models = liveModels(agentId, { env, stateDir: dir, now, run, force: true });
     return { agent: agentId, due: true, why, models };

@@ -424,7 +424,9 @@ for (const a of AGENTS) {
   }
   // Plan / free-tier notes: only what each tool reports; text comes from models.json.
   const onUnexpected = (msg, details) => diag.add(a.id, msg, details);
-  const live = liveModels(a.id, { env: ENV, stateDir: OUT_DIR, onUnexpected });
+  // The model catalog lets liveModels refetch once a free window ended since the last fetch.
+  const modelCat = modelCatalog && !modelCatalog.error ? modelCatalog : null;
+  const live = liveModels(a.id, { env: ENV, stateDir: OUT_DIR, onUnexpected, catalog: modelCat });
   const plans = modelsConfig()?.plans || {};
   if (a.id === "copilot" && out.copilotFree && plans.copilot?.freeNote) out.planNote = plans.copilot.freeNote;
   if (a.id === "devin" && /free/i.test(String(out.plan || "")) && Date.now() < DEVIN_FLASH_FREE_UNTIL && plans.devin?.freeNote) out.planNote = plans.devin.freeNote;
