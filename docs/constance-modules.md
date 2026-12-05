@@ -85,7 +85,7 @@ not repeated here.)
 - `constance-autosplit.mjs` — turns a goal into ready-to-delegate jobs, one per checklist item naming its allowed files, padding with deeper-test jobs when too few.
 - `constance-backlog.mjs` — the per-project backlog at `<project>/.constance/backlog.md`: owner-editable worthwhile work for leftover agent room.
 - `constance-batchreview.mjs` — groups pending self-merged jobs into batches for review together instead of one diff at a time.
-- `constance-board.mjs` — pure functions for the panel's job cards, "Now" line and goal history, over jobs.json / log.jsonl / history.jsonl.
+- `constance-board.mjs` — pure functions for the panel's job cards, "Now" line and goal history, over jobs.json / log.jsonl / history.jsonl With no goal running, the Now line says why the next queued goal did not start (needs the owner, queue paused, goal stopped, queue paused for a reason, waiting for approval); a rate-limited refused job shows plain "refused" on its card.
 - `constance-brain.mjs` — which CLI runs Constance's own planning brain (default `claude`; `settings.constanceBrain` can point at another agent's CLI).
 - `constance-brief.mjs` — a short cached repo brief (layout, test command, rules, never-touch files) so a worker's prompt carries just enough context.
 - `constance-checklist.mjs` — parses a goal into its checklist items and tracks which are done.
@@ -127,6 +127,8 @@ not repeated here.)
 - `constance-overview.mjs` — the multi-instance dashboard row data: one row per Constance instance with goal, checklist progress and Devin pool share.
 - `constance-pace.mjs` — her own pacing on the owner's plan: adaptive session/weekly budgets from the brain's own limits, not a fixed budget.
 - `constance-pauses.mjs` — per-agent pauses (`agent-pauses.json`): one agent held off for a while, kept in her state dir so a restart doesn't forget it.
+  Each pause keeps the wall's `kind`; `rateLimitLines()` gives one calm line per agent paused on a rate limit ("Kilo Code is rate limited, retrying later.").
+- `constance-bgruns.mjs` — long background commands tracked in the handoff memory (`runs`: pid, exit file, log): `startRun`, `addRun`, `probeRun` (running / finished with exit code / gone), `runsMark` (part of the progress mark), `unreadOrAlive` (the driver never ends a goal while a run is alive or finished unread), `markRead`, `renderRuns` (the handoff's "Background runs" section). CLI: `handoff run start|add|read`.
 - `constance-phone.mjs` — phone control: a tiny localhost HTTP server (reached via Tailscale Serve or SSH tunnel) for status, add-goal, pause/resume; phone goals wait for laptop approval.
 - `constance-planroute.mjs` — plan-aware worker routing: which agent/model a delegated job runs on from the lead's plan, live pools and the catalog; advice only, never changes who gets the job.
 - `constance-pluginwarn.mjs` — scans every instance's state dir for Constance goals pointing at the live plugin folder, so saved-before-the-fix goals still get caught.

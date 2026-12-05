@@ -3,6 +3,14 @@
 One short entry per feature release, newest first; small fix versions are folded into the release
 they belong to. The full history, patch by patch, is in git (`git log`).
 
+## 1.67.0 - 2026-12-05
+
+- **Long background runs are never missed** (`bin/constance-bgruns.mjs`, `bin/constance-steps.mjs`, `bin/constance-driverloop.mjs`, `bin/constance-handoff.mjs`): `constance.mjs handoff run start --cmd "..."` (or `run add --pid PID --exit FILE`) records a run's pid and exit file in the handoff; every step shows it as running, finished with its exit code, or gone. A run finishing counts as progress, and a goal never ends "moved nothing" while a tracked run is alive or finished unread.
+- **Job cards grow to fit a refusal line** (`PanelConstanceBoard.qml`): the status pill shows only the short word; a refused job's reason is its own wrapped line, and every card line is laid out in the card's column (`bin/job-card-layout-qml.test.mjs`).
+- **One calm line per rate-limited agent** (`bin/constance-pauses.mjs`, `bin/constance-board.mjs`): an agent that answers 429 shows "Kilo Code is rate limited, retrying later." once on the Now line instead of a refusal line on every job, and gets no new jobs until its retry time.
+- **The Now line says why the next goal didn't start** (`bin/constance-board.mjs`): the goal was stopped, or every queued goal waits for approval, join the existing queue-paused and needs-owner reasons; tested for instances A, B and C.
+- **Claude login monitor** (`bin/claude-login-log.mjs`, `bin/collect.mjs`, `bin/constance.mjs`): each time the Claude reading goes stale or the login expires, and each renewal attempt with its outcome, goes in a small log; `constance.mjs doctor` shows the last seven days and how long each login lasted.
+
 ## 1.66.0 - 2026-12-04
 
 - **A safe release check, with install readiness in the panel** (`bin/constance.mjs`, `bin/constance-releasecheck.mjs`, `PanelConstance.qml`): `constance.mjs release-check [--json]` reports commits ahead, versions, live-folder changes that block a fast-forward and the exact safe install command without installing, while the panel says “1.66.0 ready to install.”

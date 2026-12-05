@@ -213,3 +213,12 @@ Moved verbatim from CLAUDE.md "Decisions already made" (job 1432). Hard rules st
   The tokens meter appends "(N uncounted)" per job it can't match. Scratch dirs are notices, never
   strikes (`bin/constance-guard.mjs`); strikes expire after 20 clean (`bin/constance-strikes.mjs`).
   sizeHint ~3M tokens a job; REVIEW_BATCH 5; decideStep passes pace to nextStep.
+  Since 1.67.0: long background runs are tracked in the handoff (`bin/constance-bgruns.mjs`,
+  `C handoff run start|add|read`); a finished run moves the progress mark and `nextStep` never ends a
+  goal while a tracked run is alive or finished unread. Job cards lay every line out in their Column
+  (`bin/job-card-layout-qml.test.mjs`); the pill holds only the short status word. A rate-limited
+  agent gets one Now-line sentence (pause `kind`, `rateLimitLines`) and judge() keeps it out until
+  the retry time. The Now line says why the next queued goal didn't start (stopped, waiting for
+  approval added). `bin/claude-login-log.mjs` logs Claude reading state changes and renewal
+  attempts; `doctor` shows the last 7 days. Kilo jobs all failed the free-model guard this release
+  (its free router answered as `kilo/reflection/beam-contributor`), so Constance did the items herself.

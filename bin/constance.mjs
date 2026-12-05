@@ -42,7 +42,12 @@
 //   spec KIND --what ... --files ... --accept ...   fill a job-spec template, as text
 //   drive                       (internal) the background loop that runs her and paces her
 //   doctor [--json]             agent setup check: installed, signed in, limits readable,
-//                               plan, models, sandbox — plain words with a fix per failure
+//                               plan, models, sandbox — plain words with a fix per failure;
+//                               the text report ends with the Claude login monitor's last 7 days
+//                               (bin/claude-login-log.mjs: stale/expired readings, renewal attempts)
+//   handoff [decide|problem|solved N|next TEXT|--all]   her handoff memory (.constance/handoff.md)
+//   handoff run start --cmd CMD | add --pid PID --exit FILE | read N
+//                               track a long background command (pid + exit file) in the handoff
 //   uninstall [--reset|--uninstall] [--yes]
 //                               dry-run plan of the plugin/Constance state that would go
 //                               (--reset keeps settings and meter data; --uninstall takes
