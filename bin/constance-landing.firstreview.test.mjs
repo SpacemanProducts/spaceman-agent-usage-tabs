@@ -51,7 +51,9 @@ const settingsFile = path.join(dataDir, "settings.json");
 const dataFile = path.join(dataDir, "data.json");
 
 // Practice mode on: handOut logs the prompt and the job is born finished.
-fs.writeFileSync(settingsFile, JSON.stringify({ constancePractice: true }));
+fs.writeFileSync(settingsFile, JSON.stringify({
+  constancePractice: true, constanceDevinPlanQuota: true,
+}));
 
 // A scratch repo standing in for the project: a base commit, a routine change
 // (widget.js — touches nothing riskOf flags) and a risky one (a guard file).
@@ -87,6 +89,9 @@ fs.writeFileSync(jobsFile, JSON.stringify({
 const devin = (percent) => ({ id: "devin", name: "Devin", limits: [{ title: "Session", percent, resetsAt: null }] });
 const writeData = (agents) => fs.writeFileSync(dataFile, JSON.stringify({ generatedAt: Date.now(), agents }));
 writeData([devin(0.1)]);
+fs.writeFileSync(path.join(dataDir, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 
 const readJobs = () => JSON.parse(fs.readFileSync(jobsFile, "utf8"));
 const writeJobs = (d) => fs.writeFileSync(jobsFile, JSON.stringify(d, null, 2) + "\n");
