@@ -124,13 +124,23 @@ export function pauseNote(dir, now = Date.now(), names = (id) => id) {
   } catch { return ""; }
 }
 
+// Every queued goal still needs the owner's approval (added from the phone), so
+// takeNext() (constance-goalqueue.mjs) hands none of them out by itself.
+const waitsForApproval = (q) => Array.isArray(q) && q.length > 0 && q.every((g) => g && g.needsApproval === true);
+
 // "Devin 2 is fixing the guard; 2 jobs waiting for review."
+// With no goal running, the first line says why the next queued goal didn't start
+// by itself, in this order: the last goal needs the owner, the owner paused the
+// queue, the goal was stopped, the queue paused for a reason, every queued goal
+// waits for approval. None of those: "Free."
 export function nowLine({ goal = null, jobs = [], names = (id) => id, goalQueue = [], queuePaused = "", queueHeld = false } = {}) {
   const next = goalQueue.length ? ` ${plural(goalQueue.length, "goal")} queued${queueHeld ? " (queue paused)" : ""}.` : "";
   if (!goal || !["running", "paused"].includes(goal.status)) {
     if (goal && goal.needsOwner) return `She stopped: ${goal.needsOwner}${goalQueue.length ? " The queue waits for you." : ""}`;
     if (queueHeld && goalQueue.length) return `Queue paused: ${plural(goalQueue.length, "goal")} ${goalQueue.length === 1 ? "waits" : "wait"} for Resume queue.`;
+    if (goal && goal.status === "stopped" && goalQueue.length) return `The goal was stopped, so the next goal waits for you.`;
     if (queuePaused && goalQueue.length) return `The goal queue is paused: ${queuePaused}`;
+    if (waitsForApproval(goalQueue)) return `The next goal waits for your approval on the laptop.`;
     return goal ? `Free. Last goal ${({ done: "finished", stopped: "was stopped", failed: "couldn't finish" })[goal.status] || goal.status}.${next}` : `Free. Give her a goal.${next}`;
   }
   if (goal.status === "paused") return `Paused for her limits: ${goal.pauseReason || "waiting for a reset"}.`;
@@ -162,7 +172,9 @@ export function nowStep({ goal = null, goalQueue = [], queuePaused = "", queueHe
   if (!goal || !["running", "paused"].includes(goal.status)) {
     if (goal && goal.needsOwner) return queued ? "Answer it, then press Start next." : "Answer it, then give her a new goal.";
     if (queueHeld && queued) return "Press Resume queue when you're ready.";
+    if (goal && goal.status === "stopped" && queued) return "Press Start next to move on.";
     if (queuePaused && queued) return "Press Start next to move on.";
+    if (waitsForApproval(goalQueue)) return "Press Approve on it in the queue.";
     return "";
   }
   if (goal.status === "paused") {
