@@ -52,7 +52,12 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
   { id: "grok", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true, constanceMaxCopiesByAgent: { devin: 1 } }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: true, constanceMaxCopiesByAgent: { devin: 1 }, constanceDevinPlanQuota: true,
+}));
 
 try {
   // Importing constance.mjs binds the real sweep/autoNext into

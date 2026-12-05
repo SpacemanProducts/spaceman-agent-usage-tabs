@@ -49,9 +49,14 @@ const proj = fs.realpathSync(proj0);
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 // constanceMaxCopies pins Devin's copy limit to 10 so the expectations below
 // stay fixed even though CAPS.devin.copies is 20.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: 10, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: false, constanceMaxCopies: 10, constanceFirstRunDone: true, constanceDevinPlanQuota: true,
+}));
 
 try {
   const H = await import("./constance-handouts.mjs");

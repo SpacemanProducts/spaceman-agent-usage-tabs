@@ -47,8 +47,13 @@ const soon = (h) => new Date(Date.now() + h * 3600e3).toISOString();
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "claude", installed: true, signedIn: true, limits: [{ title: "Session", percent: 0.1, resetsAt: soon(4) }, { title: "Weekly", percent: 0.1, resetsAt: soon(150) }] },
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] }] }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 // Practice mode is on by default; this test runs real (sandboxed) jobs.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: false, constanceFirstRunDone: true, constanceDevinPlanQuota: true,
+}));
 
 // The jobs below launch the real worker sandbox (bwrap), which mounts a tmpfs
 // at /run/user/<uid>. On a normal host that path already exists; inside the
