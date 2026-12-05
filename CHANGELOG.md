@@ -3,6 +3,15 @@
 One short entry per feature release, newest first; small fix versions are folded into the release
 they belong to. The full history, patch by patch, is in git (`git log`).
 
+## 1.66.0 - 2026-12-04
+
+- **A safe release check, with install readiness in the panel** (`bin/constance.mjs`, `bin/constance-releasecheck.mjs`, `PanelConstance.qml`): `constance.mjs release-check [--json]` reports commits ahead, versions, live-folder changes that block a fast-forward and the exact safe install command without installing, while the panel says “1.66.0 ready to install.”
+- **Claude sign-in renewal is tested across every state** (`bin/claude-login.mjs`, `bin/constance-doctor.mjs`, `PanelAgentDetail.qml`): fake-login tests cover fresh, expired, refresh-fails and no-login states, and the last renewal attempt appears in doctor and on the Claude tab.
+- **Goal reports are saved as soon as they are built** (`bin/constance-report.mjs`, `bin/constance.mjs`, `PanelConstance.qml`): `constance.mjs report [ID]` reprints the saved report from the state directory, which the panel's last-goal card also reads.
+- **The phone page stays read-only while approval is needed** (`bin/constance-phone.mjs`): a needs-owner / waiting-for-approval banner appears at the top.
+- **New models are detected from agents' live CLI lists** (`bin/live-models.mjs`, `Panel.qml`): the panel says “New models available: press Refresh.”
+- **Clean-checkout testing and its test-only fixes** (`bin/clean-checkout.mjs`, `bin/scratch-root.mjs`, `bin/constance-netretry.mjs`): the tool clones the branch into a temp folder with a fake HOME, runs the full suite and prints pass/fail counts, alongside fixes for the Devin free-window date, scratch directory and network-retry report.
+
 ## 1.65.0 - 2026-12-04
 
 - **Network failures retry instead of failing the goal, and the report is rebuilt honestly** (`bin/constance-netretry.mjs`): a brain step that dies on a connectivity error (DNS, reset socket, unreachable API) retries with backoff instead of counting toward the three-failure limit, and `rebuildReport()` assembles the final report from the handoff so error text never becomes the goal's report.
