@@ -508,7 +508,10 @@ Column {
           required property var modelData
           readonly property bool open: modelData.id !== null && root.constanceCardOpen === modelData.id
           readonly property bool stuck: !!modelData.stuck
-          readonly property color tint: stuck ? root.orange : root.constanceStatusColor(modelData.status)
+          // "refused: <reason>" splits into the pill's word and a line of its own.
+          readonly property string statusWord: String(modelData.status || "").split(":")[0]
+          readonly property string statusWhy: { var s = String(modelData.status || ""); var i = s.indexOf(":"); return i < 0 ? "" : s.slice(i + 1).trim() }
+          readonly property color tint: stuck ? root.orange : root.constanceStatusColor(statusWord)
           // Where the job was routed: "model: X · pool: Y · " ahead of the why line,
           // only the non-empty parts; a missing route leaves the line exactly as before.
           function whyHereText() {
@@ -539,15 +542,17 @@ Column {
             anchors.top: parent.top
             anchors.margins: Style.space(7)
             spacing: Style.space(3)
-            Item {
+            // Every card line sits in this Column (never anchored or placed by x/y),
+            // so the card grows with its lines: bin/job-card-layout-qml.test.mjs.
+            // The header is a Row: the pill holds only the short status word.
+            Row {
               width: parent.width
-              height: Math.max(cardWho.implicitHeight, cardPill.height)
+              spacing: Style.space(6)
               Text {
                 id: cardWho
-                anchors.left: parent.left
-                anchors.right: cardPill.left
-                anchors.rightMargin: Style.space(6)
-                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - cardPill.width - parent.spacing
+                height: Math.max(implicitHeight, cardPill.height)
+                verticalAlignment: Text.AlignVCenter
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 text: (jobCard.modelData.id !== null ? "#" + jobCard.modelData.id + "  " : "") + jobCard.modelData.worker
@@ -558,14 +563,27 @@ Column {
               }
               Rectangle {
                 id: cardPill
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
+                y: Math.max(0, (cardWho.height - height) / 2)
                 width: pillText.implicitWidth + Style.space(10)
                 height: pillText.implicitHeight + Style.space(2)
                 radius: height / 2
                 color: root.soft(jobCard.tint, 0.18)
-                Text { id: pillText; anchors.centerIn: parent; textFormat: Text.PlainText; text: jobCard.stuck ? "stuck" : jobCard.modelData.status; color: jobCard.tint; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Text { id: pillText; anchors.centerIn: parent; textFormat: Text.PlainText; text: jobCard.stuck ? "stuck" : jobCard.statusWord; color: jobCard.tint; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
               }
+            }
+            // A refused job's reason ("refused: rate limited (429) ...") is its own
+            // wrapped line, so it can never draw over the worker or the title.
+            Text {
+              visible: jobCard.statusWhy !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              wrapMode: Text.WordWrap
+              maximumLineCount: jobCard.open ? 4 : 2
+              elide: Text.ElideRight
+              text: jobCard.statusWhy
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
             }
             Text {
               width: parent.width
@@ -649,17 +667,14 @@ Column {
               font.pixelSize: Style.font.caption
             }
             // Opened: the full prompt and report, selectable, with Copy.
-            Item {
+            Row {
               visible: jobCard.open
               width: parent.width
-              height: visible ? detailText.contentHeight + Style.space(6) : 0
+              topPadding: Style.space(6)
+              spacing: Style.space(8)
               TextEdit {
                 id: detailText
-                anchors.left: parent.left
-                anchors.right: detailCopy.left
-                anchors.rightMargin: Style.space(8)
-                anchors.top: parent.top
-                anchors.topMargin: Style.space(6)
+                width: parent.width - detailCopy.width - parent.spacing
                 readOnly: true
                 selectByMouse: true
                 textFormat: TextEdit.PlainText
@@ -676,9 +691,6 @@ Column {
               CopyChip {
                 id: detailCopy
                 root: panelRoot
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.topMargin: Style.space(6)
                 tip: "Copy the report and full prompt"
                 onCopy: root.copyText(detailText.text)
               }
