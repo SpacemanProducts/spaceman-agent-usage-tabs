@@ -6,7 +6,7 @@ import { jobTokens, fmtTokens } from "./constance-tokens.mjs";
 import { stageProgress, revMeter } from "./constance-meters.mjs";
 import { crashLine, shouldRestart, readCrashes } from "./constance-drivercrash.mjs";
 import { freeWarnings } from "./constance-freewarn.mjs";
-import { pauseLine } from "./constance-pauses.mjs";
+import { pauseLine, rateLimitLines, RATE_LIMIT } from "./constance-pauses.mjs";
 import { reasonFor } from "./constance-reasons.mjs";
 
 const isPractice = (j) => String(j.summary || "").startsWith("(practice run");
@@ -17,6 +17,8 @@ export function jobStatus(j) {
   // A refused job (the agent hit a wall, bin/constance-refusal.mjs) says why on
   // its label; with no recorded reason it is just "refused".
   if (j.status === "refused") {
+    // A rate limit is said once per agent on the Now line (rateLimitLines), not on every card.
+    if (j.refusal && j.refusal.kind === RATE_LIMIT) return "refused";
     const why = j.refusal && typeof j.refusal === "object" ? String(j.refusal.reason || "").trim() : "";
     return why ? `refused: ${clip(why, 80)}` : "refused";
   }
@@ -110,12 +112,15 @@ export function freeWarnNote(catalog, { now = Date.now(), preferOrder = ["devin"
 // The Now line's agent-pause sentence (bin/constance-pauses.mjs pauseLine), or
 // "" when nothing is paused — and "" on any failure too: a missing state dir or
 // a broken pauses file is silence, never an error.
-export function pauseNote(dir, now = Date.now()) {
+// Rate-limited agents come first, one calm line each (rateLimitLines).
+export function pauseNote(dir, now = Date.now(), names = (id) => id) {
   try {
     const line = pauseLine(dir, now);
+    let rate = [];
+    try { rate = rateLimitLines(dir, names, now); } catch {}
     // There is no lift-a-pause control: agent-pauses.json entries only expire,
     // so the honest next step is that it ends by itself at the stated time.
-    return line ? `${line} It ends by itself then.` : "";
+    return [...rate, line ? `${line} It ends by itself then.` : ""].filter(Boolean).join(" ");
   } catch { return ""; }
 }
 

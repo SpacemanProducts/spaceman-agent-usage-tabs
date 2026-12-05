@@ -3,7 +3,9 @@
 // dir so a restart doesn't forget it and the panel can say it in one calm line.
 //
 // agent-pauses.json in the given state dir:
-//   { "<agent>": { reason: "", at: <ms epoch>, until: <ms epoch> } }
+//   { "<agent>": { reason: "", kind: "", at: <ms epoch>, until: <ms epoch> } }
+// kind is the wall's kind from bin/constance-refusal.mjs ("rate-limit", "quota",
+// "refusal") or "" — a rate limit gets its own calm per-agent line.
 // `until` is an absolute time; a pause with until null gets the default 30
 // minute TTL from `now`. Reads drop expired entries (and prune them from the
 // file when they were the only thing left to remove); a missing or malformed
@@ -31,7 +33,7 @@ function readPauses(dir) {
     const out = {};
     for (const [agent, p] of Object.entries(d)) {
       if (p && typeof p === "object" && Number.isFinite(Number(p.until))) {
-        out[agent] = { reason: String(p.reason || ""), at: Number(p.at) || 0, until: Number(p.until) };
+        out[agent] = { reason: String(p.reason || ""), kind: String(p.kind || ""), at: Number(p.at) || 0, until: Number(p.until) };
       }
     }
     return out;
@@ -45,10 +47,10 @@ const savePauses = (dir, pauses) => {
 
 // Pause one agent. `until` is an absolute ms epoch; null/undefined means
 // `now` + PAUSE_TTL_MS. Returns the stored { reason, at, until }.
-export function pauseAgent(dir, agent, { reason = "", until = null, now = Date.now() } = {}) {
+export function pauseAgent(dir, agent, { reason = "", kind = "", until = null, now = Date.now() } = {}) {
   const untilMs = until == null ? now + PAUSE_TTL_MS : Number(until);
   const pauses = readPauses(dir);
-  const p = { reason: String(reason || ""), at: now, until: untilMs };
+  const p = { reason: String(reason || ""), kind: String(kind || ""), at: now, until: untilMs };
   pauses[agent] = p;
   savePauses(dir, pauses);
   return p;
@@ -94,13 +96,27 @@ const hhmm = (ms) => {
 // One calm sentence for the panel, or "" when nothing is paused. With several
 // pauses the soonest-expiring one speaks. Agent ids read capitalized ("devin"
 // -> "Devin").
+// Rate-limited agents are left out here: rateLimitLines() gives each its own line.
 export function pauseLine(dir, now = Date.now()) {
   const pauses = activePauses(dir, now);
-  const names = Object.keys(pauses);
+  const names = Object.keys(pauses).filter((a) => pauses[a].kind !== RATE_LIMIT);
   if (!names.length) return "";
   const agent = names.reduce((a, b) => (pauses[b].until < pauses[a].until ? b : a));
   const p = pauses[agent];
   const name = agent.charAt(0).toUpperCase() + agent.slice(1);
   const when = `tries again at ${hhmm(p.until)}.`;
   return p.reason ? `${name} paused: said ${p.reason}; ${when}` : `${name} paused; ${when}`;
+}
+
+export const RATE_LIMIT = "rate-limit";
+
+// One calm line per agent paused on a rate limit (an agent that keeps answering
+// 429), e.g. "Kilo Code is rate limited, retrying later." — instead of one
+// refusal line per job. `names` maps an agent id to its display name. Sorted by
+// name; [] when none. judge() keeps the agent out of handoffs until `until`.
+export function rateLimitLines(dir, names = (id) => id, now = Date.now()) {
+  const pauses = activePauses(dir, now);
+  const nameOf = (a) => { const n = names(a); return n || a.charAt(0).toUpperCase() + a.slice(1); };
+  return Object.keys(pauses).filter((a) => pauses[a].kind === RATE_LIMIT).map(nameOf).sort()
+    .map((n) => `${n} is rate limited, retrying later.`);
 }

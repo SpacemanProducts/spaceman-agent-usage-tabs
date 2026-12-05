@@ -424,7 +424,7 @@ function refusalFail(j) {
   });
   if (!hit) return null;
   store.update((s) => { const x = s.jobs.find((k) => k.id === j.id); if (x && (x.status === "finished" || x.status === "failed")) { x.status = "refused"; x.refusal = { kind: hit.kind, reason: hit.reason, until: hit.until }; } });
-  pauseAgent(store.dir, j.agent, { reason: hit.reason, until: hit.until });
+  pauseAgent(store.dir, j.agent, { reason: hit.reason, kind: hit.kind, until: hit.until });
   // The refused job's work goes back on the ready queue once, with no agent
   // pin: judge() already skips the paused agent, so another one picks it up.
   let back = "";

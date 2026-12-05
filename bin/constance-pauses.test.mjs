@@ -22,7 +22,7 @@ assert.equal(fs.existsSync(file), false, "reads never create the file");
 
 // pauseAgent with until null gets the default TTL from now.
 const p1 = pauseAgent(dir, "devin", { reason: "Upgrade to Pro", now: T0 });
-assert.deepEqual(p1, { reason: "Upgrade to Pro", at: T0, until: T0 + PAUSE_TTL_MS });
+assert.deepEqual(p1, { reason: "Upgrade to Pro", kind: "", at: T0, until: T0 + PAUSE_TTL_MS });
 assert.equal(PAUSE_TTL_MS, 30 * MIN);
 const raw = JSON.parse(fs.readFileSync(file, "utf8"));
 assert.deepEqual(raw.devin, p1, "the pause landed in agent-pauses.json");

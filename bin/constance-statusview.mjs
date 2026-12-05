@@ -181,7 +181,7 @@ function boardView(s, d, records, p, agents) {
   catch (e) { firstRun = { needed: false, error: String(e.message || e) }; }
   const nowText = nowWithCrash(nowLine({ goal: s.goal, jobs: s.jobs.map((j) => (j.status === "merged" ? { ...j, status: "finished" } : j)), names: name, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }), store.dir);
   const freeWarn = freeWarnNote(loadCatalog(), { preferOrder: ["devin", "kilo"] });
-  const pause = pauseNote(store.dir);
+  const pause = pauseNote(store.dir, Date.now(), name);
   return {
     ...meters({ goal: s.goal, items: cl.items, jobs: s.jobs, steps: memoryOf(s.goal).steps.length,
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
