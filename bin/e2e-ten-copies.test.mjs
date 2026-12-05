@@ -110,7 +110,13 @@ const writeData = () => fs.writeFileSync(path.join(tabs, "data.json"), JSON.stri
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] }] }));
 fs.mkdirSync(tabs, { recursive: true });
 writeData();
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceMaxCopies: 10, constanceUseItOrLoseIt: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: false, constanceMaxCopies: 10, constanceUseItOrLoseIt: false,
+  constanceFirstRunDone: true, constanceDevinPlanQuota: true,
+}));
 
 // Calm fake /proc for the copy ramp: plenty of memory, so all ten start.
 fs.writeFileSync(path.join(proc, "loadavg"), "0.10 0.50 0.50 1/500 999\n");

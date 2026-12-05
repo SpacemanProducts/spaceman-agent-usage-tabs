@@ -54,7 +54,12 @@ const proj = fs.realpathSync(proj0);
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: false, constanceFirstRunDone: true, constanceDevinPlanQuota: true,
+}));
 
 // A's jobs.json seeded at next:50 (jobs 1..49 implied used): the shared
 // counter seeds at 50 for B/C, and an instance-less handOut's s.next is 50.

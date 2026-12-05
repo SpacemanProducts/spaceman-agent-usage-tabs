@@ -36,10 +36,15 @@ try {
   // Practice mode on (a handout is born finished, nothing launches), and a
   // fresh data.json with one available copy agent so handOut's judge passes.
   // freshData() sees a fresh generatedAt and never runs the collector.
-  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: true }));
+  fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+    constancePractice: true, constanceDevinPlanQuota: true,
+  }));
   fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
     { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
   ] }));
+  fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+    devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+  }));
 
   // A running goal in each instance's own jobs.json: A's is the unchanged
   // base dir, B's the -b sibling (constance-instances.stateDir).
