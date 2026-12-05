@@ -86,7 +86,7 @@ import { recordCrash, readCrashes, shouldRestart, crashLine } from "./constance-
 import { readKeepGoing } from "./constance-pace.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
-import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
+import { SELF, HERE, ENV, STATE, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
 import { startRun, addRun, markRead } from "./constance-bgruns.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 import { insidePluginsDir } from "./scratch-root.mjs";
@@ -1086,7 +1086,11 @@ async function doctorCmd() {
   ]);
   const rows = doctor(realProbes({ data: readData(), settings: readSettings() }));
   if (process.argv.includes("--json")) return out(redact(JSON.stringify(rows, null, 2)));
-  out(redact(formatReport(rows)));
+  // The Claude login monitor's last seven days (bin/claude-login-log.mjs, written by the collector).
+  const { readLoginLog, summarize } = await import("./claude-login-log.mjs");
+  let login = "";
+  try { login = summarize(readLoginLog(STATE)).text; } catch {}
+  out(redact(formatReport(rows) + (login ? "\n" + login + "\n" : "")));
 }
 
 // `uninstall`: constance-uninstall.mjs's plan/run/main. Its own flags pass

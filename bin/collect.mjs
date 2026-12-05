@@ -44,6 +44,7 @@ import { readMcodeUsage } from "./mcode-usage.mjs";
 import { readKiloUsage } from "./kilo-usage.mjs";
 import { readFreebuffUsage } from "./freebuff-usage.mjs";
 import { resolveLogin as resolveClaudeLogin, LOGIN_EXPIRED_STATUS } from "./claude-login.mjs";
+import { noteReading as noteClaudeReading, readingState as claudeReadingState } from "./claude-login-log.mjs";
 import { detectAll } from "./plan-signals.mjs";
 import { needsRecheck, applyPick } from "./plan-detect.mjs";
 import { loadCatalog as loadModelCatalog } from "./model-catalog.mjs";
@@ -259,7 +260,7 @@ async function claudeLimits(previous) {
   // Anthropic rate-limits this endpoint; panel opens must not each hit it.
   // (A cached window whose reset time has passed is stale: fetch again.)
   if (previous?.limitsFetchedAt && Date.now() - previous.limitsFetchedAt < CLAUDE_MIN_INTERVAL_MS && (previous.limits || []).length && !anyPassed(previous.limits))
-    return { limits: previous.limits, plan: previous.plan || "", resets: previous.resets || null, status: "", fetchedAt: previous.limitsFetchedAt, loginRenew: readRenewFile() };
+    return { limits: previous.limits, plan: previous.plan || "", resets: previous.resets || null, status: "", fetchedAt: previous.limitsFetchedAt, loginRenew: readRenewFile(), cached: true };
   let creds = readJson(CLAUDE_CREDS())?.claudeAiOauth;
   let loginRenew = null;
   if (!creds?.accessToken) {
@@ -376,6 +377,8 @@ for (const a of AGENTS) {
   if (a.id === "claude") {
     const { byModel, byDay } = claudeTranscripts();
     const lim = await claudeLimits(prevAgent("claude"));
+    // The login monitor (bin/claude-login-log.mjs): state changes and renewal attempts, for doctor.
+    try { noteClaudeReading(OUT_DIR, { state: claudeReadingState(lim), detail: lim.status || "", renew: lim.loginRenew || null }); } catch {}
     Object.assign(out, { plan: lim.plan || "", limits: lim.limits || [], status: lim.status || "", models: modelRows(byModel), modelScope: "last 7 days", days: daysFrom(byDay), limitsFetchedAt: lim.fetchedAt || 0, resets: lim.resets || null, loginExpired: lim.loginExpired === true, loginRenew: lim.loginRenew || null,
       signedIn: fs.existsSync(path.join(process.env.CLAUDE_CONFIG_DIR || path.join(HOME, ".claude"), ".credentials.json")) });
     // Used here but no plan login we can read (an API-key login, or credentials kept elsewhere): say that, not "not signed in".
