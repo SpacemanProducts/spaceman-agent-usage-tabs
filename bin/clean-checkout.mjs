@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Clean-checkout test sweep: clone the constance-next branch of this repo into
-// a scratch folder under /var/tmp (never inside ~/.config/omarchy/plugins —
+// a scratch folder under /var/tmp or the ignored .cthome.clean directory
+// (never inside ~/.config/omarchy/plugins —
 // writes there reload the bar), run every bin/*.test.mjs in the clone with
 // HOME pointed at a separate scratch fake home, print one line per failing
 // test and a final "N passed, M failed" line, and exit non-zero on any
@@ -32,10 +33,15 @@ function cleanEnv(extra = {}) {
 // Clone src@branch into a fresh scratch dir, run its bin tests, clean up.
 // Returns the process exit code. `log` receives the report lines.
 export function runCleanCheckout({ src = repoRoot, branch = "constance-next", log = console.log } = {}) {
-  const work = makeScratchDir("clean-checkout-", { bases: ["/var/tmp"] });
-  const home = makeScratchDir("clean-home-", { bases: ["/var/tmp"] });
+  const scratch = (prefix) => makeScratchDir(prefix, {
+    bases: ["/var/tmp", { dir: path.join(repoRoot, ".cthome.clean"), prefix }],
+    skipTmp: true,
+    tmpFallback: false,
+  });
+  const work = scratch("clean-checkout-");
+  const home = scratch("clean-home-");
   if (!work || !home) {
-    log("clean-checkout: could not make scratch dirs under /var/tmp");
+    log(`clean-checkout: could not make scratch dirs under /var/tmp or ${path.join(repoRoot, ".cthome.clean")}`);
     for (const d of [work, home]) if (d) fs.rmSync(d, { recursive: true, force: true });
     return 2;
   }
