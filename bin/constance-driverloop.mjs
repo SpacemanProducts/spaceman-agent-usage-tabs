@@ -1008,7 +1008,7 @@ export async function drive() {
       const reason = judged
         ? `${brainName(freshData(), b)} failed three times: ${judged.why}${last ? ` Last output: ${last.slice(0, 200)}` : ""}`
         : `${brainName(freshData(), b)} exited with code ${code} three times: ${last ? last.slice(0, 200) : "no output"}`;
-      let failedReport = isNetworkError(reason)
+      let failedReport = isNetworkError(reason) || isNetworkError(last) || isNetworkError(report)
         ? "Goal failed: repeated connectivity errors prevented the goal from completing."
         : `Goal failed: ${reason}`;
       let failedHandoff = "";

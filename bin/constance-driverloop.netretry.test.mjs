@@ -117,6 +117,8 @@ exit 1
     assert.equal(brainRuns(w), 5, "2 retries + 3 counted failures");
     assert.ok(w.status().log.some((e) => e.kind === "failed"), "the goal's failure was logged");
     const rf = reportText(w, g.id);
+    assert.match(rf, /^Goal failed: repeated connectivity errors prevented the goal from completing\./,
+      "the saved report uses the generic connectivity failure: " + rf);
     assert.ok(!rf.includes("EAI_AGAIN") && !/Can't reach the API server/.test(rf),
       "the network error text was never stored as the report");
     notePids(w);
