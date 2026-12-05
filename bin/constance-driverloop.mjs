@@ -25,6 +25,7 @@ import { checklist } from "./constance-checklist.mjs";
 import { memoryOf, openStep, endStep, beginStep, handoffFile } from "./constance-handoff.mjs";
 import { isNetworkError, backoffMs, rebuildReport } from "./constance-netretry.mjs";
 import { nextStep, stepPrompt, resumedFrom, progressMark, MAX_NUDGES } from "./constance-steps.mjs";
+import { unreadOrAlive, runsMark, markRead } from "./constance-bgruns.mjs";
 import { queueStops, readGoalQueue, pauseQueue, takeNext, addGoal, moveGoal } from "./constance-goalqueue.mjs";
 import { pendingTasks, readyTasks } from "./constance-queue.mjs";
 import { phase as tidyPhase, isTidyItem, canStartNextGoal } from "./constance-tidyup.mjs";
@@ -123,7 +124,8 @@ export function stepView(s) {
   const reviewable = [...reviewQueue(mine).filter((j) => !inHand(j)), ...mine.filter((j) => j.status === "merged" && !inHand(j))];
   const inFlight = mine.filter((j) => ["running", "held", "waiting"].includes(j.status) || (["finished", "merged"].includes(j.status) && inHand(j)));
   const items = checklist(g, asAccepted(s.jobs)).items;
-  return { reviewable, inFlight, items, openItems: items.filter((i) => i.state !== "done"), mark: progressMark({ jobs: mine, items }) };
+  const runs = memoryOf(g).runs;
+  return { reviewable, inFlight, items, openItems: items.filter((i) => i.state !== "done"), runs: unreadOrAlive(runs), mark: progressMark({ jobs: mine, items, runs: runsMark(runs) }) };
 }
 
 // What is still open on the goal, phrased for the nudge she gets when a clean
@@ -289,7 +291,7 @@ export function decideStep(s) {
     stepsDone: ended.filter((x) => x.outcome === "ok").length, nudges: s.goal.nudges || 0,
     lastMark: last && last.endedAt && last.outcome === "ok" && last.mark !== undefined ? last.mark : null, mark: v.mark,
     lastUnclean: !!last && (!last.endedAt || last.outcome !== "ok"),
-    freeSlots: slots, readyTasks: ready, planning,
+    freeSlots: slots, readyTasks: ready, planning, runs: v.runs,
     ...(ENV.CONSTANCE_REVIEW_WAIT_MS ? { waitMs: Number(ENV.CONSTANCE_REVIEW_WAIT_MS) } : {}) });
   return step.action === "plan" ? poolPlanGate(step, s, ready) : step;
 }
@@ -874,6 +876,7 @@ export async function drive() {
     st = store.read();
     const batch = kind === "review" ? step.jobs.map((id) => st.jobs.find((j) => j.id === id)).filter(Boolean).map((j) => reviewPacket(j, st)) : [];
     const ho = renderHandoffNow() || { text: "", file: "" };
+    const unreadRuns = unreadOrAlive(memoryOf(st.goal).runs).unread;
     const firstPlan = kind === "plan" && !memoryOf(st.goal).steps.length;
     // Fresh lessons and this project's own rules ride along on every step (advice only — her core rules never change).
     // The week's drifted intensity is the level she runs on; the owner's Milk
@@ -881,7 +884,11 @@ export async function drive() {
     const week = weekBoard(st, dNow);
     const settings = readSettings();
     const milkLevel = week?.effective ?? readMilk(settings);
-    const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "" }) + (firstPlan ? improveFollowUp(st.goal) : "");
+    const prompt = stepPrompt({ kind, dir: g.dir, handoff: ho.text, handoffPath: ho.file, lessons: lessonsBlock(readLessons(store.dir)), milk: milkPrompt(milkLevel), rules: rulesBlock(readProjectRules(g.dir)), batch, resumed, nudge: nudgeText, ownerGoal: firstPlan ? g.text : "", runs: unreadRuns }) + (firstPlan ? improveFollowUp(st.goal) : "");
+    // The finished runs this prompt shows (exit code in the handoff) count as read
+    // from here on; the mark below is taken after, so a run that later finishes moves it.
+    if (unreadRuns.length) store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); markRead(m, unreadRuns); x.goal.handoff = m; } });
+    st = store.read();
     const session = randomUUID();
     const mark = stepView(st).mark;
     store.update((x) => { if (x.goal) { const m = memoryOf(x.goal); beginStep(m, { kind, session, model, jobs: step.jobs || [], promptChars: prompt.length, resumed, mark }); x.goal.handoff = m; } });

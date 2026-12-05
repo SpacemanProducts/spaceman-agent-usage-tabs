@@ -44,11 +44,25 @@ function reviewBatch(jobs, batch) {
 
 // A fingerprint of progress: anything that moves the goal between two steps
 // (a new job, a job finishing, a review, a ticked item).
-export function progressMark({ jobs = [], items = [] }) {
+// runs: runsMark() of the tracked background runs (constance-bgruns.mjs), so a
+// run finishing (or being read) counts as progress too.
+export function progressMark({ jobs = [], items = [], runs = "" }) {
   const finished = jobs.filter((j) => j.finishedAt).length;
   const reviewed = jobs.filter((j) => j.reviewedAt).length;
   const done = items.filter((i) => i.state === "done").length;
-  return `${jobs.length}/${finished}/${reviewed}/${done}`;
+  return `${jobs.length}/${finished}/${reviewed}/${done}${runs ? `/${runs}` : ""}`;
+}
+
+// A goal never ends while a tracked background run is alive (it waits for it)
+// or finished without being read (a plan step reads its exit code first).
+// runs = unreadOrAlive() of constance-bgruns.mjs. Practice and an owner flag
+// still end the goal: those are not "moved nothing".
+function guardRuns(step, runs) {
+  if (step.action !== "done" || step.why === "practice run" || step.why === "needs the owner") return step;
+  const alive = Array.isArray(runs?.alive) ? runs.alive : [], unread = Array.isArray(runs?.unread) ? runs.unread : [];
+  if (alive.length) return { action: "wait", why: `background run${alive.length === 1 ? "" : "s"} R${alive.join(", R")} still going` };
+  if (unread.length) return { action: "plan", runs: unread, why: `background run${unread.length === 1 ? "" : "s"} R${unread.join(", R")} finished unread` };
+  return step;
 }
 
 // openItems: checklist items not done. inFlight: jobs running/held/waiting or a
@@ -59,7 +73,11 @@ export function progressMark({ jobs = [], items = [] }) {
 // freeSlots/readyTasks/planning feed shouldPlan(): with jobs in flight a free
 // session slot, a queue under READY_MAX and open items mean a plan step, not a wait.
 // pace {used, perStep} holds any step that would likely hit the 90% usage pause.
-export function nextStep({ openItems = [], inFlight = [], reviewable = [], practice = false, needsOwner = false, stepsDone = 0,
+// runs {alive, unread}: tracked background runs (guardRuns above).
+export function nextStep(opts = {}) {
+  return guardRuns(decide(opts), opts.runs);
+}
+function decide({ openItems = [], inFlight = [], reviewable = [], practice = false, needsOwner = false, stepsDone = 0,
   nudges = 0, lastMark = null, mark = null, lastUnclean = false, now = Date.now(), batch = REVIEW_BATCH, waitMs = REVIEW_WAIT_MS,
   freeSlots = 0, readyTasks = 0, planning = false, pace = null } = {}) {
   // Practice is one dry-run planning step, and an owner flag ends the goal after the step that raised it.
@@ -163,7 +181,7 @@ function clipPacket(j) {
 }
 
 // The step's first (and only) message. `handoff` is the rendered file's text.
-export function stepPrompt({ kind, dir = "", handoff, handoffPath = "", lessons = "", milk = "", rules = "", batch = [], resumed = "", nudge = "", ownerGoal = "" }) {
+export function stepPrompt({ kind, dir = "", handoff, handoffPath = "", lessons = "", milk = "", rules = "", batch = [], resumed = "", nudge = "", ownerGoal = "", runs = [] }) {
   const P = [];
   if (kind === "review") P.push(`Step: review. Review these ${batch.length} finished job${batch.length === 1 ? "" : "s"}, then end your turn.`);
   else P.push("Step: plan. Plan the next moves for the goal from the handoff below, delegate everything that can start now, then end your turn.");
@@ -171,6 +189,7 @@ export function stepPrompt({ kind, dir = "", handoff, handoffPath = "", lessons 
   P.push("You are a fresh session: the handoff file is everything you know about this goal. Don't run `C wait`: the controller waits for the jobs and starts a fresh session to review them.");
   if (resumed) P.push(`Picking up after ${resumed}. Everything done before is already in the handoff and the board; carry on from there.`);
   if (nudge) P.push(nudge);
+  if (Array.isArray(runs) && runs.length) P.push(`Background run${runs.length === 1 ? "" : "s"} R${runs.join(", R")} finished since the last step: read the exit code and log in the handoff's "Background runs" section before deciding that nothing moved.`);
   // The goal's first planning step gets the owner's words verbatim (the handoff
   // shows them as a clipped checklist); later steps work from the handoff.
   if (ownerGoal) P.push("", "Goal from the owner, verbatim:", String(ownerGoal).trimEnd(), "=== end of goal ===");

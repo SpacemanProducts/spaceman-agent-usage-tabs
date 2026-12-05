@@ -14,6 +14,7 @@
 // - It stays under MAX_LINES: done checklist items and reviewed jobs collapse to
 //   one line each, and every list keeps only its newest entries (the older ones
 //   stay in jobs.json and `C handoff --all`).
+import { renderRuns, probeRun } from "./constance-bgruns.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -31,7 +32,9 @@ const sha = (text) => createHash("sha256").update(String(text)).digest("hex").sl
 export function memoryOf(goal) {
   const h = goal && typeof goal.handoff === "object" && goal.handoff ? goal.handoff : {};
   const arr = (x) => (Array.isArray(x) ? x.filter((e) => e && typeof e === "object") : []);
-  return { decisions: arr(h.decisions), problems: arr(h.problems), next: arr(h.next), steps: arr(h.steps), sha: typeof h.sha === "string" ? h.sha : "" };
+  // runs: long background commands she tracks (bin/constance-bgruns.mjs), kept so
+  // a goal never ends "moved nothing" while one is alive or finished unread.
+  return { decisions: arr(h.decisions), problems: arr(h.problems), next: arr(h.next), steps: arr(h.steps), runs: arr(h.runs), sha: typeof h.sha === "string" ? h.sha : "" };
 }
 
 // The step number new entries are filed under: the open step, else the last one.
@@ -103,7 +106,7 @@ function newest(list, cap, older) {
 // The file's text. `items` is checklist(goal, jobs).items; `name(id)` gives an
 // agent's display name. Pure: the same inputs always give the same file.
 // `liveStep` is the open step whose session is running right now (not interrupted).
-export function renderHandoff({ goal, jobs = [], items = [], name = (id) => id, practice = false, liveStep = 0 }) {
+export function renderHandoff({ goal, jobs = [], items = [], name = (id) => id, practice = false, liveStep = 0, probe = probeRun }) {
   if (!goal) return "";
   const mem = memoryOf(goal);
   const mine = jobs.filter((j) => !j.goal || j.goal === goal.id);
@@ -172,6 +175,13 @@ export function renderHandoff({ goal, jobs = [], items = [], name = (id) => id, 
   for (const e of p.shown) L.push(clip(`- P${e.n}: ${e.text}`));
   if (!openP.length) L.push("- (none)");
   if (solved) L.push(`- (${solved} solved)`);
+
+  // Tracked background runs: pid, state and exit file, so a step reads the exit
+  // code before deciding nothing moved (`C handoff run ...`).
+  if (mem.runs.length) {
+    L.push("", "## Background runs");
+    for (const l of renderRuns(mem.runs, probe)) L.push(clip(l, 400));
+  }
 
   L.push("", "## Notes for the next session");
   const nx = currentNext(mem);

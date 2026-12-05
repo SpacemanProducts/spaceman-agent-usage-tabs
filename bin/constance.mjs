@@ -87,6 +87,7 @@ import { readKeepGoing } from "./constance-pace.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
 import { SELF, HERE, ENV, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
+import { startRun, addRun, markRead } from "./constance-bgruns.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 import { insidePluginsDir } from "./scratch-root.mjs";
 
@@ -605,6 +606,35 @@ function withMemory(fn) {
   try { renderHandoffNow(); } catch (e) { try { store.log({ kind: "note", text: `handoff render failed: ${e.message}` }); } catch {} }
   return r.out;
 }
+// Long background commands she tracks in the handoff (constance-bgruns.mjs):
+//   handoff run start --cmd "CMD" [--label TEXT]   start it detached, record pid + exit file
+//   handoff run add --pid PID --exit FILE [--log FILE] [--cmd CMD] [--label TEXT]   track one already started
+//   handoff run read N[,M]                          mark finished runs as read (exit code seen)
+// Each step's handoff shows every run's state, so a finished one is never missed.
+function handoffRun() {
+  const act = process.argv[4] || "";
+  if (act === "start") {
+    const cmd = arg("--cmd");
+    if (!cmd) throw new Error("Usage: handoff run start --cmd \"CMD\" [--label TEXT]");
+    const g = store.read().goal;
+    if (!g || !["running", "paused"].includes(g.status)) throw new Error("No goal is running, so there is no handoff to change.");
+    const r = startRun({ cmd, dir: g.dir || process.cwd(), runsDir: path.join(store.dir, "runs"), label: arg("--label") });
+    const n = withMemory((m) => addRun(m, r));
+    return out(`run R${n} started: pid ${r.pid}, exit file ${r.exitFile}, log ${r.logFile}`);
+  }
+  if (act === "add") {
+    const pid = Number(arg("--pid"));
+    const n = withMemory((m) => addRun(m, { pid, exitFile: arg("--exit"), logFile: arg("--log"), cmd: arg("--cmd"), label: arg("--label") }));
+    return out(`run R${n} tracked`);
+  }
+  if (act === "read") {
+    const ns = String(process.argv[5] || "").split(",").map((x) => Number(String(x).replace(/^R/i, ""))).filter((x) => Number.isInteger(x) && x > 0);
+    if (!ns.length) throw new Error("Usage: handoff run read N[,M]");
+    const k = withMemory((m) => markRead(m, ns));
+    return out(`${k} run${k === 1 ? "" : "s"} marked read`);
+  }
+  throw new Error("Usage: handoff run start --cmd CMD | add --pid PID --exit FILE | read N");
+}
 function handoffCmd() {
   const sub = process.argv[3] || "";
   const text = () => process.argv.slice(4).join(" ").trim();
@@ -613,9 +643,10 @@ function handoffCmd() {
     if (sub === "problem") { const n = withMemory((m) => addProblem(m, text())); return out(`problem P${n} recorded`); }
     if (sub === "solved") { const n = Number(String(process.argv[4] || "").replace(/^P/i, "")); withMemory((m) => solveProblem(m, n, arg("--note"))); return out(`problem P${n} solved`); }
     if (sub === "next") { withMemory((m) => addNext(m, text())); return out("note for the next session recorded"); }
+    if (sub === "run") return handoffRun();
   } catch (e) { fail(e.message); }
   if (sub === "--all") return out(memoryOf(store.read().goal));
-  if (sub) fail("Usage: handoff [decide TEXT|problem TEXT|solved N [--note TEXT]|next TEXT|--all]");
+  if (sub) fail("Usage: handoff [decide TEXT|problem TEXT|solved N [--note TEXT]|next TEXT|run start|add|read|--all]");
   const r = renderHandoffNow();
   if (!r) fail("No goal, so there is no handoff file.");
   process.stdout.write(`${r.file}\n\n${r.text}`);

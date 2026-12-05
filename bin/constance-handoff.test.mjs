@@ -14,7 +14,7 @@ try {
   // ---- memory: decisions, problems (numbered, solvable once), notes per step, steps
   const goal = { id: "g1", text: "1. parse the config\n2. write tests\n3. update docs", dir: "/x", status: "running", startedAt: Date.UTC(2026, 10, 26, 9) };
   const mem = memoryOf(goal);
-  assert.deepEqual(mem, { decisions: [], problems: [], next: [], steps: [], sha: "" }, "an empty goal has an empty memory");
+  assert.deepEqual(mem, { decisions: [], problems: [], next: [], steps: [], runs: [], sha: "" }, "an empty goal has an empty memory");
   assert.deepEqual(memoryOf({ handoff: { decisions: "junk", steps: [null, 3, { n: 1 }] } }).steps, [{ n: 1 }], "junk entries are dropped");
   assert.equal(beginStep(mem, { kind: "plan", session: "s1", mark: "0/0/0/0" }), 1);
   assert.ok(openStep(mem), "a begun step is open");
