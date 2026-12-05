@@ -9,7 +9,9 @@ What the phone can do, and only this:
 
 - **view status** — the same phone-safe summary as `C remote` (goal, checklist
   ticks, job counts, Session/Weekly %, practice flag), every string stripped of
-  paths and emails;
+  paths and emails. `/api/status` also returns `attention: {needsOwner, waitingApproval}`;
+  the phone page shows those as an alert banner at the top, and stays read-only
+  for approval — approving still happens on the laptop.
 - **view the goal queue** — the queue is shown read-only. A phone-added goal
   waiting for the owner's laptop approval is labeled `waiting-owner`; an
   ordinary queued goal is labeled `pending`. The page has no controls for

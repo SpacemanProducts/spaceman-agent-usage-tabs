@@ -126,6 +126,8 @@ Kilo Code), each with these checks:
 - **version** — `<bin> --version` answered; grey when the CLI can't report one.
 - **signed in** — the agent's own credential check passed; the fix is its
   login command from the table above.
+- **last Claude sign-in renewal** — Claude's `loginRenew` probe reports the most
+  recent renewal attempt and when it happened, or says when none was recorded.
 - **limits readable** — the collector can read this agent's plan meters;
   the fix is to fix the sign-in above and re-run the collector.
 - **plan** — the detected plan name, or grey "unknown" when nothing reported

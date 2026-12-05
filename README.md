@@ -284,6 +284,8 @@ you give her a goal.
 - **Review:** finished jobs are reviewed one at a time in the order they finished; she reads the diff, runs the tests and the build,
   checks a job against an earlier one that changed the same files, and fixes it or sends it back. A routine self-merged job first goes
   to a free Devin for a quick read-only review: a clean pass accepts it, and anything risky or unclear comes to her instead.
+- **Final reports:** `constance.mjs report [ID]` reprints a goal's saved final report. The report is saved to a file in the state
+  directory as soon as it is built, and the panel's **Show report** uses it.
 - **Her own limits:** she compares how much of her session and weekly limit is used with how much of each window has gone. Spending
   faster than the time allows (or past 70%), she keeps only planning and review and delegates the rest; at 90% she pauses and picks the
   goal back up after the reset, so she never runs out.
@@ -492,6 +494,9 @@ the real thing:
 omarchy plugin update spaceman.agent-usage-tabs
 omarchy-restart-shell
 ```
+
+`constance.mjs release-check [--json]` is read-only: it reports commits ahead, work and live versions, live-folder changes that block
+a fast-forward, and the safe install command, but never installs. When ready, the panel says **1.66.0 ready to install**.
 
 Your settings, tab order and folder picks live in the state folder and survive updates.
 
