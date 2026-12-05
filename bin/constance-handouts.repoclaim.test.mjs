@@ -65,12 +65,18 @@ execFileSync("git", ["-C", proj0, "add", "a.txt"]);
 execFileSync("git", ["-C", proj0, "commit", "-qm", "init"]);
 const proj = fs.realpathSync(proj0);
 
-// Devin judges available (fresh reading, every meter under the red line, still
-// inside its free window). Practice mode OFF so handOut really launches.
+// Devin judges available (fresh reading, every meter under the red line,
+// plan-quota opt-in on and live model list present). Practice mode OFF so
+// handOut really launches.
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
+  constancePractice: false, constanceFirstRunDone: true, constanceDevinPlanQuota: true,
+}));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 
 let store = null;
 try {
