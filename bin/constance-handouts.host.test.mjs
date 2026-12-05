@@ -55,6 +55,7 @@ exit 0
 const writeSettings = (levels) => fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({
   constancePractice: false,
   constanceFirstRunDone: true,
+  constanceDevinPlanQuota: true,
   ...(levels ? { constanceSandboxLevels: levels } : {}),
 }));
 
@@ -64,6 +65,9 @@ writeSettings(null);
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 
 const readCapture = async () => {
   const end = Date.now() + 20000;

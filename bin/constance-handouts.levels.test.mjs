@@ -71,9 +71,13 @@ assert.ok(extraBase, "no writable scratch dir for the extraRead path");
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 const setLevels = (levels) => fs.writeFileSync(settingsFile, JSON.stringify({
   constancePractice: false,
   constanceFirstRunDone: true,
+  constanceDevinPlanQuota: true,
   ...(levels === undefined ? {} : { constanceSandboxLevels: levels }),
 }));
 
