@@ -46,7 +46,9 @@ const proj = fs.realpathSync(proj0);
 
 // Devin and grok judge available (fresh reading, every meter under the red
 // line). Practice mode is OFF so handOut builds real copy jobs — the low
-// memory machine is what keeps them held instead of launching.
+// memory machine is what keeps them held instead of launching. Plan-quota
+// opt-in and live model list are on so Devin stays available after the free
+// window ended.
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
   { id: "grok", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
@@ -54,7 +56,10 @@ fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Dat
 // constanceMaxCopies: 10 pins Devin's copy limit at the 10 this test's job
 // count assumes (CAPS.devin.copies is the owner's higher ceiling); without it
 // limitOf("devin") would leave 14 free slots instead of 4.
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10 }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10, constanceDevinPlanQuota: true }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 
 try {
   const H = await import("./constance-handouts.mjs");

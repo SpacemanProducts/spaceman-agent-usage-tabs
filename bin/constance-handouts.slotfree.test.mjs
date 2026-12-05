@@ -45,11 +45,15 @@ const proj = fs.realpathSync(proj0);
 // Practice mode is OFF so handOut builds real copy jobs — the low-memory
 // machine is what keeps them held instead of launching. constanceMaxCopies
 // pins Devin's copy limit at 10 (the live CAPS.ceiling may be higher) so the
-// 10 seeded jobs still fill the pool exactly.
+// 10 seeded jobs still fill the pool exactly. Plan-quota opt-in and live
+// model list are on so Devin stays available after the free window ended.
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10 }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceMaxCopies: 10, constanceDevinPlanQuota: true }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 
 try {
   const H = await import("./constance-handouts.mjs");

@@ -35,11 +35,14 @@ fs.writeFileSync(path.join(proc, "meminfo"), "MemTotal:       33554432 kB\nMemFr
 process.env.CONSTANCE_PROC = proc;
 
 // Practice mode OFF so handOut builds real copy jobs; devin judges available
-// (fresh reading, every meter under the red line, still inside its free
-// window). The goal's dir is a plain folder — a held job never reaches
-// launchJob, so no git repo or worktree is ever needed.
+// (fresh reading, every meter under the red line, plan-quota opt-in on and
+// live model list present). The goal's dir is a plain folder — a held job
+// never reaches launchJob, so no git repo or worktree is ever needed.
 fs.mkdirSync(tabs, { recursive: true });
-fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true }));
+fs.writeFileSync(path.join(tabs, "settings.json"), JSON.stringify({ constancePractice: false, constanceFirstRunDone: true, constanceDevinPlanQuota: true }));
+fs.writeFileSync(path.join(tabs, "live-models.json"), JSON.stringify({
+  devin: { models: [{ id: "swe-2-flash-medium", name: "SWE-2 Flash Medium" }] },
+}));
 fs.writeFileSync(path.join(tabs, "data.json"), JSON.stringify({ generatedAt: Date.now(), agents: [
   { id: "devin", name: "Devin", installed: true, signedIn: true, limits: [{ title: "Daily", percent: 0.1 }] },
 ] }));
