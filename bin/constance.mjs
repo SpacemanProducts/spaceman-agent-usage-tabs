@@ -83,6 +83,7 @@ import { finishJob, recordFalseAlarm } from "./constance-stuck.mjs";
 import { detectRefusal } from "./constance-refusal.mjs";
 import { pauseAgent } from "./constance-pauses.mjs";
 import { failReason, noteFailure, noteSuccess } from "./constance-failstreak.mjs";
+import { noWorkersLine } from "./constance-noworkers.mjs";
 import { judgeResult } from "./agy-headless.mjs";
 import { refreshModels } from "./refresh-models.mjs";
 import { coversPath, commitForJob, maybeSelfMerge, landingRearmDue, runSelfMerge, review, batchReviewCmd, bindLandingDeps, withMergeLock, reviewsFile, score } from "./constance-landing.mjs";
@@ -92,7 +93,7 @@ import { recordCrash, readCrashes, shouldRestart, crashLine } from "./constance-
 import { readKeepGoing } from "./constance-pace.mjs";
 import { runFullSuiteDue } from "./constance-autolandrun.mjs";
 import { runSuite, testCommands, revertMerge, markReviewed } from "./constance-selfmerge.mjs";
-import { SELF, HERE, ENV, STATE, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
+import { SELF, HERE, ENV, STATE, store, sleep, arg, out, fail, writeAtomic, alive, killGroup, cliOf, readData, freshData, judged, brainNow, brainCli, limitOf, practiceMode, runDir, jobDoneDir, jobDoneFile, dropJobTmp, tailFile, asAccepted, historyFile, readHistory, readSettings } from "./constance-ctx.mjs";
 import { startRun, addRun, markRead } from "./constance-bgruns.mjs";
 import { memoryOf, addDecision, addProblem, solveProblem, addNext, openStep, renderHandoff, handoffFile, writeHandoff } from "./constance-handoff.mjs";
 import { insidePluginsDir } from "./scratch-root.mjs";
@@ -774,7 +775,21 @@ function startGoal() {
     const pid = store.read().goal?.driverPid;
     if (pid) claimForGoal({ instance: instId(), dir, shared, pid });
   }
-  out(`Constance is on it: ${text}`);
+  out(`Constance is on it: ${text}${noWorkersWarn()}`);
+}
+
+// Before a goal starts: when judged() finds no worker, say so in the start
+// reply and the log ("No free workers: the Lead Chef will do all the work...").
+// Reads the cached data.json only (never runs the collector); "" on any error.
+function noWorkersWarn() {
+  try {
+    const d = readData();
+    const nm = (id) => (d.agents || []).find((a) => a && a.id === id)?.name || (id ? id[0].toUpperCase() + id.slice(1) : "Claude");
+    const line = noWorkersLine(judged(d), { brainName: nm(brainNow().id) });
+    if (!line) return "";
+    store.log({ kind: "note", text: line });
+    return `\n${line}`;
+  } catch { return ""; }
 }
 
 // ---------------------------------------------------------------- goal end, history and the goal queue
@@ -865,7 +880,7 @@ function startNextNow() {
   const res = beginGoal(next.text, dir, { fromQueue: next.id });
   if (res.busy) fail("She is already on a goal.");
   spawnDriver();
-  out(`Constance is on it: ${next.text.split("\n")[0]}`);
+  out(`Constance is on it: ${next.text.split("\n")[0]}${noWorkersWarn()}`);
 }
 
 // `jobs`: the board snapshot for the panel and `C jobs`.

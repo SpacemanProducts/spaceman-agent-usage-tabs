@@ -315,6 +315,17 @@ Column {
         TapHandler { acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton; onPressedChanged: if (pressed) goalArea.forceActiveFocus() }
       }
       FolderPicker { width: parent.width; plainOthers: true; root: panelRoot; folderBrowser: panelBrowser; nameAsker: panelNameAsker }
+      // Before a goal starts: no worker available means the Lead Chef does it all (board.noWorkers).
+      Text {
+        visible: text !== ""
+        width: parent.width
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        text: !root.constanceActive ? (root.constanceBoard.noWorkers || "") : ""
+        color: root.amber
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+      }
       Row {
         width: parent.width
         spacing: Style.space(10)

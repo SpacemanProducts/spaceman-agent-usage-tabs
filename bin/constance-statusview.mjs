@@ -10,6 +10,7 @@ import path from "node:path";
 import { store, ENV, readData, readSettings, practiceMode, limitOf, copySlots, asAccepted, readHistory, sparePlan, judged, brainNow, brainTop, brainOf, agentOf, paceNow, leadInfo, writeAtomic, out } from "./constance-ctx.mjs";
 import { tokenMeter, matchJobs, snapshots, readRecords, usageFile, refreshInBackground, refreshNow } from "./constance-tokens.mjs";
 import { checklist } from "./constance-checklist.mjs";
+import { noWorkersLine } from "./constance-noworkers.mjs";
 import { cards, nowLine, nowStep, nowWithCrash, freeWarnNote, pauseNote, history, meters } from "./constance-board.mjs";
 import { leadTokens as leadTokenTotal } from "./constance-meters.mjs";
 import { readGoalQueue } from "./constance-goalqueue.mjs";
@@ -182,6 +183,11 @@ function boardView(s, d, records, p, agents) {
   const nowText = nowWithCrash(nowLine({ goal: s.goal, jobs: s.jobs.map((j) => (j.status === "merged" ? { ...j, status: "finished" } : j)), names: name, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }), store.dir);
   const freeWarn = freeWarnNote(loadCatalog(), { preferOrder: ["devin", "kilo"] });
   const pause = pauseNote(store.dir, Date.now(), name);
+  // No worker available: one plain line, under the goal box before a goal
+  // starts (board.noWorkers) and on the Now line while one runs.
+  let noWorkers = "";
+  try { noWorkers = noWorkersLine(agents, { brainName: name(brainNow().id) }); } catch {}
+  const goalLive = !!s.goal && ["running", "paused"].includes(s.goal.status);
   return {
     ...meters({ goal: s.goal, items: cl.items, jobs: s.jobs, steps: memoryOf(s.goal).steps.length,
       prepHistory: prepHistory(s, log), now: Date.now(), running, lanes, slots: freeSlots + running,
@@ -192,7 +198,8 @@ function boardView(s, d, records, p, agents) {
     week: weekBoard(s, d),
     cards: cards({ jobs: s.jobs, goal: s.goal, queue: s.goal && ["running", "paused"].includes(s.goal.status) ? queueView(s.goal.dir, store.dir, s.goal.id) : [], live, names: name }),
     // A merged job still waits for her review, so the Now line counts it with the finished ones.
-    now: [nowText, nowStep({ goal: s.goal, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }), freeWarn, pause].filter(Boolean).join(" "),
+    now: [nowText, nowStep({ goal: s.goal, goalQueue: gq.goals, queuePaused: gq.paused, queueHeld: gq.ownerPaused }), freeWarn, pause, goalLive ? noWorkers : ""].filter(Boolean).join(" "),
+    noWorkers,
     history: history({ records: readHistory(), log, goal: s.goal, jobs: s.jobs, live }),
     goalQueue: gq,
     scorecard: scorecardView(name, s.goal?.dir, agents),
