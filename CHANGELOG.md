@@ -11,6 +11,7 @@ they belong to. The full history, patch by patch, is in git (`git log`).
 - **Kilo free-model report** (`docs/kilo-free-check.md`): how the check treats a $0 model that isn't marked free, two options and a recommendation. No behaviour changed.
 - **Job card render test** (`bin/job-card-render.test.mjs`): the real card is rendered offscreen with the longest realistic refusal line; it grows and no line overlaps.
 - **Self-merge test race fixed** (`bin/e2e-check-revert.test.mjs`): the test no longer assumes the sweep exits before job 2's detached self-merge lands; it accepts either order (the clean checkout caught it failing every time after the free-window change).
+- **Batch-review test race fixed** (`bin/constance-walls.test.mjs`): the test waits until both self-merges have landed and picks each verdict by file, not list position (failed 2 of 5 runs before, 10 of 10 pass after). `bin/clean-checkout.mjs` now prints a failing test's last output lines under its FAIL line.
 
 ## 1.67.0 - 2026-12-05
 

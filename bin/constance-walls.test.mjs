@@ -158,9 +158,15 @@ $C delegate --agent devin --files bkmerge2.txt --task "add bkmerge2 selfmerge" >
 touch "${root}/go"
 $C wait --timeout 60 > "${root}/bk-wait1.json"
 $C wait --timeout 60 > "${root}/bk-wait2.json"
-$C jobs > "${root}/bk-jobs-pre.json"
+# Each self-merge lands in a detached child after its job finishes, so wait
+# returning says nothing about both being merged yet: poll until they are.
+for i in $(seq 1 120); do
+  $C jobs > "${root}/bk-jobs-pre.json"
+  node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;process.exit(js.filter(j=>j.status==="merged"&&/bkmerge[12]/.test(j.files.join())).length===2?0:1)' "${root}/bk-jobs-pre.json" && break
+  sleep 0.5
+done
 $C batchreview > "${root}/bk-prompt.txt" 2>&1
-node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;const m=js.filter(j=>j.status==="merged").map(j=>j.id);require("fs").writeFileSync(process.argv[2],m[0]+" ok\\n"+m[1]+" fail: sloppy diff\\n")' "${root}/bk-jobs-pre.json" "${root}/bk-verdicts.txt"
+node -e 'const js=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).jobs;const id=(f)=>js.find(j=>j.status==="merged"&&j.files.includes(f)).id;require("fs").writeFileSync(process.argv[2],id("bkmerge1.txt")+" ok\\n"+id("bkmerge2.txt")+" fail: sloppy diff\\n")' "${root}/bk-jobs-pre.json" "${root}/bk-verdicts.txt"
 $C batchreview --apply "${root}/bk-verdicts.txt" >> "${root}/bk.out" 2>&1
 $C jobs > "${root}/bk-jobs.json"
 # A merged job never ticks its item: she ticks it herself.
