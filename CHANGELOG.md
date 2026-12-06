@@ -10,6 +10,7 @@ they belong to. The full history, patch by patch, is in git (`git log`).
 - **Free windows fall back to the live list** (`bin/free-models.mjs`, `bin/live-models.mjs`, `bin/devin-model.mjs`, `bin/collect.mjs`): once Devin's catalog free windows end, the collector refetches its model list and Constance uses a model Devin itself marks Free before treating it as off; the agent row says so.
 - **Kilo free-model report** (`docs/kilo-free-check.md`): how the check treats a $0 model that isn't marked free, two options and a recommendation. No behaviour changed.
 - **Job card render test** (`bin/job-card-render.test.mjs`): the real card is rendered offscreen with the longest realistic refusal line; it grows and no line overlaps.
+- **Self-merge test race fixed** (`bin/e2e-check-revert.test.mjs`): the test no longer assumes the sweep exits before job 2's detached self-merge lands; it accepts either order (the clean checkout caught it failing every time after the free-window change).
 
 ## 1.67.0 - 2026-12-05
 

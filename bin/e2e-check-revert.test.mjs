@@ -132,11 +132,18 @@ async function run() {
   cli(it, ["jobs"]);
   let j1 = jobById(it, 1), j2 = jobById(it, 2);
   assert.equal(j1.status, "finished", `job 1 ended ${j1.status}, expected finished`);
-  assert.equal(j2.status, "finished", `job 2 ended ${j2.status} before its self-merge`);
-  assert.equal(j2.selfMerging, true, "job 2 was not flagged selfMerging");
+  // The detached selfmerge may already have landed by the time `jobs` exits
+  // (no ordering between the sweep's exit and its child is guaranteed; 1.68's
+  // extra sweep work made the child win every time). Either it is still
+  // finished and flagged selfMerging, or it is already merged.
+  assert.ok((j2.status === "finished" && j2.selfMerging === true) || j2.status === "merged",
+    `job 2 ended ${j2.status} (selfMerging ${j2.selfMerging}) right after the sweep`);
   assert.equal(j2.controllerCommit, true, "Constance committed job 2's work");
   const tip2 = j2.commit;
-  assert.equal(git(c2.worktree, "rev-parse", "HEAD"), tip2, "the commit is on job 2's branch");
+  // Once merged, the worktree is cleaned up; the merge's second parent is
+  // checked against tip2 below either way.
+  if (fs.existsSync(c2.worktree))
+    assert.equal(git(c2.worktree, "rev-parse", "HEAD"), tip2, "the commit is on job 2's branch");
 
   // The detached selfmerge runs the suite and merges under the lock; job 1's
   // suite fails, so its flag clears and it stays finished.
