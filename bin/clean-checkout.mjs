@@ -4,7 +4,7 @@
 // (never inside ~/.config/omarchy/plugins —
 // writes there reload the bar), run every bin/*.test.mjs in the clone with
 // HOME pointed at a separate scratch fake home, print one line per failing
-// test and a final "N passed, M failed" line, and exit non-zero on any
+// test (followed by its last output lines) and a final "N passed, M failed" line, and exit non-zero on any
 // failure. Both scratch folders are removed afterwards.
 //
 //   node bin/clean-checkout.mjs [srcRepo]
@@ -75,6 +75,10 @@ export function runCleanCheckout({ src = repoRoot, branch = "constance-next", lo
       failed++;
       const why = r.error ? String(r.error.message || r.error) : r.signal ? `signal ${r.signal}` : `exit ${r.status}`;
       log(`FAIL bin/${f} (${why})`);
+      // The failing test's last lines, so a flake can be diagnosed from the
+      // result file alone (the sweep's output is otherwise thrown away).
+      const tail = `${r.stdout || ""}${r.stderr || ""}`.trimEnd().split("\n").slice(-25);
+      for (const line of tail) if (line.trim()) log(`  | ${line.slice(0, 400)}`);
     }
     log(`${passed} passed, ${failed} failed`);
     return failed ? 1 : 0;

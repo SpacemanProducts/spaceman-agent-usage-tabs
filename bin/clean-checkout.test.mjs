@@ -57,6 +57,8 @@ fs.writeFileSync(process.env.CLEAN_CHECKOUT_SCRATCH_REPORT, JSON.stringify(dirs)
   assert.notEqual(r.status, 0, "expected non-zero exit on a failing test");
   assert.match(r.stdout, /2 passed, 1 failed/);
   assert.match(r.stdout, /FAIL bin\/fail\.test\.mjs/);
+  assert.match(r.stdout, /\n  \| .*boom/, "the failing test's output tail is printed under its FAIL line");
+  assert.doesNotMatch(r.stdout, /  \| .*scratch dir is under/, "passing tests print no output tail");
   assert.doesNotMatch(r.stdout, /FAIL bin\/pass\.test\.mjs/);
   assert.doesNotMatch(r.stdout, /FAIL bin\/scratch-location\.test\.mjs/);
   const dirs = JSON.parse(fs.readFileSync(report, "utf8"));
